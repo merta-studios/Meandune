@@ -50,9 +50,9 @@ Es werden keine Notizen oder sonstigen App-Funktionen vorausgesetzt.
 
 | Workflow | Runner | Zweck |
 | --- | --- | --- |
-| [Code prüfen](.github/workflows/ci.yml) | `macos-15` | Xcode-Projekt, Plist, Versionsabgleich und Swift-Compilation für den iOS-Simulator prüfen |
+| [Code prüfen](.github/workflows/ci.yml) | `macos-15-intel` | Xcode-Projekt, Plist, Versionsabgleich und Swift-Compilation für den iOS-Simulator prüfen |
 | [Repository prüfen](.github/workflows/repository-checks.yml) | `ubuntu-latest` | Schneller Check von Struktur, Plist, Versionsregeln und Xcode-Referenzen |
-| **[🌟 IPA für Sideloadly unter Windows – Beta](.github/workflows/00-ipa.yml)** | `macos-15` | Ad-hoc-signierte, versionierte IPA für Sideloadly ohne Apple-Secrets erstellen |
+| **[🌟 IPA für Sideloadly unter Windows – Beta](.github/workflows/00-ipa.yml)** | `macos-15-intel` | Ad-hoc-signierte, versionierte IPA für Sideloadly ohne Apple-Secrets erstellen |
 
 Die ersten beiden Workflows laufen bei Pushes, Pull Requests und manuell. Der IPA-Workflow steht mit `00-` und ⭐ besonders hervor und läuft manuell oder bei einem Tag, das mit `v` beginnt.
 

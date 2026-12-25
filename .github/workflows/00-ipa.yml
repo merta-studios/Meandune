@@ -13,7 +13,8 @@ permissions:
 jobs:
   build-ipa:
     name: Ad-hoc-signierte Beta-IPA für Sideloadly
-    runs-on: macos-15
+    # Intel vermeidet die Queue-Probleme des hosted arm64-Runners.
+    runs-on: macos-15-intel
     timeout-minutes: 45
     env:
       APPLE_BUNDLE_ID: ${{ vars.APPLE_BUNDLE_ID || 'com.merta-studios.Meandune' }}
