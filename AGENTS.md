@@ -9,6 +9,7 @@ Meandune ist eine **iPad-Notizen-App**. Derzeit ist nur das technische Grundger�
 - Den zugewiesenen Branch verwenden und nicht ohne ausdrückliche Anweisung zu einem anderen Branch wechseln.
 - Vor dem Arbeiten die relevanten Projektdateien vollständig lesen, einschließlich Build-, Test- und Release-Konfiguration.
 - Keine Geheimnisse, Zertifikate, Provisioning-Profile oder generierten IPA-Dateien ins Repository committen.
+- Die Installation erfolgt mit **Sideloadly unter Windows**. Der IPA-Build benötigt keine Apple-Developer-Zertifikate oder Provisioning-Profile; Apple-Zugangsdaten gehören nicht ins Repository oder in den CI-Build.
 - Ergebnisse ehrlich ausweisen: Was wurde ausgeführt, was nicht und warum?
 
 ## Pflichtablauf bei Änderungsaufträgen mit mehreren Punkten

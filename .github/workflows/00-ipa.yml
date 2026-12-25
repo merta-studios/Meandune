@@ -1,4 +1,4 @@
-name: 🌟 IPA für iPad bauen – Beta
+name: 🌟 IPA für Sideloadly unter Windows – Beta
 
 on:
   workflow_dispatch:
@@ -6,21 +6,17 @@ on:
     tags:
       - "v*"
 
-# Nur dieser Workflow benötigt Schreibzugriff, um versionierte Releases anzulegen.
+# Nur für versionierte Releases wird Schreibzugriff benötigt.
 permissions:
   contents: write
 
 jobs:
   build-ipa:
-    name: Signiertes Beta-IPA für das iPad
+    name: Ad-hoc-signierte Beta-IPA für Sideloadly
     runs-on: macos-15
     timeout-minutes: 45
     env:
       APPLE_BUNDLE_ID: ${{ vars.APPLE_BUNDLE_ID || 'com.merta-studios.Meandune' }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
-      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v4
@@ -32,101 +28,19 @@ jobs:
           python3 scripts/version.py check
           IPA_VERSION="$(python3 scripts/version.py show)"
           printf 'IPA_VERSION=%s\n' "$IPA_VERSION" >> "$GITHUB_ENV"
-          echo "🌟 Meandune Beta $IPA_VERSION wird als signierte IPA für das iPad gebaut."
+          echo "🌟 Meandune Beta $IPA_VERSION wird für Sideloadly unter Windows gebaut."
 
-      - name: Signing-Konfiguration prüfen
+      - name: Bundle-ID prüfen
         shell: bash
         run: |
           set -euo pipefail
-          required=(
-            APPLE_TEAM_ID
-            APPLE_CERTIFICATE_P12_BASE64
-            APPLE_CERTIFICATE_PASSWORD
-            APPLE_PROVISIONING_PROFILE_BASE64
-          )
-          for name in "${required[@]}"; do
-            if [[ -z "${!name}" ]]; then
-              echo "::error::Fehlendes Secret: $name. Die Einrichtung steht in README.md."
-              exit 1
-            fi
-          done
           if [[ ! "$APPLE_BUNDLE_ID" =~ ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$ ]]; then
             echo "::error::APPLE_BUNDLE_ID ist keine gültige Bundle-ID."
             exit 1
           fi
-          echo "Signing-Konfiguration ist vollständig."
+          echo "Bundle-ID: $APPLE_BUNDLE_ID – keine Apple-Zugangsdaten im CI erforderlich."
 
-      - name: Signing-Material bereitstellen
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import base64
-          import binascii
-          import os
-          from pathlib import Path
-
-          signing_dir = Path(os.environ["RUNNER_TEMP"]) / "signing"
-          signing_dir.mkdir(parents=True, exist_ok=True)
-          for variable, filename in (
-              ("APPLE_CERTIFICATE_P12_BASE64", "certificate.p12"),
-              ("APPLE_PROVISIONING_PROFILE_BASE64", "profile.mobileprovision"),
-          ):
-              encoded = "".join(os.environ[variable].split())
-              try:
-                  payload = base64.b64decode(encoded, validate=True)
-              except (binascii.Error, ValueError) as error:
-                  raise SystemExit(f"{variable} ist kein gültiger Base64-Wert.") from error
-              if not payload:
-                  raise SystemExit(f"{variable} ist leer.")
-              (signing_dir / filename).write_bytes(payload)
-          PY
-
-          KEYCHAIN_PASSWORD="$(openssl rand -hex 32)"
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$RUNNER_TEMP/signing.keychain"
-          security default-keychain -s "$RUNNER_TEMP/signing.keychain"
-          security list-keychains -d user -s "$RUNNER_TEMP/signing.keychain"
-          security set-keychain-settings -lut 21600 "$RUNNER_TEMP/signing.keychain"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$RUNNER_TEMP/signing.keychain"
-          security import "$RUNNER_TEMP/signing/certificate.p12" \
-            -k "$RUNNER_TEMP/signing.keychain" \
-            -P "$APPLE_CERTIFICATE_PASSWORD" \
-            -T /usr/bin/codesign \
-            -T /usr/bin/security
-          security set-key-partition-list -S apple-tool:,apple: -s \
-            -k "$KEYCHAIN_PASSWORD" "$RUNNER_TEMP/signing.keychain"
-          security cms -D -i "$RUNNER_TEMP/signing/profile.mobileprovision" \
-            > "$RUNNER_TEMP/signing/profile.plist"
-
-          python3 - <<'PY'
-          import os
-          import plistlib
-          import shlex
-          from pathlib import Path
-
-          signing_dir = Path(os.environ["RUNNER_TEMP"]) / "signing"
-          with (signing_dir / "profile.plist").open("rb") as profile_file:
-              profile = plistlib.load(profile_file)
-          for key in ("UUID", "Name"):
-              value = profile.get(key)
-              if not isinstance(value, str) or not value or "\n" in value or "\r" in value:
-                  raise SystemExit(f"Provisioning-Profil enthält kein gültiges {key}.")
-          with (signing_dir / "profile.env").open("w", encoding="utf-8") as env_file:
-              env_file.write("PROFILE_UUID=" + shlex.quote(profile["UUID"]) + "\n")
-              env_file.write("PROFILE_NAME=" + shlex.quote(profile["Name"]) + "\n")
-          PY
-
-          source "$RUNNER_TEMP/signing/profile.env"
-          for profile_dir in \
-            "$HOME/Library/MobileDevice/Provisioning Profiles" \
-            "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
-            mkdir -p "$profile_dir"
-            cp "$RUNNER_TEMP/signing/profile.mobileprovision" \
-              "$profile_dir/$PROFILE_UUID.mobileprovision"
-          done
-          printf 'PROFILE_NAME=%s\n' "$PROFILE_NAME" >> "$GITHUB_ENV"
-
-      - name: iOS-Archiv mit Development-Signatur erstellen
+      - name: iOS-Archiv ohne Developer-Signatur erstellen
         shell: bash
         run: |
           set -euo pipefail
@@ -138,77 +52,99 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -archivePath "$RUNNER_TEMP/Meandune.xcarchive" \
             CODE_SIGN_STYLE=Manual \
-            CODE_SIGN_IDENTITY="Apple Development" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            PRODUCT_BUNDLE_IDENTIFIER="$APPLE_BUNDLE_ID" \
-            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
-            OTHER_CODE_SIGN_FLAGS="--keychain $RUNNER_TEMP/signing.keychain"
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            PRODUCT_BUNDLE_IDENTIFIER="$APPLE_BUNDLE_ID"
 
-      - name: Signiertes IPA exportieren
+      - name: Ad-hoc signieren und IPA für Sideloadly packen
         shell: bash
         run: |
           set -euo pipefail
+          app_candidates=("$RUNNER_TEMP/Meandune.xcarchive/Products/Applications/"*.app)
+          if [[ ! -d "${app_candidates[0]}" ]]; then
+            echo "::error::Die archivierte App wurde nicht gefunden."
+            exit 1
+          fi
+          APP_PATH="${app_candidates[0]}"
+
+          # Embedded Frameworks und Extensions zuerst, danach die App selbst.
+          while IFS= read -r -d '' nested_bundle; do
+            codesign --force --sign - --timestamp=none "$nested_bundle"
+          done < <(find "$APP_PATH" -type d \( -name '*.framework' -o -name '*.appex' \) -print0)
+          codesign --force --sign - --timestamp=none "$APP_PATH"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+
+          PACKAGE_DIR="$RUNNER_TEMP/package"
+          mkdir -p "$PACKAGE_DIR/Payload" "$RUNNER_TEMP/ipa"
+          cp -R "$APP_PATH" "$PACKAGE_DIR/Payload/"
+          (
+            cd "$PACKAGE_DIR"
+            ditto -c -k --keepParent Payload \
+              "$RUNNER_TEMP/ipa/Meandune-$IPA_VERSION-Sideloadly.ipa"
+          )
+
+      - name: IPA-Struktur und Signatur prüfen
+        shell: bash
+        run: |
+          set -euo pipefail
+          IPA_PATH="$RUNNER_TEMP/ipa/Meandune-$IPA_VERSION-Sideloadly.ipa"
           python3 - <<'PY'
           import os
           import plistlib
           from pathlib import Path
-
-          options = {
-              "method": "development",
-              "signingStyle": "manual",
-              "teamID": os.environ["APPLE_TEAM_ID"],
-              "provisioningProfiles": {
-                  os.environ["APPLE_BUNDLE_ID"]: os.environ["PROFILE_NAME"],
-              },
-          }
-          export_options = Path(os.environ["RUNNER_TEMP"]) / "exportOptions.plist"
-          with export_options.open("wb") as options_file:
-              plistlib.dump(options, options_file)
-          PY
-          mkdir -p "$RUNNER_TEMP/ipa"
-          xcodebuild -exportArchive \
-            -archivePath "$RUNNER_TEMP/Meandune.xcarchive" \
-            -exportPath "$RUNNER_TEMP/ipa" \
-            -exportOptionsPlist "$RUNNER_TEMP/exportOptions.plist" \
-            OTHER_CODE_SIGN_FLAGS="--keychain $RUNNER_TEMP/signing.keychain"
-
-      - name: IPA-Archiv prüfen und Version im Dateinamen setzen
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
           from zipfile import ZipFile
 
-          ipa_dir = Path(os.environ["RUNNER_TEMP"]) / "ipa"
-          ipa_files = list(ipa_dir.glob("*.ipa"))
-          if not ipa_files:
-              raise SystemExit("Es wurde keine .ipa-Datei erzeugt.")
           version = os.environ["IPA_VERSION"]
-          for ipa_file in ipa_files:
-              with ZipFile(ipa_file) as archive:
-                  names = archive.namelist()
-                  if not any(
-                      name.startswith("Payload/") and name.endswith(".app/Info.plist")
-                      for name in names
-                  ):
-                      raise SystemExit(f"{ipa_file.name} enthält keine gültige App-Struktur.")
-              versioned_ipa = ipa_file.with_name(f"Meandune-{version}.ipa")
-              if ipa_file != versioned_ipa:
-                  ipa_file.rename(versioned_ipa)
-              print(f"{versioned_ipa.name}: {versioned_ipa.stat().st_size} Bytes")
+          ipa_path = Path(os.environ["RUNNER_TEMP"]) / "ipa" / f"Meandune-{version}-Sideloadly.ipa"
+          if not ipa_path.is_file() or ipa_path.stat().st_size == 0:
+              raise SystemExit("Die Sideloadly-IPA wurde nicht erzeugt.")
+          with ZipFile(ipa_path) as archive:
+              names = archive.namelist()
+              app_info_names = [
+                  name for name in names
+                  if name.startswith("Payload/")
+                  and name.count("/") == 2
+                  and name.endswith(".app/Info.plist")
+              ]
+              if len(app_info_names) != 1:
+                  raise SystemExit("Die IPA enthält nicht genau eine App-Struktur.")
+              app_info_name = app_info_names[0]
+              app_bundle_name = app_info_name.rsplit("/", 1)[0]
+              with archive.open(app_info_name) as info_file:
+                  info = plistlib.load(info_file)
+              expected_build = version.rsplit(".", 1)[1]
+              expected_values = {
+                  "CFBundleShortVersionString": version,
+                  "CFBundleVersion": expected_build,
+                  "CFBundleIdentifier": os.environ["APPLE_BUNDLE_ID"],
+              }
+              for key, expected in expected_values.items():
+                  if info.get(key) != expected:
+                      raise SystemExit(
+                          f"IPA-Metadaten {key}: erwartet {expected!r}, gefunden {info.get(key)!r}."
+                      )
+              signature_name = f"{app_bundle_name}/_CodeSignature/CodeResources"
+              if signature_name not in names:
+                  raise SystemExit("Die IPA enthält keine ad-hoc-Signatur.")
+          print(f"{ipa_path.name}: {ipa_path.stat().st_size} Bytes; Version {version} ({expected_build})")
           PY
+          VERIFY_DIR="$RUNNER_TEMP/verify"
+          mkdir -p "$VERIFY_DIR"
+          ditto -x -k "$IPA_PATH" "$VERIFY_DIR"
+          codesign --verify --deep --strict --verbose=2 "$VERIFY_DIR/Payload/Meandune.app"
 
-      - name: 🌟 IPA als Artifact hochladen
+      - name: 🌟 Sideloadly-IPA als Artifact hochladen
         uses: actions/upload-artifact@v4
         with:
-          name: Meandune-iPad-Beta-${{ env.IPA_VERSION }}
+          name: Meandune-Sideloadly-Beta-${{ env.IPA_VERSION }}
           path: ${{ runner.temp }}/ipa/*.ipa
           if-no-files-found: error
           retention-days: 30
 
-      - name: Versionierten Release mit IPA anlegen
+      - name: Versionierten Release mit Sideloadly-IPA anlegen
         if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
@@ -226,5 +162,5 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" "${ipa_files[@]}" \
               --title "Meandune $GITHUB_REF_NAME" \
-              --notes "Signiertes Beta-IPA für Meandune $IPA_VERSION auf dem iPad."
+              --notes "Ad-hoc-signierte Beta-IPA für Sideloadly unter Windows. Sideloadly signiert mit deiner Apple ID neu."
           fi
