@@ -1,0 +1,23 @@
+name: Repository prüfen
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  structure:
+    name: Struktur und Plist ohne Xcode prüfen
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v4
+
+      - name: Grundgerüst validieren
+        run: python3 scripts/check_repository.py
+
+      - name: Whitespace-Fehler ausschließen
+        run: git diff --check
