@@ -1,0 +1,21 @@
+# Xcode / Derived Data
+.DS_Store
+DerivedData/
+build/
+*.xcuserstate
+*.xcscopedata
+xcuserdata/
+.swiftpm/
+
+# Build outputs and local signing material
+*.ipa
+*.xcarchive
+*.dSYM/
+*.p12
+*.mobileprovision
+*.keychain
+.signing/
+
+# Editor files
+.idea/
+.vscode/
