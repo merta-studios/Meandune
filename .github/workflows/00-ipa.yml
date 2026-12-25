@@ -13,7 +13,7 @@ permissions:
 jobs:
   build-ipa:
     name: Signiertes Beta-IPA für das iPad
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 45
     env:
       APPLE_BUNDLE_ID: ${{ vars.APPLE_BUNDLE_ID || 'com.merta-studios.Meandune' }}
