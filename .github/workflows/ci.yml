@@ -11,7 +11,7 @@ permissions:
 jobs:
   xcode-build:
     name: Xcode-Build für den iOS-Simulator
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v4
@@ -23,6 +23,7 @@ jobs:
         run: |
           xcodebuild -list -project Meandune.xcodeproj
           plutil -lint Meandune/Info.plist
+          python3 scripts/version.py check
           git diff --check
 
       - name: App für den iOS-Simulator kompilieren
