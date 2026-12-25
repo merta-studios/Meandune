@@ -106,7 +106,8 @@ jobs:
               corrupt_entry = archive.testzip()
               if corrupt_entry is not None:
                   raise SystemExit(f"Defekter ZIP-Eintrag: {corrupt_entry}")
-              names = archive.namelist()
+              items = archive.infolist()
+              names = [item.filename for item in items]
               app_info_names = [
                   name for name in names
                   if name.startswith("Payload/")
@@ -148,7 +149,21 @@ jobs:
               signature_name = f"{app_bundle_name}/_CodeSignature/CodeResources"
               if signature_name not in names:
                   raise SystemExit("Die IPA enthält keine ad-hoc-Signatur.")
-              total_uncompressed = sum(item.file_size for item in archive.infolist())
+              total_uncompressed = sum(item.file_size for item in items)
+              summary_lines = [
+                  f"Version: {version} (Build {expected_build})",
+                  f"IPA: {ipa_path.name} ({ipa_path.stat().st_size} Bytes)",
+                  f"Executable: {executable_path} ({executable_info.file_size} Bytes)",
+                  f"Einträge: {len(names)}; ungepackt: {total_uncompressed} Bytes",
+                  "",
+                  "Dateien:",
+              ]
+              summary_lines.extend(
+                  f"- {item.filename} ({item.file_size} Bytes)" for item in items
+              )
+          Path(os.environ["RUNNER_TEMP"], "ipa-summary.txt").write_text(
+              "\n".join(summary_lines) + "\n", encoding="utf-8"
+          )
           print(
               f"{ipa_path.name}: {ipa_path.stat().st_size} Bytes; "
               f"Version {version} ({expected_build}); "
@@ -182,10 +197,18 @@ jobs:
             echo "::error::Für den Release gibt es kein IPA."
             exit 1
           fi
+          summary_file="$RUNNER_TEMP/ipa-summary.txt"
+          if [[ ! -f "$summary_file" ]]; then
+            echo "::error::Das IPA-Manifest fehlt."
+            exit 1
+          fi
+          release_notes="Ad-hoc-signierte Beta-IPA für Sideloadly unter Windows. Sideloadly signiert mit deiner Apple ID neu."
+          release_notes+=$'\n\n'"$(cat "$summary_file")"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${ipa_files[@]}" --clobber
+            gh release edit "$GITHUB_REF_NAME" --notes "$release_notes"
           else
             gh release create "$GITHUB_REF_NAME" "${ipa_files[@]}" \
               --title "Meandune $GITHUB_REF_NAME" \
-              --notes "Ad-hoc-signierte Beta-IPA für Sideloadly unter Windows. Sideloadly signiert mit deiner Apple ID neu."
+              --notes "$release_notes"
           fi
