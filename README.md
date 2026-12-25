@@ -50,9 +50,9 @@ Es werden keine Notizen oder sonstigen App-Funktionen vorausgesetzt.
 
 | Workflow | Runner | Zweck |
 | --- | --- | --- |
-| [Code prüfen](.github/workflows/ci.yml) | `macos-latest` | Xcode-Projekt, Plist, Versionsabgleich und Swift-Compilation für den iOS-Simulator prüfen |
+| [Code prüfen](.github/workflows/ci.yml) | `macos-14` | Xcode-Projekt, Plist, Versionsabgleich und Swift-Compilation für den iOS-Simulator prüfen |
 | [Repository prüfen](.github/workflows/repository-checks.yml) | `ubuntu-latest` | Schneller Check von Struktur, Plist, Versionsregeln und Xcode-Referenzen |
-| **[🌟 IPA für iPad bauen – Beta](.github/workflows/00-ipa.yml)** | `macos-latest` | Signiertes Beta-IPA mit Versionsdateinamen für das iPad erstellen |
+| **[🌟 IPA für iPad bauen – Beta](.github/workflows/00-ipa.yml)** | `macos-14` | Signiertes Beta-IPA mit Versionsdateinamen für das iPad erstellen |
 
 Die ersten beiden Workflows laufen bei Pushes, Pull Requests und manuell. Der IPA-Workflow steht mit `00-` und ⭐ besonders hervor und läuft manuell oder bei einem Tag, das mit `v` beginnt. Signatur-Geheimnisse werden nicht in Pull-Request-Builds verwendet.
 

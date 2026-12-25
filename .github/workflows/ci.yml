@@ -16,7 +16,7 @@ concurrency:
 jobs:
   xcode-build:
     name: Xcode-Build für den iOS-Simulator
-    runs-on: macos-latest
+    runs-on: macos-14
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v4
