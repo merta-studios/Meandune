@@ -8,11 +8,6 @@ on:
 permissions:
   contents: read
 
-# Push- und Pull-Request-Läufe desselben Branches nicht parallel in der Queue stehen lassen.
-concurrency:
-  group: code-pruefen-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: true
-
 jobs:
   xcode-build:
     name: Xcode-Build für den iOS-Simulator
