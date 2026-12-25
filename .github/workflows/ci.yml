@@ -11,7 +11,8 @@ permissions:
 jobs:
   xcode-build:
     name: Xcode-Build für den iOS-Simulator
-    runs-on: macos-15
+    # Dieselbe macOS-15-Toolchain, aber ohne den aktuell kapazitätsbeschränkten arm64-Pool.
+    runs-on: macos-15-intel
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v4

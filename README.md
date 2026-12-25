@@ -34,7 +34,7 @@ Bei einer Wiederherstellung bleibt die ausdrücklich genannte Version exakt steh
 - Minimaler Platzhalter-Bildschirm
 - Beta-Versionsdatei und Versionswerkzeug
 - Agentenregeln in [AGENTS.md](AGENTS.md)
-- Automatische Code-, Struktur-, Versions- und IPA-Build-Prüfungen
+- Automatische Code-, Struktur-, Versions- und Sideloadly-IPA-Builds
 
 ## Lokal öffnen
 
@@ -50,57 +50,41 @@ Es werden keine Notizen oder sonstigen App-Funktionen vorausgesetzt.
 
 | Workflow | Runner | Zweck |
 | --- | --- | --- |
-| [Code prüfen](.github/workflows/ci.yml) | `macos-15` | Xcode-Projekt, Plist, Versionsabgleich und Swift-Compilation für den iOS-Simulator prüfen |
+| [Code prüfen](.github/workflows/ci.yml) | `macos-15-intel` | Xcode-Projekt, Plist, Versionsabgleich und Swift-Compilation für den iOS-Simulator prüfen |
 | [Repository prüfen](.github/workflows/repository-checks.yml) | `ubuntu-latest` | Schneller Check von Struktur, Plist, Versionsregeln und Xcode-Referenzen |
-| **[🌟 IPA für iPad bauen – Beta](.github/workflows/00-ipa.yml)** | `macos-15` | Signiertes Beta-IPA mit Versionsdateinamen für das iPad erstellen |
+| **[🌟 IPA für Sideloadly unter Windows – Beta](.github/workflows/00-ipa.yml)** | `macos-15-intel` | Ad-hoc-signierte, versionierte IPA für Sideloadly ohne Apple-Secrets erstellen |
 
-Die ersten beiden Workflows laufen bei Pushes, Pull Requests und manuell. Der IPA-Workflow steht mit `00-` und ⭐ besonders hervor und läuft manuell oder bei einem Tag, das mit `v` beginnt. Signatur-Geheimnisse werden nicht in Pull-Request-Builds verwendet.
+Die ersten beiden Workflows laufen bei Pushes, Pull Requests und manuell. Der IPA-Workflow steht mit `00-` und ⭐ besonders hervor und läuft manuell oder bei einem Tag, das mit `v` beginnt.
 
-## 🌟 IPA für das iPad bauen
+## 🌟 IPA mit Sideloadly unter Windows
 
-Eine auf einem physischen iPad installierbare `.ipa` benötigt Apples Signatur. Ein unsignierter Build oder ein Simulator-Build ist **kein** Ersatz. Der Workflow bricht deshalb kontrolliert ab, wenn die Signatur-Konfiguration fehlt.
+Der Workflow benötigt **keine Apple-Developer-Zertifikate, Provisioning-Profile oder GitHub-Secrets**. Er kompiliert die App ohne Developer-Signatur, vergibt eine ad-hoc-Signatur und packt die IPA. Sideloadly ersetzt diese Signatur mit deiner eigenen Apple-ID.
 
-### Was bedeutet die Signatur?
+### Das brauchst du
 
-Apple muss die App für dein iPad freigeben. Du musst mir **keine Passwörter, Schlüssel oder Zertifikate schicken**. Du trägst die nötigen Werte selbst unter GitHub ein; die Anleitung dazu steht weiter unten.
+- Windows und [Sideloadly](https://sideloadly.io/)
+- ein USB-Kabel und dein entsperrtes iPad
+- eine Apple-ID; ein kostenloses Apple-Konto reicht für den ersten Test
+- auf Windows die **Web-Versionen von iTunes und iCloud von Apple**, nicht die Microsoft-Store-Versionen
 
-### 1. Apple-Entwicklerzugang vorbereiten
+### Schritt für Schritt
 
-- Apple Developer Program mit einem Development-Zertifikat verwenden.
-- Das iPad mit seiner UDID im Developer Account registrieren.
-- Ein **Development Provisioning Profile** für die Bundle-ID `com.merta-studios.Meandune` erstellen.
-- Falls eine andere Bundle-ID verwendet wird, die Repository-Variable `APPLE_BUNDLE_ID` setzen und das Provisioning-Profil entsprechend anlegen. Die Bundle-ID im Xcode-Target kann ebenfalls angepasst werden.
+1. Installiere Sideloadly von der offiziellen Seite.
+2. Installiere die Web-Versionen von iTunes und iCloud von Apple. Falls bereits Store-Versionen vorhanden sind, deinstalliere diese zuerst und starte Windows neu.
+3. Verbinde das iPad per USB, entsperre es und tippe bei der Abfrage **Trust** beziehungsweise **Diesem Computer vertrauen**.
+4. Starte nach dem Merge in GitHub **Actions → 🌟 IPA für Sideloadly unter Windows – Beta → Run workflow** und wähle dabei `main` als Branch. Alternativ startet ein `v*`-Tag den Build. Der bereits vorhandene Tag `v0.0.0.1` zeigt auf den älteren Stand und wird dafür nicht wiederverwendet.
+5. Lade nach erfolgreichem Lauf das Artifact **`Meandune-Sideloadly-Beta-<Version>`** oder die Release-Datei **`Meandune-<Version>-Sideloadly.ipa`** herunter. Für die erste IPA ist das beispielsweise `Meandune-0.0.0.1-Sideloadly.ipa`.
+6. Öffne Sideloadly auf dem Windows-PC und ziehe die IPA in das Fenster.
+7. Wähle **Apple ID Sideload** als Installationsart, gib deine Apple-ID ein und klicke auf **Start**. Bei Zwei-Faktor-Authentifizierung gib den von Apple gelieferten Code ein.
+8. Auf dem iPad öffnest du **Einstellungen → Allgemein → VPN & Gerätverwaltung**, wählst deine Apple-ID unter **Developer App** aus und tippst auf **Vertrauen**.
+9. Falls iOS danach nach dem **Entwicklermodus** fragt: **Einstellungen → Datenschutz & Sicherheit → Entwicklermodus** aktivieren und das iPad neu starten.
 
-### 2. GitHub Secrets eintragen
+**Wichtig:** Wähle für diese IPA **Apple ID Sideload**, nicht „Normal Install“ und nicht „Ad-hoc Sign & Install“. Die ad-hoc-Signatur dient nur der Vorbereitung; Sideloadly signiert mit deiner Apple-ID neu.
 
-Unter **Repository → Settings → Secrets and variables → Actions** folgende Secrets anlegen:
+Die Bundle-ID ist standardmäßig `com.merta-studios.Meandune`. Eine abweichende, nicht sensible Repository-Variable `APPLE_BUNDLE_ID` wird vom Workflow übernommen; sie ersetzt keine Signatur-Einrichtung.
 
-| Secret | Inhalt |
-| --- | --- |
-| `APPLE_TEAM_ID` | Team-ID des Apple Developer Accounts |
-| `APPLE_CERTIFICATE_P12_BASE64` | Base64-Text der `.p12`-Datei des Development-Zertifikats einschließlich privatem Schlüssel |
-| `APPLE_CERTIFICATE_PASSWORD` | Passwort der `.p12`-Datei |
-| `APPLE_PROVISIONING_PROFILE_BASE64` | Base64-Text des Development `.mobileprovision`-Profils |
-
-Die Base64-Werte als einzeiligen Text angeben. Auf einem Mac beispielsweise:
-
-```sh
-base64 -i Zertifikat.p12 | tr -d '\r\n' > zertifikat.b64
-base64 -i Profil.mobileprovision | tr -d '\r\n' > profil.b64
-```
-
-Zertifikate, Profile und deren decodierte Dateien nie ins Repository committen; `.gitignore` schützt die üblichen Dateitypen.
-
-Optional kann die nicht sensible Repository-Variable `APPLE_BUNDLE_ID` gesetzt werden. Ohne sie verwendet der Workflow `com.merta-studios.Meandune`.
-
-### 3. Build starten und installieren
-
-1. In GitHub **Actions → 🌟 IPA für iPad bauen – Beta → Run workflow** auswählen.
-2. Nach erfolgreichem Lauf das Artifact **Meandune-iPad-Beta-<Version>** herunterladen. Die IPA-Datei trägt ebenfalls die Version, beispielsweise `Meandune-0.0.0.1.ipa`. Bei einem `v*`-Tag wird das IPA zusätzlich als Datei im GitHub Release bereitgestellt.
-3. Das signierte IPA über **Xcode → Window → Devices and Simulators**, Apple Configurator oder ein MDM-System auf dem iPad installieren. Für Development-Builds kann auf dem iPad der Entwicklermodus aktiviert und das Gerät neu gestartet werden müssen.
-
-Ein einfaches Drag-and-drop einer `.ipa` auf das iPad ist nicht ausreichend. Ohne gültiges Apple-Entwicklerprofil kann dieser Workflow bewusst keine installierbare Datei erzeugen.
+Mit einem kostenlosen Apple-Konto gilt die Signatur grundsätzlich für sieben Tage und maximal drei sideloadete Apps gleichzeitig. Sideloadly kann die App automatisch erneuern, solange der PC eingeschaltet ist und das iPad per USB oder Wi-Fi erreichbar ist. Ein bezahltes Apple-Developer-Konto verlängert die Signatur und hebt die Grenzen auf.
 
 ## Agentenarbeit
 
-Die Regeln für alle Agenten stehen in [AGENTS.md](AGENTS.md). Sie verlangen bei mehreren Auftragspunkten eine vollständige, codebelegte Analyse vor jeder Änderung, ausreichend Zeit statt Hetze, die zwingende Beta-Versionserhöhung nur in der letzten Zahl, die exakte Wiederherstellung ausdrücklich genannter Versionen sowie nach erfolgreichem Abschluss einen Pull Request und Merge. Copilot erhält einen Verweis über [.github/copilot-instructions.md](.github/copilot-instructions.md).
+Die Regeln für alle Agenten stehen in [AGENTS.md](AGENTS.md). Sie verlangen bei mehreren Auftragspunkten eine vollständige, codebelegte Analyse vor jeder Änderung, ausreichend Zeit statt Hetze, die zwingende Beta-Versionserhöhung nur in der letzten Zahl, die exakte Wiederherstellung ausdrücklich genannter Versionen sowie nach erfolgreichem Abschluss einen Pull Request und Merge. Die Installation erfolgt mit Sideloadly unter Windows; Apple-Zugangsdaten gehören nicht ins Repository oder in den CI-Build. Copilot erhält einen Verweis über [.github/copilot-instructions.md](.github/copilot-instructions.md).
