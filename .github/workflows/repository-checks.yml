@@ -16,8 +16,11 @@ jobs:
       - name: Repository auschecken
         uses: actions/checkout@v4
 
-      - name: Grundgerüst validieren
-        run: python3 scripts/check_repository.py
+      - name: Grundgerüst und Beta-Version validieren
+        run: |
+          python3 scripts/check_repository.py
+          python3 scripts/version.py check
+          python3 scripts/test_version.py
 
       - name: Whitespace-Fehler ausschließen
         run: git diff --check

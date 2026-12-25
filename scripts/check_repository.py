@@ -16,6 +16,9 @@ def require(condition: bool, message: str) -> None:
 def main() -> None:
     required_files = (
         "AGENTS.md",
+        "VERSION",
+        "scripts/version.py",
+        "scripts/test_version.py",
         "Meandune/MeanduneApp.swift",
         "Meandune/ContentView.swift",
         "Meandune/Info.plist",
@@ -23,7 +26,7 @@ def main() -> None:
         "Meandune.xcodeproj/xcshareddata/xcschemes/Meandune.xcscheme",
         ".github/workflows/ci.yml",
         ".github/workflows/repository-checks.yml",
-        ".github/workflows/ipa.yml",
+        ".github/workflows/00-ipa.yml",
     )
     for relative_path in required_files:
         require((ROOT / relative_path).is_file(), f"Datei fehlt: {relative_path}")

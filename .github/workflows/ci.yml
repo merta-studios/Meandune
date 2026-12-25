@@ -23,6 +23,7 @@ jobs:
         run: |
           xcodebuild -list -project Meandune.xcodeproj
           plutil -lint Meandune/Info.plist
+          python3 scripts/version.py check
           git diff --check
 
       - name: App für den iOS-Simulator kompilieren

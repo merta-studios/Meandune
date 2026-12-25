@@ -23,8 +23,27 @@ Jeder solche Auftrag wird vollständig durcharbeitet. Ein früher Abbruch nach d
 6. **Änderungen absichern:** Relevante Tests, Builds und Workflows ausführen. Tests bei Bedarf ergänzen oder anpassen. Nicht ausführbare Prüfungen ausdrücklich als solche kennzeichnen.
 7. **Abschlusskontrolle:** Alle ursprünglichen Punkte erneut gegen die Code-Belege prüfen und sicherstellen, dass keine Punktliste offen bleibt.
 
+## Beta-Version und zwingende Erhöhung
+
+Meandune bleibt **Beta**, bis der Eigentümer ausdrücklich anordnet, dass sich die Regeln ändern sollen.
+
+- Die kanonische Version steht in `VERSION` und hat immer das Format **`0.0.0.N`**. Die ersten drei Zahlen bleiben während der Beta ausschließlich `0`.
+- Die initiale Einrichtung startet mit **`0.0.0.1`**. `N` ist eine positive Ganzzahl ohne führende Nullen.
+- Nach jedem folgenden regulären abgeschlossenen Durchgang wird **genau einmal** die letzte Zahl um eins erhöht: `0.0.0.1` wird zu `0.0.0.2`, `0.0.0.299` zu `0.0.0.300`. Es gibt keine künstliche Obergrenze für `N`.
+- Niemals wird während der Beta eine Zahl vor der letzten erhöht. Auch bei großen Versionszahlen bleiben die ersten drei Positionen `0.0.0`.
+- Zuerst werden etwaige für den Durchgang gewünschten IPAs mit der aktuellen Version gebaut. Danach wird mit `python3 scripts/version.py bump` genau eine Erhöhung durchgeführt. Diese Versionserhöhung ist Bestandteil des finalen Pull Requests und Merges.
+- `VERSION`, `MARKETING_VERSION` und `CURRENT_PROJECT_VERSION` in Debug und Release müssen synchron bleiben. Verwende dafür das Versionsskript und prüfe mit `python3 scripts/version.py check`.
+
+## Exakte Wiederherstellung einer alten Version
+
+Eine Wiederherstellung erfolgt nur auf ausdrücklichen Befehl des Eigentümers und nur mit der **exakt vollständigen Versionsnummer**, zum Beispiel `0.0.0.7`.
+
+- Die Version wird mit `python3 scripts/version.py restore 0.0.0.7` exakt wiederhergestellt; der Agent errät oder wählt keine andere Version.
+- Die Wiederherstellung ist eine ausdrückliche Ausnahme von der automatischen Erhöhung: Die genannte Version bleibt nach diesem Wiederherstellungsauftrag exakt stehen. Die nächste reguläre Erhöhung erfolgt erst beim nächsten regulären Durchgang.
+- Danach muss `python3 scripts/version.py check` erfolgreich sein und der Pull Request die wiederhergestellte Version nachweisen.
+
 ## Pull Request und Merge
 
 Nach erfolgreichem Abschluss eines Änderungsauftrags ist **zwingend ein Pull Request gegen `main` und anschließend das Mergen** durchzuführen. Vor dem Merge müssen die relevanten Checks erfolgreich sein; ungetestete oder rote Änderungen werden nicht gemergt. Eine ausdrückliche andere Anweisung des Eigentümers hat Vorrang.
 
-Die Pull-Request-Beschreibung enthält die Checkliste der Auftragspunkte, die Code-Belege und die ausgeführten Prüfungen.
+Die Pull-Request-Beschreibung enthält die Checkliste der Auftragspunkte, die Code-Belege, die Versionsnummer und die ausgeführten Prüfungen.

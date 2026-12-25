@@ -16,6 +16,10 @@ xcuserdata/
 *.keychain
 .signing/
 
+# Python
+__pycache__/
+*.py[cod]
+
 # Editor files
 .idea/
 .vscode/

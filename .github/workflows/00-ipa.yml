@@ -1,4 +1,4 @@
-name: IPA für iPad bauen
+name: 🌟 IPA für iPad bauen – Beta
 
 on:
   workflow_dispatch:
@@ -12,8 +12,9 @@ permissions:
 
 jobs:
   build-ipa:
-    name: Signiertes IPA für das iPad
+    name: Signiertes Beta-IPA für das iPad
     runs-on: macos-latest
+    timeout-minutes: 45
     env:
       APPLE_BUNDLE_ID: ${{ vars.APPLE_BUNDLE_ID || 'com.merta-studios.Meandune' }}
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -23,6 +24,15 @@ jobs:
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v4
+
+      - name: 🌟 Beta-Version für diese IPA festlegen
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/version.py check
+          IPA_VERSION="$(python3 scripts/version.py show)"
+          printf 'IPA_VERSION=%s\n' "$IPA_VERSION" >> "$GITHUB_ENV"
+          echo "🌟 Meandune Beta $IPA_VERSION wird als signierte IPA für das iPad gebaut."
 
       - name: Signing-Konfiguration prüfen
         shell: bash
@@ -162,7 +172,7 @@ jobs:
             -exportOptionsPlist "$RUNNER_TEMP/exportOptions.plist" \
             OTHER_CODE_SIGN_FLAGS="--keychain $RUNNER_TEMP/signing.keychain"
 
-      - name: IPA-Archiv prüfen
+      - name: IPA-Archiv prüfen und Version im Dateinamen setzen
         shell: bash
         run: |
           set -euo pipefail
@@ -175,6 +185,7 @@ jobs:
           ipa_files = list(ipa_dir.glob("*.ipa"))
           if not ipa_files:
               raise SystemExit("Es wurde keine .ipa-Datei erzeugt.")
+          version = os.environ["IPA_VERSION"]
           for ipa_file in ipa_files:
               with ZipFile(ipa_file) as archive:
                   names = archive.namelist()
@@ -183,13 +194,16 @@ jobs:
                       for name in names
                   ):
                       raise SystemExit(f"{ipa_file.name} enthält keine gültige App-Struktur.")
-              print(f"{ipa_file.name}: {ipa_file.stat().st_size} Bytes")
+              versioned_ipa = ipa_file.with_name(f"Meandune-{version}.ipa")
+              if ipa_file != versioned_ipa:
+                  ipa_file.rename(versioned_ipa)
+              print(f"{versioned_ipa.name}: {versioned_ipa.stat().st_size} Bytes")
           PY
 
-      - name: IPA als Artifact hochladen
+      - name: 🌟 IPA als Artifact hochladen
         uses: actions/upload-artifact@v4
         with:
-          name: Meandune-iPad-IPA
+          name: Meandune-iPad-Beta-${{ env.IPA_VERSION }}
           path: ${{ runner.temp }}/ipa/*.ipa
           if-no-files-found: error
           retention-days: 30
@@ -212,5 +226,5 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" "${ipa_files[@]}" \
               --title "Meandune $GITHUB_REF_NAME" \
-              --notes "Signiertes IPA für Meandune auf dem iPad."
+              --notes "Signiertes Beta-IPA für Meandune $IPA_VERSION auf dem iPad."
           fi
