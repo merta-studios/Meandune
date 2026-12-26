@@ -1019,17 +1019,6 @@ struct ToolbarButton<Content: View>: View {
         )
     }
 
-    private var accessibilityTraits: AccessibilityTraits {
-        var traits: AccessibilityTraits = []
-        if isSelected { traits.insert(.isSelected) }
-        traits.insert(isEnabled ? .isEnabled : .isNotEnabled)
-        return traits
-    }
-
-    private var traitsToRemove: AccessibilityTraits {
-        isEnabled ? [.isNotEnabled] : [.isEnabled]
-    }
-
     init(
         content: Content,
         accessibilityLabel: String,
@@ -1110,8 +1099,8 @@ struct ToolbarButton<Content: View>: View {
                 .allowsHitTesting(false)
         )
         .accessibilityLabel(accessibilityLabel)
-        .accessibilityRemoveTraits(traitsToRemove)
-        .accessibilityAddTraits(accessibilityTraits)
+        .accessibilityHint(isEnabled ? "Aktiviert" : "Derzeit nicht verfügbar")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
