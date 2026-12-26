@@ -12,6 +12,11 @@ Meandune ist eine **iPad-Notizen-App**. Derzeit ist nur das technische Grundger�
 - Die Installation erfolgt mit **Sideloadly unter Windows**. Der IPA-Build benötigt keine Apple-Developer-Zertifikate oder Provisioning-Profile; Apple-Zugangsdaten gehören nicht ins Repository oder in den CI-Build.
 - Ergebnisse ehrlich ausweisen: Was wurde ausgeführt, was nicht und warum?
 
+## Icons
+
+- Für die App dürfen ausschließlich eigene Icons aus [merta-studios/MeanduneIcons](https://github.com/merta-studios/MeanduneIcons) verwendet werden. Apple-eigene Icons, SF Symbols und andere von Apple bereitgestellte Icons sind verboten.
+- Eigene SwiftUI-Formen für Greifer, Strichstärken und Farbpunkte sind erlaubt. Für ein Icon, das im Icon-Repository noch nicht verfügbar ist, ist ausschließlich der dort bereitgestellte `PlatzhalterIcon.PNG` zu verwenden – niemals ein Apple-Icon als Ersatz.
+
 ## Pflichtablauf bei Änderungsaufträgen mit mehreren Punkten
 
 Jeder solche Auftrag wird vollständig durcharbeitet. Ein früher Abbruch nach dem ersten Fund ist nicht zulässig.

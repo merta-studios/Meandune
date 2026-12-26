@@ -2,10 +2,11 @@ import SwiftUI
 
 struct ContentView: View {
     var body: some View {
-        Text("Meandune ist eine App.")
-            .font(.title)
-            .multilineTextAlignment(.center)
-            .padding()
+        ZStack {
+            Color(.systemGroupedBackground)
+            ToolbarView()
+        }
+        .ignoresSafeArea()
     }
 }
 
