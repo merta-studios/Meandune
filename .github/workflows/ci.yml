@@ -42,6 +42,7 @@ jobs:
       - name: App für den iOS-Simulator kompilieren
         shell: bash
         run: |
+          set +e
           log_file="$RUNNER_TEMP/xcodebuild.log"
           xcodebuild \
             -project Meandune.xcodeproj \
