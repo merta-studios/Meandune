@@ -1370,7 +1370,13 @@ final class ToolbarHapticBox {
 
     func trigger(style: ToolbarHapticStyle, at location: CGPoint?) {
         guard let view = view else { return }
-        let point = location ?? CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        let requestedPoint = location ?? CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        // Hover coordinates and the probe can have different local origins.
+        // Clamp to the attached view so the system always receives a valid point.
+        let point = CGPoint(
+            x: min(max(requestedPoint.x, view.bounds.minX), view.bounds.maxX),
+            y: min(max(requestedPoint.y, view.bounds.minY), view.bounds.maxY)
+        )
         switch style {
         case .impact:
             if #available(iOS 17.5, *) {
