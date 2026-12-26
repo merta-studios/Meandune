@@ -226,8 +226,8 @@ struct ToolbarView: View {
         // GestureState keeps the moving translation separate from the committed
         // offset, so each drag frame updates only the position of the toolbar.
         let drag = DragGesture(minimumDistance: 0)
-            .updating($dragTranslation) { _, translation, _ in
-                dragTranslation = translation
+            .updating($dragTranslation) { value, state, _ in
+                state = value.translation
             }
             .onChanged { _ in
                 isGripperPressed = true
