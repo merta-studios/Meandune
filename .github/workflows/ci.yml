@@ -40,7 +40,9 @@ jobs:
           git diff --check
 
       - name: App für den iOS-Simulator kompilieren
+        shell: bash
         run: |
+          set +e
           xcodebuild \
             -project Meandune.xcodeproj \
             -scheme Meandune \
@@ -48,4 +50,12 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
-            build
+            build > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/xcodebuild.log"
+          if [[ $status -ne 0 ]]; then
+            grep -E 'error:|fatal error:' "$RUNNER_TEMP/xcodebuild.log" \
+              | while IFS= read -r line; do echo "::error::$line"; done || true
+          fi
+          exit $status
