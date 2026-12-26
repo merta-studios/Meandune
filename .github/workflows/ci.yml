@@ -41,6 +41,7 @@ jobs:
 
       - name: App für den iOS-Simulator kompilieren
         run: |
+          set +e
           xcodebuild \
             -project Meandune.xcodeproj \
             -scheme Meandune \
@@ -48,4 +49,7 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
-            build
+            build > "$RUNNER_TEMP/xcode-build.log" 2>&1
+          status=$?
+          grep -E 'error:|warning:' "$RUNNER_TEMP/xcode-build.log" | sed 's/^/::error::/' || true
+          exit "$status"
