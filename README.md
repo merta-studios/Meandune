@@ -1,6 +1,6 @@
 # Meandune
 
-**Meandune ist eine iPad-Notizen-App.** Derzeit ist nur das technische Grundgerüst vorhanden: eine minimale SwiftUI-Ansicht mit dem Hinweis „Meandune ist eine App.“ Es gibt noch keine Notizfunktion, kein Datenmodell und keine Speicherlogik.
+**Meandune ist eine iPad-Notizen-App.** Derzeit ist das technische Grundgerüst mit einer schwebenden, interaktiven Werkzeugleiste vorhanden. Es gibt noch keine Notizfunktion, Zeichnen, Datenmodell oder Speicherlogik. Haupt- und Neben-Tools werden unabhängig ausgewählt; Rückgängig/Vorgängig und die Verwendung der Tools auf einer Zeichenfläche sind für diesen Schritt noch nicht verbunden.
 
 ## 🌟 Erste IPA und Beta-Version
 
@@ -31,10 +31,14 @@ Bei einer Wiederherstellung bleibt die ausdrücklich genannte Version exakt steh
 - Xcode-Projekt `Meandune.xcodeproj` mit einem gemeinsamen Scheme
 - SwiftUI-App-Target, ausschließlich für iPad konfiguriert
 - Deployment Target iOS 16.0
-- Minimaler Platzhalter-Bildschirm
+- Schwebende Werkzeugleiste mit Greifer, Tools, Strichstärken und Farben
 - Beta-Versionsdatei und Versionswerkzeug
 - Agentenregeln in [AGENTS.md](AGENTS.md)
 - Automatische Code-, Struktur-, Versions- und Sideloadly-IPA-Builds
+
+## Eigene Icons
+
+Die Werkzeugleiste verwendet ausschließlich eigene Icons aus [merta-studios/MeanduneIcons](https://github.com/merta-studios/MeanduneIcons). Apple-eigene Icons und SF Symbols sind nicht zulässig. Für später fehlende Icons ist der dort bereitgestellte `PlatzhalterIcon.PNG` vorgesehen; die Regel steht auch in [AGENTS.md](AGENTS.md).
 
 ## Lokal öffnen
 

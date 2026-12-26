@@ -2,6 +2,7 @@
 """Prüft das Meandune-Grundgerüst ohne externe Python-Pakete."""
 
 from pathlib import Path
+import json
 import plistlib
 
 
@@ -21,6 +22,9 @@ def main() -> None:
         "scripts/test_version.py",
         "Meandune/MeanduneApp.swift",
         "Meandune/ContentView.swift",
+        "Meandune/ToolbarView.swift",
+        "Meandune/Assets.xcassets/Contents.json",
+        "Meandune/Icons/Source/PlatzhalterIcon.PNG",
         "Meandune/Info.plist",
         "Meandune.xcodeproj/project.pbxproj",
         "Meandune.xcodeproj/xcshareddata/xcschemes/Meandune.xcscheme",
@@ -45,8 +49,22 @@ def main() -> None:
         'TARGETED_DEVICE_FAMILY = "2";' in project,
         "Das App-Target ist nicht auf iPad ausgerichtet.",
     )
-    for filename in ("MeanduneApp.swift", "ContentView.swift"):
+    for filename in ("MeanduneApp.swift", "ContentView.swift", "ToolbarView.swift"):
         require(f"path = {filename};" in project, f"{filename} ist nicht im Xcode-Projekt referenziert.")
+    require("path = Assets.xcassets;" in project, "Der Asset-Katalog ist nicht im Xcode-Projekt referenziert.")
+
+    for swift_file in (ROOT / "Meandune").glob("*.swift"):
+        require(
+            "Image(systemName:" not in swift_file.read_text(encoding="utf-8"),
+            f"Apple-SF-Symbol verwendet: {swift_file.relative_to(ROOT)}.",
+        )
+
+    asset_catalog = ROOT / "Meandune/Assets.xcassets"
+    for contents_file in asset_catalog.glob("*.imageset/Contents.json"):
+        contents = json.loads(contents_file.read_text(encoding="utf-8"))
+        for image in contents.get("images", []):
+            asset_file = contents_file.parent / image["filename"]
+            require(asset_file.is_file(), f"Asset-datei fehlt: {asset_file.relative_to(ROOT)}.")
 
     scheme = (ROOT / "Meandune.xcodeproj/xcshareddata/xcschemes/Meandune.xcscheme").read_text(
         encoding="utf-8"

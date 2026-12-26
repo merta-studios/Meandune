@@ -9,6 +9,8 @@
 /* Begin PBXBuildFile section */
 		000000000000000000000009 /* MeanduneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000005 /* MeanduneApp.swift */; };
 		00000000000000000000000A /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000006 /* ContentView.swift */; };
+		000000000000000000000015 /* ToolbarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000018 /* ToolbarView.swift */; };
+		000000000000000000000016 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000017 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -16,6 +18,8 @@
 		000000000000000000000006 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		000000000000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		000000000000000000000008 /* Meandune.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Meandune.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000017 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		000000000000000000000018 /* ToolbarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolbarView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -42,6 +46,8 @@
 			children = (
 				000000000000000000000005 /* MeanduneApp.swift */,
 				000000000000000000000006 /* ContentView.swift */,
+				000000000000000000000018 /* ToolbarView.swift */,
+				000000000000000000000017 /* Assets.xcassets */,
 				000000000000000000000007 /* Info.plist */,
 			);
 			path = Meandune;
@@ -113,6 +119,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				000000000000000000000016 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -125,6 +132,7 @@
 			files = (
 				000000000000000000000009 /* MeanduneApp.swift in Sources */,
 				00000000000000000000000A /* ContentView.swift in Sources */,
+				000000000000000000000015 /* ToolbarView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
