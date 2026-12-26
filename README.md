@@ -4,7 +4,7 @@
 
 ## 🌟 Erste IPA und Beta-Version
 
-Für die **erste IPA ist die Beta-Version `0.0.0.1` vorgesehen**. Nach diesem ersten Durchgang wird die Version genau einmal auf **`0.0.0.2`** erhöht; diese Erhöhung kommt in einen eigenen Pull Request und Merge.
+Die erste IPA mit der Werkzeugleiste wurde mit der Beta-Version **`0.0.0.1`** gebaut. Nach jedem regulär abgeschlossenen Durchgang wird die letzte Versionszahl genau einmal erhöht; diese Erhöhung ist Bestandteil des finalen Pull Requests und Merges.
 
 Die aktuell gültige Version steht immer in [`VERSION`](VERSION). Sie wird mit den Xcode-Einstellungen synchron gehalten.
 
