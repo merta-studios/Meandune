@@ -1152,11 +1152,6 @@ struct ToolbarButton<Content: View>: View {
                 updateTouching(pressing)
             }
         )
-        .background(
-            ToolbarHapticProbe { hapticBox.attach($0) }
-                .frame(width: size, height: size)
-                .allowsHitTesting(false)
-        )
         .accessibilityLabel(accessibilityLabel)
         .accessibilityHint(isEnabled ? "Aktiviert" : "Derzeit nicht verfügbar")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -1181,7 +1176,7 @@ struct ToolbarButton<Content: View>: View {
             // Sensory feedback is driven by hapticGeneration above.
         } else {
             hapticBox.prepare()
-            hapticBox.trigger(style: selectionStyle.hapticStyle, at: hoverTracker.location)
+            hapticBox.trigger(style: selectionStyle.hapticStyle)
         }
     }
 }
@@ -1444,69 +1439,37 @@ extension View {
     }
 }
 
-// A real, attached UIKit view lets the system route view/location-aware
-// feedback to Apple Pencil Pro where supported. The system still decides
-// whether haptics are enabled and whether the hardware can play them.
+// Fallback for systems before SwiftUI sensory feedback. On iOS 17+ the button
+// uses sensoryFeedback instead, which lets the system route Pencil Pro haptics.
+// As with every system feedback API, actual playback depends on the device,
+// foreground state and the user's haptics settings.
 final class ToolbarHapticBox {
-    private weak var view: UIView?
     private var impactGenerator: UIImpactFeedbackGenerator?
     private var selectionGenerator: UISelectionFeedbackGenerator?
 
-    func attach(_ view: UIView) {
-        guard self.view !== view else { return }
-        self.view = view
-        if #available(iOS 17.5, *) {
-            impactGenerator = UIImpactFeedbackGenerator(style: .light, view: view)
-            selectionGenerator = UISelectionFeedbackGenerator(view: view)
-        } else {
+    private func ensureGenerators() {
+        if impactGenerator == nil {
             impactGenerator = UIImpactFeedbackGenerator(style: .light)
+        }
+        if selectionGenerator == nil {
             selectionGenerator = UISelectionFeedbackGenerator()
         }
-        prepare()
     }
 
     func prepare() {
+        ensureGenerators()
         impactGenerator?.prepare()
         selectionGenerator?.prepare()
     }
 
-    func trigger(style: ToolbarHapticStyle, at location: CGPoint?) {
-        guard let view = view else { return }
-        let requestedPoint = location ?? CGPoint(x: view.bounds.midX, y: view.bounds.midY)
-        // Hover coordinates and the probe can have different local origins.
-        // Clamp to the attached view so the system always receives a valid point.
-        let point = CGPoint(
-            x: min(max(requestedPoint.x, view.bounds.minX), view.bounds.maxX),
-            y: min(max(requestedPoint.y, view.bounds.minY), view.bounds.maxY)
-        )
+    func trigger(style: ToolbarHapticStyle) {
+        ensureGenerators()
         switch style {
         case .impact:
-            if #available(iOS 17.5, *) {
-                impactGenerator?.impactOccurred(intensity: 0.45, at: point)
-            } else {
-                impactGenerator?.impactOccurred()
-            }
+            impactGenerator?.impactOccurred(intensity: 0.45)
         case .selection:
-            if #available(iOS 17.5, *) {
-                selectionGenerator?.selectionChanged(at: point)
-            } else {
-                selectionGenerator?.selectionChanged()
-            }
+            selectionGenerator?.selectionChanged()
         }
         prepare()
     }
-}
-
-struct ToolbarHapticProbe: UIViewRepresentable {
-    let onView: (UIView) -> Void
-
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.backgroundColor = .clear
-        view.isUserInteractionEnabled = false
-        onView(view)
-        return view
-    }
-
-    func updateUIView(_ uiView: UIView, context: Context) {}
 }
