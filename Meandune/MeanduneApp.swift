@@ -98,7 +98,7 @@ final class SingleInputWindow: UIWindow {
 
     func resetInput() {
         activeTouch = nil
-        blockedTouches.removeAll()
+        blockedTouches.removeAllObjects()
     }
 
     private var hasActiveBlockedTouch: Bool {
