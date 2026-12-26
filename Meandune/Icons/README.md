@@ -23,7 +23,7 @@ Rückgängig und Vorgängig verwenden `rueckgaengig.svg` beziehungsweise
 
 Füller (`fueller.svg`), Fineliner (`kugelschreiber.svg`), Pinsel
 (`pinsel.svg`), Marker (`textmarker.svg`), Bleistift (`buntstift.svg`), Tape
-(`klebeband.svg`) und Zauberstab/Sterne (`zubehoer.svg`).
+(`klebeband.svg`) und Laser Pointer (`laserpointer.svg`).
 
 Der bereitgestellte `PlatzhalterIcon.PNG` ist als `platzhalter` im Asset-Katalog
 enthalten und dient als Laufzeit-Fallback, falls ein künftiges Icon-Asset fehlt.
