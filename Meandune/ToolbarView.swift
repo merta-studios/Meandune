@@ -544,7 +544,12 @@ struct ToolbarButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed && enabled
-        let usesNativeHover = #available(iOS 17.0, *)
+        let usesNativeHover: Bool
+        if #available(iOS 17.0, *) {
+            usesNativeHover = true
+        } else {
+            usesNativeHover = false
+        }
         let customHover = hovered && !usesNativeHover && enabled
         let background: Color
         let foreground: Color
@@ -653,7 +658,12 @@ struct ColorButtonStyle: ButtonStyle {
     let selected: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        let usesNativeHover = #available(iOS 17.0, *)
+        let usesNativeHover: Bool
+        if #available(iOS 17.0, *) {
+            usesNativeHover = true
+        } else {
+            usesNativeHover = false
+        }
         let fallbackHover = hovered && !usesNativeHover
         let outerOpacity = configuration.isPressed
             ? 0.16
