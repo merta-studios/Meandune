@@ -22,6 +22,18 @@ jobs:
       - name: Repository auschecken
         uses: actions/checkout@v4
 
+      - name: Xcode 26 für Liquid Glass auswählen
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode_app="$(find /Applications -maxdepth 1 -type d -name 'Xcode_26*.app' | sort | tail -n 1)"
+          if [[ -z "$xcode_app" ]]; then
+            echo "::error::Kein Xcode-26-SDK auf dem Runner gefunden."
+            exit 1
+          fi
+          sudo xcode-select --switch "$xcode_app"
+          xcodebuild -version
+
       - name: 🌟 Beta-Version für diese IPA festlegen
         shell: bash
         run: |
