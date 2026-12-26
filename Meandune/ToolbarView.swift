@@ -530,15 +530,29 @@ struct ToolbarView: View {
     }
 
     private var gripperBackground: some View {
-        GripperBackgroundShape(cornerRadius: ToolbarLayout.cornerRadius)
-            .fill(ToolbarColors.gripperBase(for: colorScheme))
-            .frame(
-                width: ToolbarLayout.gripperBackgroundWidth,
-                height: ToolbarLayout.naturalHeight
+        ZStack(alignment: .topLeading) {
+            Rectangle()
+                .fill(ToolbarColors.gripperBase(for: colorScheme))
+                .frame(
+                    width: ToolbarLayout.gripperBackgroundWidth,
+                    height: ToolbarLayout.naturalHeight
+                )
+        }
+        .frame(
+            width: ToolbarLayout.naturalWidth,
+            height: ToolbarLayout.naturalHeight
+        )
+        // Use the exact same continuous rounded rectangle as the bar. Only
+        // the left rectangle is filled, so its right edge remains square.
+        .clipShape(
+            RoundedRectangle(
+                cornerRadius: ToolbarLayout.cornerRadius,
+                style: .continuous
             )
-            .opacity(gripperBackgroundOpacity)
-            .animation(.easeInOut(duration: 0.18), value: gripperBackgroundOpacity)
-            .allowsHitTesting(false)
+        )
+        .opacity(gripperBackgroundOpacity)
+        .animation(.easeInOut(duration: 0.18), value: gripperBackgroundOpacity)
+        .allowsHitTesting(false)
     }
 
     private var toolbarBackground: some View {
@@ -1407,42 +1421,6 @@ struct GripperView: View {
         .onHover { onHoverChanged($0) }
         .accessibilityLabel("Werkzeugleiste verschieben")
         .accessibilityHint("Gedrückt halten und ziehen")
-    }
-}
-
-// A left-rounded, right-square shape follows the bar's outer contour exactly.
-// It reaches the left/top/bottom edges without a rectangular corner spill.
-struct GripperBackgroundShape: Shape {
-    let cornerRadius: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        let radius = min(cornerRadius, min(rect.width / 2, rect.height / 2))
-        guard radius > 0, rect.width > 0, rect.height > 0 else {
-            return Path(rect)
-        }
-
-        let k = 0.5522847498
-        let minX = rect.minX
-        let minY = rect.minY
-        let maxX = rect.maxX
-        let maxY = rect.maxY
-        var path = Path()
-        path.move(to: CGPoint(x: maxX, y: minY))
-        path.addLine(to: CGPoint(x: minX + radius, y: minY))
-        path.addCurve(
-            to: CGPoint(x: minX, y: minY + radius),
-            control1: CGPoint(x: minX + radius * (1 - k), y: minY),
-            control2: CGPoint(x: minX, y: minY + radius * (1 - k))
-        )
-        path.addLine(to: CGPoint(x: minX, y: maxY - radius))
-        path.addCurve(
-            to: CGPoint(x: minX + radius, y: maxY),
-            control1: CGPoint(x: minX, y: maxY - radius * (1 - k)),
-            control2: CGPoint(x: minX + radius * (1 - k), y: maxY)
-        )
-        path.addLine(to: CGPoint(x: maxX, y: maxY))
-        path.closeSubpath()
-        return path
     }
 }
 
