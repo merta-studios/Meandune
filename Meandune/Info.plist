@@ -28,6 +28,15 @@
     <dict>
         <key>UIApplicationSupportsMultipleScenes</key>
         <false/>
+        <key>UISceneConfiguration</key>
+        <array>
+            <dict>
+                <key>UISceneConfigurationName</key>
+                <string>Default Configuration</string>
+                <key>UISceneDelegateClassName</key>
+                <string>$(PRODUCT_MODULE_NAME).MeanduneSceneDelegate</string>
+            </dict>
+        </array>
     </dict>
     <key>UISupportedInterfaceOrientations~ipad</key>
     <array>
