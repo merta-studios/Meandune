@@ -226,17 +226,20 @@ struct FloatingWindow: View {
                 .frame(width: 18, height: 12)
                 .position(tailPosition)
 
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(bubbleBackground)
-                .stroke(bubbleBorder, lineWidth: 1)
-                .shadow(
-                    color: colorScheme == .dark
-                        ? Color.black.opacity(0.35)
-                        : Color.black.opacity(0.14),
-                    radius: 12,
-                    x: 0,
-                    y: 5
-                )
+            ZStack {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(bubbleBackground)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(bubbleBorder, lineWidth: 1)
+            }
+            .shadow(
+                color: colorScheme == .dark
+                    ? Color.black.opacity(0.35)
+                    : Color.black.opacity(0.14),
+                radius: 12,
+                x: 0,
+                y: 5
+            )
         }
         .frame(width: frame.width, height: frame.height)
         // The bubble itself is a hit-test surface. Without this explicit shape,

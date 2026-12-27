@@ -34,9 +34,9 @@ enum PencilModelGeometry {
         data.split(whereSeparator: { $0 == ";" || $0.isNewline }).map { vertex in
             let values = vertex.split(separator: ",")
             return SCNVector3(
-                x: CGFloat(double(values[0])),
-                y: CGFloat(double(values[1])),
-                z: CGFloat(double(values[2]))
+                x: Float(double(values[0])),
+                y: Float(double(values[1])),
+                z: Float(double(values[2]))
             )
         }
     }

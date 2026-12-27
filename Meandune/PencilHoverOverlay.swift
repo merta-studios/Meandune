@@ -116,9 +116,9 @@ enum PencilPoseTransform {
         let projectedLength = cos(altitude)
         let halfLength = modelLength / 2
         return SCNVector3(
-            x: halfLength * projectedLength * sin(pose.azimuth),
-            y: -halfLength * projectedLength * cos(pose.azimuth),
-            z: halfLength * sin(altitude)
+            x: Float(halfLength * projectedLength * sin(pose.azimuth)),
+            y: Float(-halfLength * projectedLength * cos(pose.azimuth)),
+            z: Float(halfLength * sin(altitude))
         )
     }
 
@@ -171,12 +171,12 @@ struct PencilModelView: UIViewRepresentable {
 
             let camera = SCNCamera()
             camera.usesOrthographicProjection = true
-            camera.orthographicSize = PencilPoseTransform.orthographicSize
+            camera.orthographicScale = Double(PencilPoseTransform.orthographicSize / 2)
             camera.zNear = 0.1
             camera.zFar = 500
             cameraNode.camera = camera
             scene.rootNode.addChildNode(cameraNode)
-            scene.pointOfView = cameraNode
+            view.pointOfView = cameraNode
 
             poseNode.addChildNode(tiltNode)
             tiltNode.addChildNode(flatSideNode)
@@ -193,9 +193,9 @@ struct PencilModelView: UIViewRepresentable {
 
         func update(pose: PencilHoverPoseData) {
             let altitude = PencilPoseTransform.altitude(for: pose)
-            poseNode.eulerAngles = SCNVector3(x: 0, y: 0, z: pose.azimuth)
+            poseNode.eulerAngles = SCNVector3(x: 0, y: 0, z: Float(pose.azimuth))
             tiltNode.eulerAngles = SCNVector3(
-                x: CGFloat.pi / 2 - altitude,
+                x: Float(CGFloat.pi / 2 - altitude),
                 y: 0,
                 z: 0
             )

@@ -165,9 +165,9 @@ enum ToolbarLayout {
             height: naturalHeight
         )
     }
-    static let gripperBackdropOffset = CGPoint(
-        x: -(gripperPadding + outerPadding),
-        y: -outerPadding
+    static let gripperBackdropOffset = CGSize(
+        width: -(gripperPadding + outerPadding),
+        height: -outerPadding
     )
     static let mainSectionPadding: CGFloat = 10
     static let thicknessLeadingPadding: CGFloat = 10
