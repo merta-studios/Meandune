@@ -77,12 +77,11 @@ jobs:
 
           data = json.load(sys.stdin)
           candidates = []
-          for runtime in data.get("runtimes", []):
-              for group in runtime.get("devices", {}).values():
-                  devices = group if isinstance(group, list) else [group]
-                  for device in devices:
-                      if device.get("isAvailable", True):
-                          candidates.append((device.get("name", ""), device["udid"]))
+          for group in data.get("devices", {}).values():
+              devices = group if isinstance(group, list) else [group]
+              for device in devices:
+                  if device.get("isAvailable", True):
+                      candidates.append((device.get("name", ""), device["udid"]))
           if not candidates:
               print(json.dumps(data), file=sys.stderr)
               raise SystemExit("Kein verfügbarer Simulator gefunden.")
