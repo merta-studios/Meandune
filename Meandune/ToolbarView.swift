@@ -1308,7 +1308,6 @@ final class ToolbarInteractionProbeView: UIView {
         backgroundColor = .clear
         isAccessibilityElement = false
         accessibilityElementsHidden = true
-        importantForAccessibility = .no
     }
 
     required init?(coder: NSCoder) {
@@ -1317,7 +1316,6 @@ final class ToolbarInteractionProbeView: UIView {
         backgroundColor = .clear
         isAccessibilityElement = false
         accessibilityElementsHidden = true
-        importantForAccessibility = .no
     }
 
     override func didMoveToWindow() {
