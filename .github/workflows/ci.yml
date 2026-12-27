@@ -11,8 +11,8 @@ permissions:
 jobs:
   xcode-build:
     name: Xcode-Build für den iOS-Simulator
-    # Use the proven Xcode 26 runner; the macOS 15 Intel pool can stay queued.
-    runs-on: macos-26
+    # The Intel pool has successfully started Xcode 26 simulator builds.
+    runs-on: macos-15-intel
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v4
