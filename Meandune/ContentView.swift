@@ -5,7 +5,10 @@ struct ContentView: View {
         ZStack {
             Color(.systemGroupedBackground)
             ToolbarView()
+            FloatingWindowHost()
+            PencilHoverOverlay()
         }
+        .font(AppTypography.font())
         .ignoresSafeArea()
     }
 }

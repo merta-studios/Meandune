@@ -26,6 +26,7 @@ final class MeanduneAppDelegate: UIResponder, UIApplicationDelegate {
 
 final class MeanduneSceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+    private var pencilHoverController: PencilHoverController?
 
     func scene(
         _ scene: UIScene,
@@ -34,13 +35,22 @@ final class MeanduneSceneDelegate: UIResponder, UIWindowSceneDelegate {
     ) {
         guard let windowScene = scene as? UIWindowScene else { return }
         let window = SingleInputWindow(windowScene: windowScene)
+        // The custom gate remains authoritative for simultaneous touches; this
+        // also tells UIKit not to deliver a multi-touch sequence to the root UI.
+        window.isMultipleTouchEnabled = false
         window.rootViewController = UIHostingController(rootView: ContentView())
+        let hoverController = PencilHoverController(state: .shared)
+        hoverController.attach(to: window)
+        pencilHoverController = hoverController
         self.window = window
         window.makeKeyAndVisible()
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {
         (window as? SingleInputWindow)?.resetInput()
+        pencilHoverController?.detach()
+        pencilHoverController = nil
+        FloatingWindowManager.shared.dismiss()
         window = nil
     }
 }
@@ -53,6 +63,7 @@ final class SingleInputGate {
     static let shared = SingleInputGate()
 
     private var activeTouch: UITouch?
+    private var activeTouchType: UITouch.TouchType?
     private let blockedTouches = NSHashTable<UITouch>(options: .strongMemory)
 
     private init() {}
@@ -61,6 +72,12 @@ final class SingleInputGate {
         guard touch.phase == .began else { return isAdmitted(touch) }
         if activeTouch === touch { return true }
         if blockedTouches.contains(touch) { return false }
+        // Make the no Pencil/finger mixing rule explicit in addition to the
+        // one-active-touch rule below. A second type can never take ownership.
+        if let activeTouchType, touch.type != activeTouchType {
+            blockedTouches.add(touch)
+            return false
+        }
         // Do not reconcile here. A touch which has ended but has not yet been
         // delivered still belongs to the current event and must not be replaced
         // by another began touch in that same event.
@@ -69,6 +86,7 @@ final class SingleInputGate {
             return false
         }
         activeTouch = touch
+        activeTouchType = touch.type
         return true
     }
 
@@ -86,6 +104,7 @@ final class SingleInputGate {
     func reject(_ touch: UITouch) {
         if activeTouch === touch {
             activeTouch = nil
+            activeTouchType = nil
         }
         blockedTouches.add(touch)
     }
@@ -95,6 +114,7 @@ final class SingleInputGate {
     func finish(_ touch: UITouch) {
         if activeTouch === touch {
             activeTouch = nil
+            activeTouchType = nil
         }
         blockedTouches.remove(touch)
     }
@@ -103,6 +123,7 @@ final class SingleInputGate {
         for touch in touches {
             if activeTouch === touch {
                 activeTouch = nil
+                activeTouchType = nil
             }
             blockedTouches.remove(touch)
         }
@@ -110,6 +131,7 @@ final class SingleInputGate {
 
     func reset() {
         activeTouch = nil
+        activeTouchType = nil
         blockedTouches.removeAllObjects()
     }
 
@@ -216,6 +238,16 @@ final class SingleInputWindow: UIWindow {
             _ = SingleInputGate.shared.admit(touch)
         }
 
+        // Dismiss an open mini-window on the began event, not on release and
+        // not with a hide animation. This path is shared by finger and Pencil.
+        for touch in touches where touch.phase == .began
+            && SingleInputGate.shared.isAdmitted(touch) {
+            _ = FloatingWindowManager.shared.handleTouch(
+                at: touch.location(in: self),
+                in: self
+            )
+        }
+
         // Observe the actual began event before super.sendEvent. This is the
         // early visual/haptic path; it does not consume the touch or replace
         // Button's release action.
@@ -256,6 +288,9 @@ final class SingleInputWindow: UIWindow {
         didAttemptTarget = true
 
         let point = touch.location(in: self)
+        // A tap inside the mini-window must not fall through to a toolbar
+        // button underneath it. Outside taps have already dismissed it above.
+        guard !FloatingWindowManager.shared.contains(point, in: self) else { return }
         guard let target = ToolbarInteractionRegistry.shared.target(
             at: point,
             in: self
