@@ -32,9 +32,9 @@ def run(*args: str) -> subprocess.CompletedProcess[str]:
 def collect_json_devices(value: Any, candidates: list[tuple[str, str]]) -> None:
     """Handle both the old runtimes wrapper and the current devices map."""
     if isinstance(value, dict):
-        if "udid" in value and "name" in value:
+        if "udid" in value and "name" in value and "deviceTypeIdentifier" in value:
             name = str(value["name"])
-            device_type = str(value.get("deviceTypeIdentifier", ""))
+            device_type = str(value["deviceTypeIdentifier"])
             is_ios_device = (
                 name.startswith(("iPad", "iPhone"))
                 or "SimDeviceType.iPad" in device_type
@@ -61,7 +61,16 @@ def json_candidates() -> list[tuple[str, str]]:
         print(result.stdout, file=sys.stderr)
         return []
     candidates: list[tuple[str, str]] = []
-    collect_json_devices(data, candidates)
+    # Only inspect device collections. Other top-level collections can contain
+    # device-pair UDIDs, which are not bootable simulator device identifiers.
+    device_data = data.get("devices")
+    if device_data is None:
+        device_data = [
+            runtime.get("devices", {})
+            for runtime in data.get("runtimes", [])
+            if isinstance(runtime, dict)
+        ]
+    collect_json_devices(device_data, candidates)
     return candidates
 
 

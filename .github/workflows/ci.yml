@@ -101,7 +101,8 @@ jobs:
             :
           else
             boot_status=$?
-            xcrun simctl list devices | grep "$simulator_id" || true
+            cat "$boot_log"
+            xcrun simctl list devices 2>&1 | grep -i -E "$simulator_id|iPad|iPhone" | head -30 || true
             echo "::error::Simulator-Bootstatus fehlgeschlagen (Exit $boot_status)."
             exit "$boot_status"
           fi
