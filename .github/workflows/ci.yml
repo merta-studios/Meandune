@@ -53,7 +53,8 @@ jobs:
             build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
           status=${PIPESTATUS[0]}
           if (( status != 0 )); then
-            grep -E 'error:|warning:|error TS|Compilation failed' "$RUNNER_TEMP/xcodebuild.log" \
+            echo "::error::xcodebuild exited with $status; last log lines follow"
+            tail -n 120 "$RUNNER_TEMP/xcodebuild.log" \
               | while IFS= read -r line; do echo "::error::$line"; done
           fi
           exit "$status"
