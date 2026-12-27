@@ -85,24 +85,22 @@ jobs:
           simulator_id="$(cat "$simulator_id_file")"
           echo "SIMULATOR_ID=$simulator_id" >> "$GITHUB_ENV"
           echo "::notice::Ausgewählter Simulator: $simulator_id"
-          boot_log="$RUNNER_TEMP/meandune-simulator-boot.log"
-          if xcrun simctl boot "$simulator_id" > "$boot_log" 2>&1; then
-            :
+          # bootstatus -b is the documented boot-and-wait operation. In
+          # particular, do not pass the unrelated -status option to simctl.
+          boot_status_log="$RUNNER_TEMP/meandune-simulator-bootstatus.log"
+          if xcrun simctl bootstatus "$simulator_id" -b > "$boot_status_log" 2>&1; then
+            cat "$boot_status_log"
           else
             boot_status=$?
-            state="$(xcrun simctl list devices | grep "$simulator_id" || true)"
-            if [[ "$state" != *Booted* ]]; then
-              cat "$boot_log"
-              echo "::error::Simulator konnte nicht gebootet werden: $state"
-              exit "$boot_status"
-            fi
-          fi
-          if xcrun simctl bootstatus "$simulator_id" -status; then
-            :
-          else
-            boot_status=$?
-            cat "$boot_log"
-            xcrun simctl list devices 2>&1 | grep -i -E "$simulator_id|iPad|iPhone" | head -30 || true
+            cat "$boot_status_log"
+            xcrun simctl list devices 2>&1 | grep -i -E "$simulator_id|iPad|iPhone" | head -30 > "$RUNNER_TEMP/meandune-simulator-state.log" || true
+            cat "$RUNNER_TEMP/meandune-simulator-state.log"
+            while IFS= read -r line; do
+              [[ -n "$line" ]] && echo "::error::$line"
+            done < "$boot_status_log"
+            while IFS= read -r line; do
+              [[ -n "$line" ]] && echo "::error::Simulator-Status: $line"
+            done < "$RUNNER_TEMP/meandune-simulator-state.log"
             echo "::error::Simulator-Bootstatus fehlgeschlagen (Exit $boot_status)."
             exit "$boot_status"
           fi
