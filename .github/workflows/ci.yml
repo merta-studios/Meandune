@@ -11,7 +11,7 @@ permissions:
 jobs:
   xcode-build:
     name: Xcode-Build für den iOS-Simulator
-    # Dieselbe macOS-15-Toolchain, aber ohne den aktuell kapazitätsbeschränkten arm64-Pool.
+    # The Intel pool has successfully started Xcode 26 simulator builds.
     runs-on: macos-15-intel
     steps:
       - name: Repository auschecken
@@ -40,7 +40,10 @@ jobs:
           git diff --check
 
       - name: App für den iOS-Simulator kompilieren
+        shell: bash
         run: |
+          # GitHub's default Bash uses -e; disable it so the failure block runs.
+          set +e
           xcodebuild \
             -project Meandune.xcodeproj \
             -scheme Meandune \
@@ -48,4 +51,18 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
-            build
+            build > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/xcodebuild.log"
+          if (( status != 0 )); then
+            echo "::error::xcodebuild exited with status $status"
+            grep -E 'error:|warning:|type checker|too complex|Expression was|Segmentation fault|signal' \
+              "$RUNNER_TEMP/xcodebuild.log" | head -60 > "$RUNNER_TEMP/xcode-errors.log" || true
+            if [[ ! -s "$RUNNER_TEMP/xcode-errors.log" ]]; then
+              head -n 60 "$RUNNER_TEMP/xcodebuild.log" > "$RUNNER_TEMP/xcode-errors.log"
+            fi
+            while IFS= read -r line; do
+              echo "::error::$line"
+            done < "$RUNNER_TEMP/xcode-errors.log"
+            exit "$status"
+          fi

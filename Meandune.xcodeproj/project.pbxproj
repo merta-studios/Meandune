@@ -11,6 +11,11 @@
 		00000000000000000000000A /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000006 /* ContentView.swift */; };
 		000000000000000000000015 /* ToolbarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000018 /* ToolbarView.swift */; };
 		000000000000000000000016 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000017 /* Assets.xcassets */; };
+		000000000000000000000019 /* MagneticHover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000020 /* MagneticHover.swift */; };
+		00000000000000000000001A /* FloatingWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000021 /* FloatingWindow.swift */; };
+		00000000000000000000001B /* AppTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000022 /* AppTypography.swift */; };
+		00000000000000000000001C /* PencilHoverOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000023 /* PencilHoverOverlay.swift */; };
+		00000000000000000000001D /* PencilModelGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000024 /* PencilModelGeometry.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -20,6 +25,11 @@
 		000000000000000000000008 /* Meandune.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Meandune.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000017 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		000000000000000000000018 /* ToolbarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolbarView.swift; sourceTree = "<group>"; };
+		000000000000000000000020 /* MagneticHover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MagneticHover.swift; sourceTree = "<group>"; };
+		000000000000000000000021 /* FloatingWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingWindow.swift; sourceTree = "<group>"; };
+		000000000000000000000022 /* AppTypography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTypography.swift; sourceTree = "<group>"; };
+		000000000000000000000023 /* PencilHoverOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilHoverOverlay.swift; sourceTree = "<group>"; };
+		000000000000000000000024 /* PencilModelGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilModelGeometry.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -47,6 +57,11 @@
 				000000000000000000000005 /* MeanduneApp.swift */,
 				000000000000000000000006 /* ContentView.swift */,
 				000000000000000000000018 /* ToolbarView.swift */,
+				000000000000000000000020 /* MagneticHover.swift */,
+				000000000000000000000021 /* FloatingWindow.swift */,
+				000000000000000000000022 /* AppTypography.swift */,
+				000000000000000000000023 /* PencilHoverOverlay.swift */,
+				000000000000000000000024 /* PencilModelGeometry.swift */,
 				000000000000000000000017 /* Assets.xcassets */,
 				000000000000000000000007 /* Info.plist */,
 			);
@@ -133,6 +148,11 @@
 				000000000000000000000009 /* MeanduneApp.swift in Sources */,
 				00000000000000000000000A /* ContentView.swift in Sources */,
 				000000000000000000000015 /* ToolbarView.swift in Sources */,
+				000000000000000000000019 /* MagneticHover.swift in Sources */,
+				00000000000000000000001A /* FloatingWindow.swift in Sources */,
+				00000000000000000000001B /* AppTypography.swift in Sources */,
+				00000000000000000000001C /* PencilHoverOverlay.swift in Sources */,
+				00000000000000000000001D /* PencilModelGeometry.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -186,7 +206,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -195,7 +215,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.0.7;
+				MARKETING_VERSION = 0.0.0.8;
 				PRODUCT_BUNDLE_IDENTIFIER = com.merta-studios.Meandune;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = NO;
@@ -207,7 +227,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -216,7 +236,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.0.7;
+				MARKETING_VERSION = 0.0.0.8;
 				PRODUCT_BUNDLE_IDENTIFIER = com.merta-studios.Meandune;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = NO;
