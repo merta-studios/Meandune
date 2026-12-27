@@ -42,6 +42,7 @@ jobs:
       - name: App für den iOS-Simulator kompilieren
         shell: bash
         run: |
+          set +e
           set -o pipefail
           xcodebuild \
             -project Meandune.xcodeproj \
