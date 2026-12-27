@@ -1359,7 +1359,11 @@ struct ToolbarInteractionProbe: UIViewRepresentable {
         view.setNeedsLayout()
     }
 
-    func dismantleUIView(_ view: ToolbarInteractionProbeView, coordinator: Context.Coordinator) {
+    static func dismantleUIView(
+        _ view: ToolbarInteractionProbeView,
+        coordinator: Coordinator
+    ) {
+        guard let target = view.target else { return }
         ToolbarInteractionRegistry.shared.unregister(target)
         target.detach(view)
     }
