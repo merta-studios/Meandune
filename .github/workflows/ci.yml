@@ -57,3 +57,11 @@ jobs:
               | while IFS= read -r line; do echo "::error::$line"; done
           fi
           exit "$status"
+
+      - name: Temporäres Compiler-Log hochladen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-diagnostics
+          path: ${{ runner.temp }}/xcodebuild.log
+          if-no-files-found: warn
