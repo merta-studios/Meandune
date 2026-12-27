@@ -40,7 +40,9 @@ jobs:
           git diff --check
 
       - name: App für den iOS-Simulator kompilieren
+        shell: bash
         run: |
+          set -o pipefail
           xcodebuild \
             -project Meandune.xcodeproj \
             -scheme Meandune \
@@ -48,4 +50,10 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
-            build
+            build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
+          status=${PIPESTATUS[0]}
+          if (( status != 0 )); then
+            grep -E 'error:|warning:|error TS|Compilation failed' "$RUNNER_TEMP/xcodebuild.log" \
+              | while IFS= read -r line; do echo "::error::$line"; done
+          fi
+          exit "$status"
