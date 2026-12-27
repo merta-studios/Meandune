@@ -138,6 +138,18 @@ jobs:
           fi
           status="$(cat "$status_file")"
           if [[ "$status" -eq 0 ]]; then
+            passed_count="$(grep -E 'Test Case .* passed' "$RUNNER_TEMP/xcodebuild-tests.log" | wc -l)"
+            if [[ "$passed_count" -lt 10 ]]; then
+              echo "::error::XCTest meldete nur $passed_count statt mindestens 10 bestandener Testfälle."
+              tail -40 "$RUNNER_TEMP/xcodebuild-tests.log" | while IFS= read -r line; do
+                [[ -n "$line" ]] && echo "::error::Test-Log-Ende: $line"
+              done
+              exit 1
+            fi
+            grep -E 'Test Case .* passed|Test Suite .* passed' "$RUNNER_TEMP/xcodebuild-tests.log" \
+              | tail -12 | while IFS= read -r line; do
+                [[ -n "$line" ]] && echo "::notice::XCTest: $line"
+              done
             exit 0
           fi
           echo "::error::xcodebuild test exited with status $status"
