@@ -1603,7 +1603,10 @@ struct ToolbarButtonStyle: ButtonStyle {
             // An unselected press and hover are neutral gray. A selected button
             // uses the matched-geometry circle itself, so there are not two
             // overlapping backgrounds to hide or slide independently.
-            interactionVisible = !selected && (interactionHighlighted || pressed)
+            // Keep an independent hover visible on other buttons while one
+            // button is pressed. The global interactionHighlight is only a
+            // fallback for neutral controls; it must not hide this hover.
+            interactionVisible = !selected && (pressed || hovered)
             foreground = selected
                 ? ToolbarColors.accentForeground(for: colorScheme)
                 : ToolbarColors.icon(for: colorScheme)
@@ -1617,7 +1620,7 @@ struct ToolbarButtonStyle: ButtonStyle {
         case .neutral:
             // Colors and other neutral controls never keep a persistent
             // interaction background merely because they are selected.
-            interactionVisible = interactionHighlighted || pressed
+            interactionVisible = pressed || hovered || interactionHighlighted
             foreground = ToolbarColors.icon(for: colorScheme)
             selectionScale = 1
             selectionColor = ToolbarColors.selectedNeutral(for: colorScheme)
@@ -1625,7 +1628,7 @@ struct ToolbarButtonStyle: ButtonStyle {
                 ? ToolbarColors.neutralPressed(for: colorScheme)
                 : ToolbarColors.hovered(for: colorScheme)
         case .history:
-            interactionVisible = interactionHighlighted || pressed
+            interactionVisible = pressed || hovered || interactionHighlighted
             foreground = ToolbarColors.icon(for: colorScheme)
             selectionScale = 1
             selectionColor = .clear
