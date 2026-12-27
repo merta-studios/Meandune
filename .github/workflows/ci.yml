@@ -122,7 +122,13 @@ jobs:
           else
             status=$?
             cat "$RUNNER_TEMP/xcodebuild-tests.log"
-            grep -E 'error:|failed|Test .* failed|XCTAssert' \
-              "$RUNNER_TEMP/xcodebuild-tests.log" | head -80 || true
+            grep -E 'error:|failed|Test .* failed|XCTAssert|Testing failed|No matching|Unable|Exception|Segmentation|signal' \
+              "$RUNNER_TEMP/xcodebuild-tests.log" | head -80 > "$RUNNER_TEMP/xcodebuild-test-errors.log" || true
+            while IFS= read -r line; do
+              [[ -n "$line" ]] && echo "::error::Test-Log: $line"
+            done < "$RUNNER_TEMP/xcodebuild-test-errors.log"
+            tail -40 "$RUNNER_TEMP/xcodebuild-tests.log" | while IFS= read -r line; do
+              [[ -n "$line" ]] && echo "::error::Test-Log-Ende: $line"
+            done
             exit "$status"
           fi
