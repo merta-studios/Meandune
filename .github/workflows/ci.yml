@@ -48,4 +48,14 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
-            build
+            build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
+
+      - name: Compilerfehler als Annotation ausgeben
+        if: failure()
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/xcodebuild.log" ]]; then
+            grep -E 'error:|warning:' "$RUNNER_TEMP/xcodebuild.log" | head -80 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+          fi
