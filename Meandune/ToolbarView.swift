@@ -1338,6 +1338,10 @@ struct ToolbarInteractionProbe: UIViewRepresentable {
     let target: ToolbarInteractionTarget
     let size: CGSize
 
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeUIView(context: Context) -> ToolbarInteractionProbeView {
         let view = ToolbarInteractionProbeView()
         view.target = target
@@ -1355,14 +1359,12 @@ struct ToolbarInteractionProbe: UIViewRepresentable {
         view.setNeedsLayout()
     }
 
-    func sizeThatFits(_ proposal: ProposedSize, uiView: ToolbarInteractionProbeView) -> CGSize? {
-        size
-    }
-
     func dismantleUIView(_ view: ToolbarInteractionProbeView, coordinator: Context.Coordinator) {
         ToolbarInteractionRegistry.shared.unregister(target)
         target.detach(view)
     }
+
+    final class Coordinator {}
 }
 
 // Apple reserves system magnetism for highlight/lift pointer effects. This
