@@ -735,6 +735,12 @@ struct ToolbarView: View {
                 onHoverChanged: { isGripperHovered = $0 }
             )
             .toolbarInteractionTarget(gripperInteractionTarget)
+            .modifier(
+                ToolbarSensoryFeedbackModifier(
+                    trigger: gripperInteractionTarget.isTouching,
+                    style: .impact
+                )
+            )
             .frame(
                 width: ToolbarLayout.gripperWidth,
                 height: ToolbarLayout.sectionHeight
@@ -1365,6 +1371,12 @@ struct ToolbarButton<Content: View>: View {
         .accessibilityLabel(accessibilityLabel)
         .accessibilityHint(isEnabled ? "Aktiviert" : "Derzeit nicht verfügbar")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .modifier(
+            ToolbarSensoryFeedbackModifier(
+                trigger: interactionTarget.isTouching,
+                style: selectionStyle.hapticStyle
+            )
+        )
         .toolbarInteractionTarget(interactionTarget)
         .onChange(of: interactionEnabled) { enabled in
             interactionTarget.isInteractionEnabled = enabled
@@ -1661,6 +1673,33 @@ extension View {
     }
 }
 
+struct ToolbarSensoryFeedbackModifier: ViewModifier {
+    let trigger: Bool
+    let style: ToolbarHapticStyle
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 17.5, *) {
+            // The window uses the view-associated UIKit generators on this
+            // and later systems; do not play a second feedback here.
+            content
+        } else if #available(iOS 17.0, *) {
+            let feedback: SensoryFeedback
+            switch style {
+            case .impact:
+                feedback = .impact(weight: .light, intensity: 0.45)
+            case .selection:
+                feedback = .selection
+            }
+            content.sensoryFeedback(feedback, trigger: trigger) { oldValue, newValue in
+                !oldValue && newValue
+            }
+        } else {
+            content
+        }
+    }
+}
+
 // The generators are associated with the window, a real UIView. On iOS 17.5+
 // the view-based initializers are important for Pencil Pro feedback routing;
 // older systems use the compatible UIKit generators as a fallback. The system
@@ -1680,6 +1719,10 @@ final class ToolbarHapticBox {
             if #available(iOS 17.5, *) {
                 impactGenerator = UIImpactFeedbackGenerator(style: .light, view: view)
                 selectionGenerator = UISelectionFeedbackGenerator(view: view)
+            } else if #available(iOS 17.0, *) {
+                // The SwiftUI modifier owns feedback on iOS 17.0–17.4.
+                impactGenerator = nil
+                selectionGenerator = nil
             } else {
                 impactGenerator = UIImpactFeedbackGenerator(style: .light)
                 selectionGenerator = UISelectionFeedbackGenerator()
@@ -1691,17 +1734,21 @@ final class ToolbarHapticBox {
 
     func trigger(style: ToolbarHapticStyle, view: UIView, location: CGPoint) {
         prepare(for: view)
-        switch style {
-        case .impact:
-            if #available(iOS 17.5, *) {
+        if #available(iOS 17.5, *) {
+            switch style {
+            case .impact:
                 impactGenerator?.impactOccurred(intensity: 0.45, at: location)
-            } else {
-                impactGenerator?.impactOccurred(intensity: 0.45)
-            }
-        case .selection:
-            if #available(iOS 17.5, *) {
+            case .selection:
                 selectionGenerator?.selectionChanged(at: location)
-            } else {
+            }
+        } else if #available(iOS 17.0, *) {
+            // ToolbarSensoryFeedbackModifier plays on 17.0–17.4.
+            return
+        } else {
+            switch style {
+            case .impact:
+                impactGenerator?.impactOccurred(intensity: 0.45)
+            case .selection:
                 selectionGenerator?.selectionChanged()
             }
         }
