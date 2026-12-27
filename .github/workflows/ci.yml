@@ -53,8 +53,11 @@ jobs:
             build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
           status=${PIPESTATUS[0]}
           if (( status != 0 )); then
-            grep -E 'error:|warning:' "$RUNNER_TEMP/xcodebuild.log" | head -80 | while IFS= read -r line; do
-              echo "::error::$line"
-            done || true
+            echo "::error::xcodebuild exited with status $status"
+            if [[ -f "$RUNNER_TEMP/xcodebuild.log" ]]; then
+              tail -n 160 "$RUNNER_TEMP/xcodebuild.log" | while IFS= read -r line; do
+                echo "::error::$line"
+              done || true
+            fi
             exit "$status"
           fi
