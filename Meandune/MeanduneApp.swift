@@ -53,7 +53,7 @@ final class SingleInputGate {
     static let shared = SingleInputGate()
 
     private var activeTouch: UITouch?
-    private let blockedTouches = NSHashTable<UITouch>.strongObjects()
+    private let blockedTouches = NSHashTable<UITouch>(options: .strongMemory)
 
     private init() {}
 
