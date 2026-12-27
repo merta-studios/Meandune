@@ -66,3 +66,99 @@ jobs:
             done < "$RUNNER_TEMP/xcode-errors.log"
             exit "$status"
           fi
+
+      - name: iPad-Simulator für die Tests auswählen
+        shell: bash
+        run: |
+          set -euo pipefail
+          simulator_id_file="$RUNNER_TEMP/meandune-simulator-id"
+          simulator_error_file="$RUNNER_TEMP/meandune-simulator-error"
+          if ! python3 scripts/ci_simulator.py > "$simulator_id_file" 2> "$simulator_error_file"; then
+            cat "$simulator_id_file"
+            cat "$simulator_error_file"
+            while IFS= read -r line; do
+              echo "::error::$line"
+            done < "$simulator_error_file"
+            echo "::error::Simulator konnte nicht bereitgestellt werden."
+            exit 1
+          fi
+          simulator_id="$(cat "$simulator_id_file")"
+          echo "SIMULATOR_ID=$simulator_id" >> "$GITHUB_ENV"
+          echo "::notice::Ausgewählter Simulator: $simulator_id"
+          # bootstatus -b is the documented boot-and-wait operation. In
+          # particular, do not pass the unrelated -status option to simctl.
+          boot_status_log="$RUNNER_TEMP/meandune-simulator-bootstatus.log"
+          if xcrun simctl bootstatus "$simulator_id" -b > "$boot_status_log" 2>&1; then
+            cat "$boot_status_log"
+          else
+            boot_status=$?
+            cat "$boot_status_log"
+            xcrun simctl list devices 2>&1 | grep -i -E "$simulator_id|iPad|iPhone" | head -30 > "$RUNNER_TEMP/meandune-simulator-state.log" || true
+            cat "$RUNNER_TEMP/meandune-simulator-state.log"
+            while IFS= read -r line; do
+              [[ -n "$line" ]] && echo "::error::$line"
+            done < "$boot_status_log"
+            while IFS= read -r line; do
+              [[ -n "$line" ]] && echo "::error::Simulator-Status: $line"
+            done < "$RUNNER_TEMP/meandune-simulator-state.log"
+            echo "::error::Simulator-Bootstatus fehlgeschlagen (Exit $boot_status)."
+            exit "$boot_status"
+          fi
+
+      - name: Geometrie-, Mesh- und SceneKit-Tests ausführen
+        shell: bash
+        run: |
+          set +e
+          xcodebuild test \
+            -project Meandune.xcodeproj \
+            -scheme Meandune \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -only-testing:MeanduneTests \
+            -derivedDataPath "$RUNNER_TEMP/TestDerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            > "$RUNNER_TEMP/xcodebuild-tests.log" 2>&1
+          status=$?
+          printf '%s\n' "$status" > "$RUNNER_TEMP/meandune-test-status"
+          if [[ "$status" -eq 0 ]]; then
+            cat "$RUNNER_TEMP/xcodebuild-tests.log"
+          fi
+          # The reporting step below preserves the real test status and runs
+          # even when xcodebuild fails.
+          exit 0
+
+      - name: XCTest-Ergebnis melden
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          status_file="$RUNNER_TEMP/meandune-test-status"
+          if [[ ! -f "$status_file" ]]; then
+            exit 0
+          fi
+          status="$(cat "$status_file")"
+          if [[ "$status" -eq 0 ]]; then
+            passed_count="$(grep -E 'Test Case .* passed' "$RUNNER_TEMP/xcodebuild-tests.log" | wc -l)"
+            if [[ "$passed_count" -lt 10 ]]; then
+              echo "::error::XCTest meldete nur $passed_count statt mindestens 10 bestandener Testfälle."
+              tail -40 "$RUNNER_TEMP/xcodebuild-tests.log" | while IFS= read -r line; do
+                [[ -n "$line" ]] && echo "::error::Test-Log-Ende: $line"
+              done
+              exit 1
+            fi
+            grep -E 'Test Case .* passed|Test Suite .* passed' "$RUNNER_TEMP/xcodebuild-tests.log" \
+              | tail -12 | while IFS= read -r line; do
+                [[ -n "$line" ]] && echo "::notice::XCTest: $line"
+              done
+            exit 0
+          fi
+          echo "::error::xcodebuild test exited with status $status"
+          grep -E 'error:|failed|Test .* failed|XCTAssert|Testing failed|No matching|Unable|Exception|Segmentation|signal' \
+            "$RUNNER_TEMP/xcodebuild-tests.log" | head -80 > "$RUNNER_TEMP/xcodebuild-test-errors.log" || true
+          while IFS= read -r line; do
+            [[ -n "$line" ]] && echo "::error::Test-Log: $line"
+          done < "$RUNNER_TEMP/xcodebuild-test-errors.log"
+          tail -40 "$RUNNER_TEMP/xcodebuild-tests.log" | while IFS= read -r line; do
+            [[ -n "$line" ]] && echo "::error::Test-Log-Ende: $line"
+          done
+          exit "$status"

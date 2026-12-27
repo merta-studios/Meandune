@@ -144,12 +144,14 @@ enum PencilModelGeometry {
         182,4,3,182,3,2,182,2,1,182,1,0,
         """
 
+    private static let tipMesh = PencilMesh(
+        vertices: vectors(tipVertexData),
+        normals: vectors(tipNormalData),
+        indices: parseIndices(tipIndexData)
+    )
+
     static func tip() -> PencilMesh {
-        PencilMesh(
-            vertices: vectors(tipVertexData),
-            normals: vectors(tipNormalData),
-            indices: parseIndices(tipIndexData)
-        )
+        tipMesh
     }
 
     private static let shaftVertexData = """
@@ -531,12 +533,21 @@ enum PencilModelGeometry {
         4,36,35,3,4,35,3,35,34,2,3,34,2,34,33,1,2,33,1,33,32,0,1,32,
         """
 
+    private static let shaftMesh = PencilMesh(
+        vertices: vectors(shaftVertexData),
+        normals: vectors(shaftNormalData),
+        indices: parseIndices(shaftIndexData)
+    )
+
     static func shaft() -> PencilMesh {
-        PencilMesh(
-            vertices: vectors(shaftVertexData),
-            normals: vectors(shaftNormalData),
-            indices: parseIndices(shaftIndexData)
-        )
+        shaftMesh
+    }
+
+    // The shadow uses exactly the same FBX vertices as the rendered model.
+    // Keeping the parsed meshes static also avoids reparsing them on every
+    // Pencil hover frame.
+    static var allVertices: [SCNVector3] {
+        tipMesh.vertices + shaftMesh.vertices
     }
 
 }

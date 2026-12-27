@@ -16,6 +16,7 @@
 		00000000000000000000001B /* AppTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000022 /* AppTypography.swift */; };
 		00000000000000000000001C /* PencilHoverOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000023 /* PencilHoverOverlay.swift */; };
 		00000000000000000000001D /* PencilModelGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000024 /* PencilModelGeometry.swift */; };
+		00000000000000000000002F /* MeanduneGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000025 /* MeanduneGeometryTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -30,6 +31,8 @@
 		000000000000000000000022 /* AppTypography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTypography.swift; sourceTree = "<group>"; };
 		000000000000000000000023 /* PencilHoverOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilHoverOverlay.swift; sourceTree = "<group>"; };
 		000000000000000000000024 /* PencilModelGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilModelGeometry.swift; sourceTree = "<group>"; };
+		000000000000000000000025 /* MeanduneGeometryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeanduneGeometryTests.swift; sourceTree = "<group>"; };
+		000000000000000000000028 /* MeanduneTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MeanduneTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -40,13 +43,39 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		00000000000000000000002A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXContainerItemProxy section */
+		000000000000000000000030 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 00000000000000000000000D;
+			remoteInfo = Meandune;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXTargetDependency section */
+		000000000000000000000031 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 00000000000000000000000D /* Meandune */;
+			targetProxy = 000000000000000000000030 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXGroup section */
 		000000000000000000000002 = {
 			isa = PBXGroup;
 			children = (
 				000000000000000000000003 /* Meandune */,
+				000000000000000000000026 /* MeanduneTests */,
 				000000000000000000000004 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -68,10 +97,19 @@
 			path = Meandune;
 			sourceTree = "<group>";
 		};
+		000000000000000000000026 /* MeanduneTests */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000025 /* MeanduneGeometryTests.swift */,
+			);
+			path = MeanduneTests;
+			sourceTree = "<group>";
+		};
 		000000000000000000000004 /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				000000000000000000000008 /* Meandune.app */,
+				000000000000000000000028 /* MeanduneTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -96,6 +134,24 @@
 			productReference = 000000000000000000000008 /* Meandune.app */;
 			productType = "com.apple.product-type.application";
 		};
+		000000000000000000000027 /* MeanduneTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 00000000000000000000002E /* Build configuration list for PBXNativeTarget "MeanduneTests" */;
+			buildPhases = (
+				000000000000000000000029 /* Sources */,
+				00000000000000000000002A /* Frameworks */,
+				00000000000000000000002B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				000000000000000000000031 /* PBXTargetDependency */,
+			);
+			name = MeanduneTests;
+			productName = MeanduneTests;
+			productReference = 000000000000000000000028 /* MeanduneTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -108,6 +164,10 @@
 				TargetAttributes = {
 					00000000000000000000000D = {
 						CreatedOnToolsVersion = 16.0;
+					};
+					000000000000000000000027 = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = 00000000000000000000000D;
 					};
 				};
 			};
@@ -125,6 +185,7 @@
 			projectRoot = "";
 			targets = (
 				00000000000000000000000D /* Meandune */,
+				000000000000000000000027 /* MeanduneTests */,
 			);
 		};
 /* End PBXProject section */
@@ -135,6 +196,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				000000000000000000000016 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000002B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -153,6 +221,14 @@
 				00000000000000000000001B /* AppTypography.swift in Sources */,
 				00000000000000000000001C /* PencilHoverOverlay.swift in Sources */,
 				00000000000000000000001D /* PencilModelGeometry.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000029 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				00000000000000000000002F /* MeanduneGeometryTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -206,7 +282,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 9;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -215,7 +291,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.0.8;
+				MARKETING_VERSION = 0.0.0.9;
 				PRODUCT_BUNDLE_IDENTIFIER = com.merta-studios.Meandune;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = NO;
@@ -227,7 +303,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 9;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -236,11 +312,51 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.0.8;
+				MARKETING_VERSION = 0.0.0.9;
 				PRODUCT_BUNDLE_IDENTIFIER = com.merta-studios.Meandune;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = NO;
 				TARGETED_DEVICE_FAMILY = "2";
+			};
+			name = Release;
+		};
+		00000000000000000000002C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.merta-studios.MeanduneTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Meandune.app/Meandune";
+			};
+			name = Debug;
+		};
+		00000000000000000000002D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.merta-studios.MeanduneTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Meandune.app/Meandune";
 			};
 			name = Release;
 		};
@@ -261,6 +377,15 @@
 			buildConfigurations = (
 				000000000000000000000012 /* Debug */,
 				000000000000000000000013 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		00000000000000000000002E /* Build configuration list for PBXNativeTarget "MeanduneTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00000000000000000000002C /* Debug */,
+				00000000000000000000002D /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

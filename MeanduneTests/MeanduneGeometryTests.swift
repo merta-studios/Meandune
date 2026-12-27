@@ -1,0 +1,265 @@
+import XCTest
+import UIKit
+import SceneKit
+@testable import Meandune
+
+final class MeanduneGeometryTests: XCTestCase {
+    private func assertPoint(
+        _ actual: CGPoint,
+        _ expected: CGPoint,
+        accuracy: CGFloat = 0.01,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertEqual(actual.x, expected.x, accuracy: accuracy, file: file, line: line)
+        XCTAssertEqual(actual.y, expected.y, accuracy: accuracy, file: file, line: line)
+    }
+
+    func testToolbarLayoutAndVisibleViewport() {
+        XCTAssertEqual(ToolbarLayout.naturalWidth, 845)
+        XCTAssertEqual(ToolbarLayout.naturalHeight, 104)
+
+        let wide = CGSize(width: 1000, height: 600)
+        let narrow = CGSize(width: 400, height: 600)
+        XCTAssertEqual(ToolbarLayout.visibleSize(for: wide), CGSize(width: 845, height: 104))
+        XCTAssertEqual(ToolbarLayout.visibleSize(for: narrow), CGSize(width: 376, height: 104))
+        XCTAssertFalse(ToolbarLayout.canScroll(for: wide))
+        XCTAssertTrue(ToolbarLayout.canScroll(for: narrow))
+    }
+
+    func testPositionMemoryKeepsCenterAndEdgeAnchors() {
+        let container = CGSize(width: 1000, height: 200)
+        let resized = CGSize(width: 1200, height: 300)
+        let centered = ToolbarPositionMemory(
+            containerSize: container,
+            center: CGPoint(x: 500, y: 100)
+        )
+        assertPoint(centered.center(for: resized), CGPoint(x: 600, y: 150))
+
+        let leadingRequest = CGPoint(x: 0, y: 100)
+        let leading = ToolbarPositionMemory(
+            containerSize: container,
+            center: ToolbarLayout.dragCenter(leadingRequest, for: container),
+            requestedCenter: leadingRequest
+        )
+        XCTAssertEqual(leading.horizontalAnchor, .leading)
+        XCTAssertEqual(leading.center(for: resized).x, 434.5, accuracy: 0.01)
+
+        let trailingRequest = CGPoint(x: 1000, y: 100)
+        let trailing = ToolbarPositionMemory(
+            containerSize: container,
+            center: ToolbarLayout.dragCenter(trailingRequest, for: container),
+            requestedCenter: trailingRequest
+        )
+        XCTAssertEqual(trailing.horizontalAnchor, .trailing)
+        XCTAssertEqual(trailing.center(for: resized).x, 765.5, accuracy: 0.01)
+    }
+
+    func testPositionMemoryHandlesNarrowAndZeroContainers() {
+        let narrow = CGSize(width: 400, height: 200)
+        let request = CGPoint(x: 220, y: 100)
+        let memory = ToolbarPositionMemory(
+            containerSize: narrow,
+            center: ToolbarLayout.dragCenter(request, for: narrow),
+            requestedCenter: request
+        )
+        XCTAssertEqual(memory.horizontalAnchor, .trailing)
+        XCTAssertEqual(memory.center(for: narrow).x, 200, accuracy: 0.01)
+
+        let empty = ToolbarPositionMemory(containerSize: .zero, center: .zero)
+        assertPoint(empty.center(for: .zero), .zero)
+        XCTAssertTrue(empty.center(for: .zero).x.isFinite)
+        XCTAssertTrue(empty.center(for: .zero).y.isFinite)
+    }
+
+    func testGripperHasSixDotsAndBackdropStaysInsideBar() {
+        XCTAssertEqual(ToolbarLayout.gripperDotCount, 6)
+        XCTAssertEqual(ToolbarLayout.gripperWidth, 40)
+        XCTAssertEqual(ToolbarLayout.sectionHeight, 96)
+
+        // The gripper starts inside the toolbar's outer and section padding.
+        // Its backdrop may use the gap on the right, but must not cross the
+        // outer bar rectangle or its inset rim.
+        let sectionOrigin = CGPoint(
+            x: ToolbarLayout.outerPadding + ToolbarLayout.gripperPadding,
+            y: ToolbarLayout.outerPadding
+        )
+        let backdropMinX = sectionOrigin.x + ToolbarLayout.gripperBackdropOffset.width
+        let backdropMinY = sectionOrigin.y + ToolbarLayout.gripperBackdropOffset.height
+        let backdropMaxX = backdropMinX + ToolbarLayout.gripperBackdropSize.width
+        let backdropMaxY = backdropMinY + ToolbarLayout.gripperBackdropSize.height
+        XCTAssertGreaterThanOrEqual(backdropMinX, ToolbarLayout.borderInset)
+        XCTAssertGreaterThanOrEqual(backdropMinY, ToolbarLayout.borderInset)
+        XCTAssertLessThanOrEqual(backdropMaxX, ToolbarLayout.naturalWidth - ToolbarLayout.borderInset)
+        XCTAssertLessThanOrEqual(backdropMaxY, ToolbarLayout.naturalHeight - ToolbarLayout.borderInset)
+    }
+
+    func testFloatingWindowGeometryClampsToVisibleContainer() {
+        let configuration = FloatingWindowConfiguration(
+            identifier: "geometry-test",
+            title: "Test",
+            size: FloatingWindowConfiguration.defaultSize,
+            direction: .bottom
+        )
+        let anchor = CGRect(x: 100, y: 100, width: 40, height: 40)
+        let frame = FloatingWindowGeometry.frame(
+            for: configuration,
+            anchor: anchor,
+            container: CGSize(width: 800, height: 600)
+        )
+        XCTAssertEqual(frame.minY, anchor.maxY + FloatingWindowGeometry.gap, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(frame.minX, FloatingWindowGeometry.margin)
+        XCTAssertLessThanOrEqual(frame.maxX, 800 - FloatingWindowGeometry.margin)
+        XCTAssertLessThanOrEqual(frame.maxY, 600 - FloatingWindowGeometry.margin)
+
+        let tiny = FloatingWindowGeometry.frame(
+            for: configuration,
+            anchor: CGRect(x: 20, y: 20, width: 10, height: 10),
+            container: CGSize(width: 100, height: 80)
+        )
+        XCTAssertEqual(tiny.size, CGSize(width: 84, height: 64))
+        XCTAssertGreaterThanOrEqual(tiny.minX, 0)
+        XCTAssertGreaterThanOrEqual(tiny.minY, 0)
+        XCTAssertLessThanOrEqual(tiny.maxX, 100)
+        XCTAssertLessThanOrEqual(tiny.maxY, 80)
+    }
+
+    func testFloatingWindowTailDirection() {
+        let anchor = CGRect(x: 40, y: 100, width: 20, height: 20)
+        XCTAssertEqual(
+            FloatingWindowGeometry.tailDirection(
+                for: CGRect(x: 0, y: 0, width: 100, height: 50),
+                anchor: anchor
+            ),
+            .bottom
+        )
+        XCTAssertEqual(
+            FloatingWindowGeometry.tailDirection(
+                for: CGRect(x: 0, y: 200, width: 100, height: 50),
+                anchor: anchor
+            ),
+            .top
+        )
+    }
+
+    func testPencilMeshesHaveCompleteValidGeometry() {
+        let tip = PencilModelGeometry.tip()
+        let shaft = PencilModelGeometry.shaft()
+        XCTAssertEqual(tip.vertices.count, 183)
+        XCTAssertEqual(tip.normals.count, 183)
+        XCTAssertEqual(tip.indices.count, 996)
+        XCTAssertEqual(shaft.vertices.count, 745)
+        XCTAssertEqual(shaft.normals.count, 745)
+        XCTAssertEqual(shaft.indices.count, 4368)
+        XCTAssertEqual(PencilModelGeometry.allVertices.count, 928)
+
+        for mesh in [tip, shaft] {
+            XCTAssertEqual(mesh.vertices.count, mesh.normals.count)
+            XCTAssertEqual(mesh.indices.count % 3, 0)
+            XCTAssertTrue(mesh.indices.allSatisfy { $0 < mesh.vertices.count })
+        }
+        XCTAssertEqual(tip.indices.count / 3 + shaft.indices.count / 3, 1788)
+    }
+
+    func testPencilPoseProjectionAndConvexHull() {
+        let flat = PencilHoverPoseData(
+            location: .zero,
+            altitude: 0,
+            azimuth: 0,
+            hoverDistance: 0.5,
+            roll: 1
+        )
+        let end = PencilPoseTransform.modelPoint(
+            SCNVector3(x: 0, y: 0, z: Float(PencilPoseTransform.modelLength)),
+            for: flat
+        )
+        XCTAssertEqual(end.x, 0, accuracy: 0.001)
+        XCTAssertEqual(end.y, 166, accuracy: 0.01)
+        let direction = PencilPoseTransform.shaftVector(for: flat)
+        XCTAssertEqual(direction.dx, 0, accuracy: 0.001)
+        XCTAssertEqual(direction.dy, -1, accuracy: 0.001)
+
+        let perpendicular = PencilHoverPoseData(
+            location: .zero,
+            altitude: .pi / 2,
+            azimuth: 0,
+            hoverDistance: 0,
+            roll: 0
+        )
+        let perpendicularEnd = PencilPoseTransform.modelPoint(
+            SCNVector3(x: 0, y: 0, z: 166),
+            for: perpendicular
+        )
+        XCTAssertEqual(perpendicularEnd.z, 166, accuracy: 0.01)
+
+        let hull = PencilPoseTransform.convexHull([
+            CGPoint(x: 0, y: 0),
+            CGPoint(x: 10, y: 0),
+            CGPoint(x: 10, y: 10),
+            CGPoint(x: 0, y: 10),
+            CGPoint(x: 5, y: 5)
+        ])
+        XCTAssertEqual(hull.count, 4)
+    }
+
+    func testSceneKitOrthographicProjectionMatchesDeclaredScale() {
+        let view = SCNView(frame: CGRect(
+            x: 0,
+            y: 0,
+            width: PencilPoseTransform.viewSize.width,
+            height: PencilPoseTransform.viewSize.height
+        ))
+        let scene = SCNScene()
+        let camera = SCNCamera()
+        camera.usesOrthographicProjection = true
+        camera.orthographicScale = Double(PencilPoseTransform.orthographicSize / 2)
+        let cameraNode = SCNNode()
+        cameraNode.camera = camera
+        cameraNode.position = SCNVector3(x: 0, y: 0, z: 250)
+        scene.rootNode.addChildNode(cameraNode)
+        cameraNode.look(at: SCNVector3(x: 0, y: 0, z: 0))
+        view.scene = scene
+        view.pointOfView = cameraNode
+
+        let origin = view.projectPoint(SCNVector3(x: 0, y: 0, z: 0))
+        let unit = view.projectPoint(SCNVector3(x: 1, y: 0, z: 0))
+        let dx = unit.x - origin.x
+        let dy = unit.y - origin.y
+        let projectedUnitLength = CGFloat(sqrt(dx * dx + dy * dy))
+        XCTAssertEqual(
+            projectedUnitLength,
+            PencilPoseTransform.pixelsPerUnit,
+            accuracy: 0.05
+        )
+    }
+
+    func testMagneticHoverLimitsAndTopBarContentHeight() {
+        let size = CGSize(width: 40, height: 40)
+        XCTAssertEqual(
+            MagneticHover.offset(for: CGPoint(x: 20, y: 20), velocity: .zero, in: size),
+            .zero
+        )
+        let labelOffset = MagneticHover.offset(
+            for: CGPoint(x: 40, y: 20),
+            velocity: .zero,
+            in: size
+        )
+        XCTAssertLessThanOrEqual(abs(labelOffset.width), MagneticHover.maximumOffset)
+        XCTAssertLessThanOrEqual(abs(labelOffset.height), MagneticHover.maximumOffset)
+        let backgroundOffset = MagneticHover.offset(
+            for: CGPoint(x: 40, y: 20),
+            velocity: .zero,
+            in: size,
+            maximumOffset: MagneticHover.backgroundMaximumOffset
+        )
+        XCTAssertLessThanOrEqual(abs(backgroundOffset.width), MagneticHover.backgroundMaximumOffset)
+        XCTAssertEqual(
+            MagneticHover.offset(for: CGPoint(x: 100, y: 20), velocity: .zero, in: size),
+            .zero
+        )
+
+        let insets = UIEdgeInsets(top: 20, left: 0, bottom: 34, right: 0)
+        XCTAssertEqual(AppTopBarLayout.contentHeight(for: 800, systemInsets: insets), 698)
+        XCTAssertEqual(AppTopBarLayout.contentHeight(for: 100, systemInsets: insets), 0)
+    }
+}
