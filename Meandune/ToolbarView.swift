@@ -1496,8 +1496,11 @@ struct ToolbarButton<Content: View>: View {
                 guard isEnabled else { return }
                 let window = interactionTarget.window
                 let anchorFrame = interactionTarget.frame(in: window)
+                // A first tap commits a new selection. Only re-clicking the
+                // already selected item opens its initially empty mini-window.
+                let shouldOpenFloatingWindow = isSelected && floatingWindowTitle != nil
                 action()
-                if let title = floatingWindowTitle, let window {
+                if shouldOpenFloatingWindow, let title = floatingWindowTitle, let window {
                     FloatingWindowManager.shared.present(
                         FloatingWindowConfiguration(
                             title: title,

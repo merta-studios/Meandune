@@ -199,11 +199,11 @@ struct FloatingWindowHost: View {
                 )
                 .position(x: frame.midX, y: frame.midY)
                 .id(configuration.id)
-                .zIndex(1000)
+                .zIndex(3000)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .zIndex(1000)
+        .zIndex(3000)
     }
 }
 
