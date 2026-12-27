@@ -42,7 +42,8 @@ jobs:
       - name: App für den iOS-Simulator kompilieren
         shell: bash
         run: |
-          set -uo pipefail
+          # GitHub's default Bash uses -e; disable it so the failure block runs.
+          set +e
           xcodebuild \
             -project Meandune.xcodeproj \
             -scheme Meandune \
@@ -50,14 +51,13 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
-            build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
-          status=${PIPESTATUS[0]}
+            build > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/xcodebuild.log"
           if (( status != 0 )); then
             echo "::error::xcodebuild exited with status $status"
-            if [[ -f "$RUNNER_TEMP/xcodebuild.log" ]]; then
-              tail -n 160 "$RUNNER_TEMP/xcodebuild.log" | while IFS= read -r line; do
-                echo "::error::$line"
-              done || true
-            fi
+            tail -n 160 "$RUNNER_TEMP/xcodebuild.log" | while IFS= read -r line; do
+              echo "::error::$line"
+            done || true
             exit "$status"
           fi
