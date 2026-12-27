@@ -400,6 +400,7 @@ struct ToolbarView: View {
 
     @State private var toolbarCenter = CGPoint.zero
     @State private var previousContainerSize = CGSize.zero
+    @State private var currentContainerSize = CGSize.zero
     @State private var positionMemory: ToolbarPositionMemory?
     @State private var hasPosition = false
     @State private var dragStartCenter: CGPoint?
@@ -467,6 +468,7 @@ struct ToolbarView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onAppear {
                 previousContainerSize = containerSize
+                currentContainerSize = containerSize
                 if !hasPosition {
                     let initialCenter = ToolbarLayout.initialCenter(for: containerSize)
                     toolbarCenter = initialCenter
@@ -493,6 +495,7 @@ struct ToolbarView: View {
     private func resizeContainer(to newSize: CGSize) {
         let oldSize = previousContainerSize
         previousContainerSize = newSize
+        currentContainerSize = newSize
         guard oldSize != newSize else { return }
         guard hasPosition else {
             let initialCenter = ToolbarLayout.initialCenter(for: newSize)
@@ -507,6 +510,7 @@ struct ToolbarView: View {
         // A resize during a drag is handled by the drag's final release. Do
         // not overwrite the free drag position with the remembered center.
         guard !isDragging else { return }
+        guard newSize.width > 0, newSize.height > 0 else { return }
         if let positionMemory {
             toolbarCenter = positionMemory.center(for: newSize)
         } else {
@@ -602,21 +606,21 @@ struct ToolbarView: View {
 
     @ViewBuilder
     private func toolPage(for tool: MainTool) -> some View {
-        if tool == .pencil {
-            pencilToolPage(isActive: selectedMainTool == .pencil)
-        } else {
-            // Every other main tool receives its own empty page for now.
-            Color.clear
-        }
-    }
-
-    private func pencilToolPage(isActive: Bool) -> some View {
         HStack(spacing: 0) {
+            // Every page owns this divider, including the initially empty
+            // pages. The whole page crossfades, divider included.
             toolbarDivider()
-            subtoolsSection(isActive: isActive)
-            toolbarDivider()
-            thicknessSection(isActive: isActive)
-            colorsSection(isActive: isActive)
+            if tool == .pencil {
+                // Pen keeps the existing right-side contents. The second
+                // divider separates subtools from thickness and colors.
+                subtoolsSection(isActive: selectedMainTool == .pencil)
+                toolbarDivider()
+                thicknessSection(isActive: selectedMainTool == .pencil)
+                colorsSection(isActive: selectedMainTool == .pencil)
+            } else {
+                // All other main tools intentionally start with an empty page.
+                Spacer(minLength: 0)
+            }
         }
         .frame(
             width: ToolbarLayout.toolPageWidth,
@@ -625,16 +629,15 @@ struct ToolbarView: View {
     }
 
     private var gripperBackground: some View {
-        HStack(spacing: 0) {
-            // A fixed-width leading child makes the backdrop's position
-            // independent of the full-width content laid out beside it.
+        ZStack(alignment: .topLeading) {
+            // Anchor the backdrop to the same leading edge as the gripper;
+            // no full-width HStack layout can shift its hover/press effect.
             GripperBackdropShape(cornerRadius: ToolbarLayout.cornerRadius)
                 .fill(ToolbarColors.gripperBase(for: colorScheme))
                 .frame(
                     width: ToolbarLayout.gripperBackgroundWidth,
                     height: ToolbarLayout.naturalHeight
                 )
-            Spacer(minLength: 0)
         }
         .frame(
             width: ToolbarLayout.naturalWidth,
@@ -698,31 +701,29 @@ struct ToolbarView: View {
                     x: start.x + value.translation.width,
                     y: start.y + value.translation.height
                 )
+                let size = currentContainerSize == .zero ? containerSize : currentContainerSize
                 toolbarCenter = ToolbarLayout.dragCenter(
                     requested,
-                    for: containerSize
+                    for: size
                 )
             }
             .onEnded { _ in
-                // Keep the requested drag ratio as well as the visible spring
-                // destination. If the drag ended beyond an edge, a later larger
-                // window must be able to restore that intentional side position.
-                let requestedCenter = toolbarCenter
+                // Remember the settled, visible position. If a drag ended beyond
+                // an edge, the spring destination—not the off-screen request—is
+                // the position that a later resize must restore.
+                let size = currentContainerSize == .zero ? containerSize : currentContainerSize
                 let finalCenter = ToolbarLayout.constrainedCenter(
-                    requestedCenter,
-                    for: containerSize,
-                    visibleSize: ToolbarLayout.visibleSize(for: containerSize)
+                    toolbarCenter,
+                    for: size,
+                    visibleSize: ToolbarLayout.visibleSize(for: size)
+                )
+                positionMemory = ToolbarPositionMemory(
+                    containerSize: size,
+                    center: finalCenter
                 )
                 withAnimation(.spring(response: 0.30, dampingFraction: 0.72)) {
                     toolbarCenter = finalCenter
                 }
-                // Save the requested position and the size at which it was
-                // chosen. Later resizes must reuse this ratio, not a clamped
-                // intermediate center from a smaller window.
-                positionMemory = ToolbarPositionMemory(
-                    containerSize: containerSize,
-                    center: requestedCenter
-                )
                 dragStartCenter = nil
                 isDragging = false
                 isGripperPressed = false
@@ -734,18 +735,33 @@ struct ToolbarView: View {
                 isHovered: isGripperHovered,
                 onHoverChanged: { isGripperHovered = $0 }
             )
-            .toolbarInteractionTarget(gripperInteractionTarget)
-            .modifier(
-                ToolbarSensoryFeedbackModifier(
-                    trigger: gripperInteractionTarget.isTouching,
-                    style: .impact
-                )
-            )
             .frame(
                 width: ToolbarLayout.gripperWidth,
                 height: ToolbarLayout.sectionHeight
             )
+            .contentShape(Rectangle())
             .simultaneousGesture(drag)
+            // Zero duration observes the actual touch-down. Unlike reading
+            // ButtonStyle.Configuration.isPressed, this is not delayed by a
+            // ScrollView and remains simultaneous with the drag gesture.
+            .onLongPressGesture(
+                minimumDuration: 0,
+                maximumDistance: .infinity,
+                perform: {},
+                onPressingChanged: { pressing in
+                    if pressing {
+                        gripperInteractionTarget.begin()
+                    } else {
+                        gripperInteractionTarget.end()
+                    }
+                }
+            )
+            .modifier(
+                ToolbarSensoryFeedbackModifier(
+                    trigger: gripperInteractionTarget.feedbackGeneration,
+                    style: .impact
+                )
+            )
 
             HStack(spacing: ToolbarLayout.gridSpacing) {
                 historyButton(
@@ -853,8 +869,8 @@ struct ToolbarView: View {
                 }
             },
             action: {
-                mainPressed = nil
-                mainHovered = nil
+                // The touch gesture owns the transient pressed/hover state.
+                // Changing it here could hide the click effect before release.
                 withAnimation(.spring(response: 0.30, dampingFraction: 0.72)) {
                     selectedMainTool = tool
                 }
@@ -910,8 +926,6 @@ struct ToolbarView: View {
                 }
             },
             action: {
-                subPressed = nil
-                subHovered = nil
                 withAnimation(.spring(response: 0.30, dampingFraction: 0.72)) {
                     selectedSubtool = tool
                 }
@@ -973,8 +987,6 @@ struct ToolbarView: View {
                 }
             },
             action: {
-                widthPressed = nil
-                widthHovered = nil
                 withAnimation(.easeInOut(duration: 0.18)) {
                     selectedLineWidth = width
                 }
@@ -1026,8 +1038,6 @@ struct ToolbarView: View {
                 }
             },
             action: {
-                colorPressed = nil
-                colorHovered = nil
                 withAnimation(.spring(response: 0.25, dampingFraction: 0.65)) {
                     selectedColor = option
                 }
@@ -1095,18 +1105,20 @@ enum ToolbarHapticStyle {
     case selection
 }
 
-// The window routes touches to these targets before SwiftUI's Button and
-// ScrollView gestures get a chance to delay them. The target is also the
-// registration record used for hit-testing and view-associated haptics.
+// Each button owns its touch state. The view modifier below associates the
+// resulting feedback generation with this button, rather than looking up a
+// global frame that could belong to another window or another control.
 final class ToolbarInteractionTarget: ObservableObject {
     @Published private(set) var isTouching = false
+    @Published private(set) var feedbackGeneration = 0
 
-    let id = UUID()
-    var frame = CGRect.zero
     var hapticStyle: ToolbarHapticStyle
     var isInteractionEnabled: Bool
     var onBegan: (() -> Void)?
     var onEnded: (() -> Void)?
+
+    private var legacyImpactGenerator: UIImpactFeedbackGenerator?
+    private var legacySelectionGenerator: UISelectionFeedbackGenerator?
 
     init(
         hapticStyle: ToolbarHapticStyle = .selection,
@@ -1124,7 +1136,9 @@ final class ToolbarInteractionTarget: ObservableObject {
     func begin() -> Bool {
         guard isInteractionEnabled, !isTouching else { return false }
         isTouching = true
+        feedbackGeneration += 1
         onBegan?()
+        playLegacyFeedbackIfNeeded()
         return true
     }
 
@@ -1133,60 +1147,24 @@ final class ToolbarInteractionTarget: ObservableObject {
         isTouching = false
         onEnded?()
     }
-}
 
-final class ToolbarInteractionRegistry {
-    static let shared = ToolbarInteractionRegistry()
-
-    private var targets: [UUID: ToolbarInteractionTarget] = [:]
-
-    private init() {}
-
-    func register(_ target: ToolbarInteractionTarget) {
-        targets[target.id] = target
-    }
-
-    func unregister(_ target: ToolbarInteractionTarget) {
-        targets.removeValue(forKey: target.id)
-    }
-
-    func target(at point: CGPoint) -> ToolbarInteractionTarget? {
-        targets.values
-            .filter {
-                $0.isInteractionEnabled && !$0.frame.isEmpty && $0.frame.contains(point)
-            }
-            .sorted {
-                ($0.frame.width * $0.frame.height)
-                    < ($1.frame.width * $1.frame.height)
-            }
-            .first
-    }
-}
-
-struct ToolbarInteractionRegistration: ViewModifier {
-    let target: ToolbarInteractionTarget
-
-    func body(content: Content) -> some View {
-        GeometryReader { proxy in
-            content
-                .onAppear {
-                    target.frame = proxy.frame(in: .global)
-                    ToolbarInteractionRegistry.shared.register(target)
-                }
-                .onChange(of: proxy.frame(in: .global)) { newFrame in
-                    target.frame = newFrame
-                }
-                .onDisappear {
-                    ToolbarInteractionRegistry.shared.unregister(target)
-                    target.end()
-                }
+    private func playLegacyFeedbackIfNeeded() {
+        // SwiftUI's view-associated sensoryFeedback is used on iOS 17+.
+        // Pencil Pro feedback on current systems therefore never gets a second
+        // UIKit trigger. The legacy generators are only for iOS 16 fallback.
+        if #available(iOS 17.0, *) { return }
+        if legacyImpactGenerator == nil {
+            legacyImpactGenerator = UIImpactFeedbackGenerator(style: .light)
         }
-    }
-}
-
-extension View {
-    func toolbarInteractionTarget(_ target: ToolbarInteractionTarget) -> some View {
-        modifier(ToolbarInteractionRegistration(target: target))
+        if legacySelectionGenerator == nil {
+            legacySelectionGenerator = UISelectionFeedbackGenerator()
+        }
+        switch hapticStyle {
+        case .impact:
+            legacyImpactGenerator?.impactOccurred(intensity: 0.45)
+        case .selection:
+            legacySelectionGenerator?.selectionChanged()
+        }
     }
 }
 
@@ -1368,18 +1346,36 @@ struct ToolbarButton<Content: View>: View {
                 hoverTracker.end()
             }
         }
+        // Observe touch-down locally, independently of ButtonStyle's delayed
+        // isPressed value. The empty perform action leaves selection to Button
+        // on release; maximumDistance avoids cancelling a simple tap.
+        .onLongPressGesture(
+            minimumDuration: 0,
+            maximumDistance: .infinity,
+            perform: {},
+            onPressingChanged: { pressing in
+                if pressing {
+                    interactionTarget.begin()
+                } else {
+                    interactionTarget.end()
+                }
+            }
+        )
         .accessibilityLabel(accessibilityLabel)
         .accessibilityHint(isEnabled ? "Aktiviert" : "Derzeit nicht verfügbar")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .modifier(
             ToolbarSensoryFeedbackModifier(
-                trigger: interactionTarget.isTouching,
+                trigger: interactionTarget.feedbackGeneration,
                 style: selectionStyle.hapticStyle
             )
         )
-        .toolbarInteractionTarget(interactionTarget)
         .onChange(of: interactionEnabled) { enabled in
             interactionTarget.isInteractionEnabled = enabled
+            if !enabled { interactionTarget.end() }
+        }
+        .onDisappear {
+            interactionTarget.end()
         }
         .frame(width: size, height: size)
     }
@@ -1412,24 +1408,20 @@ struct ToolbarButtonStyle: ButtonStyle {
 
         switch selectionStyle {
         case .accent:
-            // An unselected press is gray. Only a committed selection keeps a
-            // blue interaction background after release and merges with the
-            // matched-geometry selection circle.
-            interactionVisible = interactionHighlighted || pressed || selected
+            // An unselected press and hover are neutral gray. A selected button
+            // uses the matched-geometry circle itself, so there are not two
+            // overlapping backgrounds to hide or slide independently.
+            interactionVisible = !selected && (interactionHighlighted || pressed)
             foreground = selected
                 ? ToolbarColors.accentForeground(for: colorScheme)
                 : ToolbarColors.icon(for: colorScheme)
             selectionScale = selected ? 1.03 : 1
-            selectionColor = ToolbarColors.accent(for: colorScheme)
-            if selected {
-                interactionColor = pressed
-                    ? ToolbarColors.accentPressed(for: colorScheme)
-                    : ToolbarColors.accent(for: colorScheme)
-            } else if pressed {
-                interactionColor = ToolbarColors.neutralPressed(for: colorScheme)
-            } else {
-                interactionColor = ToolbarColors.hovered(for: colorScheme)
-            }
+            selectionColor = pressed
+                ? ToolbarColors.accentPressed(for: colorScheme)
+                : ToolbarColors.accent(for: colorScheme)
+            interactionColor = pressed
+                ? ToolbarColors.neutralPressed(for: colorScheme)
+                : ToolbarColors.hovered(for: colorScheme)
         case .neutral:
             // Colors and other neutral controls never keep a persistent
             // interaction background merely because they are selected.
@@ -1674,16 +1666,15 @@ extension View {
 }
 
 struct ToolbarSensoryFeedbackModifier: ViewModifier {
-    let trigger: Bool
+    let trigger: Int
     let style: ToolbarHapticStyle
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(iOS 17.5, *) {
-            // The window uses the view-associated UIKit generators on this
-            // and later systems; do not play a second feedback here.
-            content
-        } else if #available(iOS 17.0, *) {
+        if #available(iOS 17.0, *) {
+            // Attach this modifier to the actual button/gripper. Apple's
+            // Pencil Pro feedback APIs use this view association for routing.
+            // The generation changes only on a new touch-down, never on release.
             let feedback: SensoryFeedback
             switch style {
             case .impact:
@@ -1691,68 +1682,10 @@ struct ToolbarSensoryFeedbackModifier: ViewModifier {
             case .selection:
                 feedback = .selection
             }
-            content.sensoryFeedback(feedback, trigger: trigger) { oldValue, newValue in
-                !oldValue && newValue
-            }
+            content.sensoryFeedback(feedback, trigger: trigger)
         } else {
+            // ToolbarInteractionTarget supplies the iOS 16 UIKit fallback.
             content
         }
-    }
-}
-
-// The generators are associated with the window, a real UIView. On iOS 17.5+
-// the view-based initializers are important for Pencil Pro feedback routing;
-// older systems use the compatible UIKit generators as a fallback. The system
-// still decides whether hardware, foreground state and settings permit playback.
-final class ToolbarHapticBox {
-    static let shared = ToolbarHapticBox()
-
-    private weak var feedbackView: UIView?
-    private var impactGenerator: UIImpactFeedbackGenerator?
-    private var selectionGenerator: UISelectionFeedbackGenerator?
-
-    private init() {}
-
-    func prepare(for view: UIView) {
-        if feedbackView !== view {
-            feedbackView = view
-            if #available(iOS 17.5, *) {
-                impactGenerator = UIImpactFeedbackGenerator(style: .light, view: view)
-                selectionGenerator = UISelectionFeedbackGenerator(view: view)
-            } else if #available(iOS 17.0, *) {
-                // The SwiftUI modifier owns feedback on iOS 17.0–17.4.
-                impactGenerator = nil
-                selectionGenerator = nil
-            } else {
-                impactGenerator = UIImpactFeedbackGenerator(style: .light)
-                selectionGenerator = UISelectionFeedbackGenerator()
-            }
-        }
-        impactGenerator?.prepare()
-        selectionGenerator?.prepare()
-    }
-
-    func trigger(style: ToolbarHapticStyle, view: UIView, location: CGPoint) {
-        prepare(for: view)
-        if #available(iOS 17.5, *) {
-            switch style {
-            case .impact:
-                impactGenerator?.impactOccurred(intensity: 0.45, at: location)
-            case .selection:
-                selectionGenerator?.selectionChanged(at: location)
-            }
-        } else if #available(iOS 17.0, *) {
-            // ToolbarSensoryFeedbackModifier plays on 17.0–17.4.
-            return
-        } else {
-            switch style {
-            case .impact:
-                impactGenerator?.impactOccurred(intensity: 0.45)
-            case .selection:
-                selectionGenerator?.selectionChanged()
-            }
-        }
-        impactGenerator?.prepare()
-        selectionGenerator?.prepare()
     }
 }
