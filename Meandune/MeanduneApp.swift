@@ -72,10 +72,34 @@ final class SingleInputGate {
         return true
     }
 
-    // Keep a blocked touch marked through its ended event. Otherwise a blocked
-    // second finger could activate a Button when it is lifted.
+    // Mark an ambiguous additional touch as blocked as well. It must stay
+    // blocked through its ended event so it cannot activate a Button on release.
+    func reject(_ touch: UITouch) {
+        if activeTouch === touch {
+            activeTouch = nil
+        }
+        blockedTouches.add(touch)
+    }
+
     func isBlocked(_ touch: UITouch) -> Bool {
         blockedTouches.contains(touch)
+    }
+
+    func canReceive(_ touch: UITouch) -> Bool {
+        if touch.phase == .began {
+            return admit(touch)
+        }
+        if isBlocked(touch) {
+            return false
+        }
+        // An ended touch may still need to deliver its Button action after a
+        // new input began in the same event. Other phases may belong only to
+        // the currently admitted touch.
+        if touch.phase == .ended || touch.phase == .cancelled {
+            return !isBlocked(touch)
+        }
+        guard let activeTouch else { return false }
+        return activeTouch === touch
     }
 
     func reconcile() {
@@ -87,6 +111,15 @@ final class SingleInputGate {
             if touch.phase == .ended || touch.phase == .cancelled {
                 blockedTouches.remove(touch)
             }
+        }
+    }
+
+    func release(_ touches: [UITouch]) {
+        for touch in touches {
+            if activeTouch === touch {
+                activeTouch = nil
+            }
+            blockedTouches.remove(touch)
         }
     }
 
@@ -112,41 +145,45 @@ final class SingleInputWindow: UIWindow {
     private let knownTouches = NSHashTable<UITouch>(options: .strongMemory)
 
     private func belongsToWindow(_ touch: UITouch) -> Bool {
-        guard touch.window === self || touch.window == nil else { return false }
-        return touch.window === self || knownTouches.contains(touch)
+        touch.window === self || knownTouches.contains(touch)
+            || (touch.window == nil && touch.phase == .began)
+    }
+
+    private func remember(_ touches: Set<UITouch>) {
+        for touch in touches where belongsToWindow(touch) {
+            knownTouches.add(touch)
+        }
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard event?.type == .touches, let touches = event?.allTouches else {
             return super.hitTest(point, with: event)
         }
+        remember(touches)
 
-        // hitTest is called once for the touch being routed. Match its location
-        // rather than choosing an arbitrary touch from the event's Set.
-        let nearbyTouches = touches.filter { touch in
-            guard touch.window === self || touch.window == nil else { return false }
-            guard touch.window === self || touch.phase == .began || knownTouches.contains(touch) else {
-                return false
-            }
+        // Only a began touch needs hit-test arbitration. UIKit keeps moved and
+        // ended touches bound to the view chosen for their began phase; trying
+        // to re-route those phases can interrupt the original input.
+        let beganTouches = touches.filter { touch in
+            guard touch.phase == .began, belongsToWindow(touch) else { return false }
             let location = touch.location(in: self)
-            guard abs(location.x - point.x) <= 4, abs(location.y - point.y) <= 4 else {
-                return false
+            return abs(location.x - point.x) <= 4
+                && abs(location.y - point.y) <= 4
+        }
+
+        guard let touch = beganTouches.first else {
+            return super.hitTest(point, with: event)
+        }
+        if beganTouches.count > 1 {
+            // Simultaneous began touches at one point are ambiguous. Reject
+            // them all rather than allowing two inputs to share a view.
+            for candidate in beganTouches {
+                SingleInputGate.shared.reject(candidate)
             }
-            knownTouches.add(touch)
-            return true
-        }
-
-        if let beganTouch = nearbyTouches.first(where: { $0.phase == .began }) {
-            guard SingleInputGate.shared.admit(beganTouch) else { return nil }
-        }
-
-        // This also covers moved and ended phases of an already blocked touch.
-        // If two touches share a point, rejecting the event is safer than
-        // accidentally delivering the additional input to a Button.
-        if nearbyTouches.contains(where: { SingleInputGate.shared.isBlocked($0) }) {
             return nil
         }
-
+        guard SingleInputGate.shared.canReceive(touch) else { return nil }
+        knownTouches.add(touch)
         return super.hitTest(point, with: event)
     }
 
@@ -155,20 +192,19 @@ final class SingleInputWindow: UIWindow {
             super.sendEvent(event)
             return
         }
-
-        // UIKit normally calls hitTest before sendEvent. This fallback covers
-        // a began touch whose window is not populated until event delivery.
-        for touch in allTouches where touch.phase == .began && touch.window == nil {
-            knownTouches.add(touch)
-        }
+        remember(allTouches)
 
         let touches = allTouches.filter { belongsToWindow($0) }
         for touch in touches where touch.phase == .began {
             _ = SingleInputGate.shared.admit(touch)
         }
 
-        let hasDeliverableTouch = touches.contains {
-            !SingleInputGate.shared.isBlocked($0)
+        // UIEvent.allTouches can also contain stationary touches. Decide based
+        // on changed touches so a blocked second finger cannot be delivered just
+        // because the first finger is still down in the same event.
+        let changedTouches = touches.filter { $0.phase != .stationary }
+        let hasDeliverableTouch = changedTouches.isEmpty || changedTouches.contains {
+            SingleInputGate.shared.canReceive($0)
         }
         if hasDeliverableTouch {
             super.sendEvent(event)
@@ -186,7 +222,8 @@ final class SingleInputWindow: UIWindow {
     }
 
     func resetInput() {
+        let touches = knownTouches.allObjects
         knownTouches.removeAllObjects()
-        SingleInputGate.shared.reset()
+        SingleInputGate.shared.release(touches)
     }
 }
