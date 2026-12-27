@@ -1,11 +1,12 @@
 import SwiftUI
 import UIKit
 
-// Apple reserves system magnetism for pointer/lift effects. This effect moves
-// only the visible label; the control's hit target and selection circle stay
-// fixed. The same modifier can be used by any SwiftUI control.
+// Apple reserves system magnetism for pointer/lift effects. This subtle visual
+// effect moves only rendered content; the control's hit target stays fixed.
+// Labels use 3.5 pt and button backgrounds use a separate 1.5 pt limit.
 enum MagneticHover {
     static let maximumOffset: CGFloat = 3.5
+    static let backgroundMaximumOffset: CGFloat = 1.5
     static let activationPadding: CGFloat = 12
 
     static func offset(
