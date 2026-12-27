@@ -125,8 +125,9 @@ final class SingleInputWindow: UIWindow {
         // rather than choosing an arbitrary touch from the event's Set.
         let nearbyTouches = touches.filter { touch in
             guard touch.window === self || touch.window == nil else { return false }
-            guard touch.window === self || touch.phase == .began || knownTouches.contains(touch)
-            else { return false }
+            guard touch.window === self || touch.phase == .began || knownTouches.contains(touch) else {
+                return false
+            }
             let location = touch.location(in: self)
             guard abs(location.x - point.x) <= 4, abs(location.y - point.y) <= 4 else {
                 return false
@@ -157,8 +158,7 @@ final class SingleInputWindow: UIWindow {
 
         // UIKit normally calls hitTest before sendEvent. This fallback covers
         // a began touch whose window is not populated until event delivery.
-        for touch in allTouches
-        where touch.phase == .began && touch.window == nil {
+        for touch in allTouches where touch.phase == .began && touch.window == nil {
             knownTouches.add(touch)
         }
 
@@ -174,8 +174,7 @@ final class SingleInputWindow: UIWindow {
             super.sendEvent(event)
         }
 
-        for touch in allTouches
-        where touch.phase == .ended || touch.phase == .cancelled {
+        for touch in allTouches where touch.phase == .ended || touch.phase == .cancelled {
             knownTouches.remove(touch)
         }
         SingleInputGate.shared.reconcile()
