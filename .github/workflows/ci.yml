@@ -108,8 +108,8 @@ jobs:
       - name: Geometrie-, Mesh- und SceneKit-Tests ausführen
         shell: bash
         run: |
-          set -euo pipefail
-          if xcodebuild test \
+          set +e
+          xcodebuild test \
             -project Meandune.xcodeproj \
             -scheme Meandune \
             -configuration Debug \
@@ -117,18 +117,36 @@ jobs:
             -only-testing:MeanduneTests \
             -derivedDataPath "$RUNNER_TEMP/TestDerivedData" \
             CODE_SIGNING_ALLOWED=NO \
-            > "$RUNNER_TEMP/xcodebuild-tests.log" 2>&1; then
+            > "$RUNNER_TEMP/xcodebuild-tests.log" 2>&1
+          status=$?
+          printf '%s\n' "$status" > "$RUNNER_TEMP/meandune-test-status"
+          if [[ "$status" -eq 0 ]]; then
             cat "$RUNNER_TEMP/xcodebuild-tests.log"
-          else
-            status=$?
-            cat "$RUNNER_TEMP/xcodebuild-tests.log"
-            grep -E 'error:|failed|Test .* failed|XCTAssert|Testing failed|No matching|Unable|Exception|Segmentation|signal' \
-              "$RUNNER_TEMP/xcodebuild-tests.log" | head -80 > "$RUNNER_TEMP/xcodebuild-test-errors.log" || true
-            while IFS= read -r line; do
-              [[ -n "$line" ]] && echo "::error::Test-Log: $line"
-            done < "$RUNNER_TEMP/xcodebuild-test-errors.log"
-            tail -40 "$RUNNER_TEMP/xcodebuild-tests.log" | while IFS= read -r line; do
-              [[ -n "$line" ]] && echo "::error::Test-Log-Ende: $line"
-            done
-            exit "$status"
           fi
+          # The reporting step below preserves the real test status and runs
+          # even when xcodebuild fails.
+          exit 0
+
+      - name: XCTest-Ergebnis melden
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          status_file="$RUNNER_TEMP/meandune-test-status"
+          if [[ ! -f "$status_file" ]]; then
+            exit 0
+          fi
+          status="$(cat "$status_file")"
+          if [[ "$status" -eq 0 ]]; then
+            exit 0
+          fi
+          echo "::error::xcodebuild test exited with status $status"
+          grep -E 'error:|failed|Test .* failed|XCTAssert|Testing failed|No matching|Unable|Exception|Segmentation|signal' \
+            "$RUNNER_TEMP/xcodebuild-tests.log" | head -80 > "$RUNNER_TEMP/xcodebuild-test-errors.log" || true
+          while IFS= read -r line; do
+            [[ -n "$line" ]] && echo "::error::Test-Log: $line"
+          done < "$RUNNER_TEMP/xcodebuild-test-errors.log"
+          tail -40 "$RUNNER_TEMP/xcodebuild-tests.log" | while IFS= read -r line; do
+            [[ -n "$line" ]] && echo "::error::Test-Log-Ende: $line"
+          done
+          exit "$status"
