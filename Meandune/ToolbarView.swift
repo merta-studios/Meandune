@@ -454,7 +454,8 @@ struct ToolbarView: View {
     @State private var isGripperPressed = false
     @State private var isGripperHovered = false
     @StateObject private var gripperInteractionTarget = ToolbarInteractionTarget(
-        hapticStyle: .impact
+        hapticStyle: .impact,
+        cancelsOnMove: false
     )
     @Namespace private var selectionNamespace
 
@@ -612,7 +613,6 @@ struct ToolbarView: View {
 
     private func toolbarContent(containerSize: CGSize) -> some View {
         ZStack(alignment: .topLeading) {
-            gripperBackground
             HStack(spacing: 0) {
                 gripperSection(containerSize: containerSize)
                 toolbarDivider()
@@ -674,30 +674,18 @@ struct ToolbarView: View {
         )
     }
 
-    private var gripperBackground: some View {
-        ZStack(alignment: .topLeading) {
-            // Anchor the backdrop to the same leading edge as the gripper;
-            // no full-width HStack layout can shift its hover/press effect.
-            GripperBackdropShape(cornerRadius: ToolbarLayout.cornerRadius)
-                .fill(ToolbarColors.gripperBase(for: colorScheme))
-                .frame(
-                    width: ToolbarLayout.gripperBackgroundWidth,
-                    height: ToolbarLayout.naturalHeight
-                )
-        }
-        .frame(
-            width: ToolbarLayout.naturalWidth,
-            height: ToolbarLayout.naturalHeight
-        )
-        .clipShape(
-            RoundedRectangle(
-                cornerRadius: ToolbarLayout.cornerRadius,
-                style: .continuous
+    private var gripperBackdrop: some View {
+        // This view is laid out inside the gripper's own ZStack. Its frame and
+        // the gripper hit area therefore use exactly the same origin and size.
+        GripperBackdropShape(cornerRadius: ToolbarLayout.cornerRadius)
+            .fill(ToolbarColors.gripperBase(for: colorScheme))
+            .frame(
+                width: ToolbarLayout.gripperWidth,
+                height: ToolbarLayout.sectionHeight
             )
-        )
-        .opacity(gripperBackgroundOpacity)
-        .animation(.easeInOut(duration: 0.18), value: gripperBackgroundOpacity)
-        .allowsHitTesting(false)
+            .opacity(gripperBackgroundOpacity)
+            .animation(.easeInOut(duration: 0.18), value: gripperBackgroundOpacity)
+            .allowsHitTesting(false)
     }
 
     private var toolbarBackground: some View {
@@ -786,25 +774,37 @@ struct ToolbarView: View {
             }
 
         return HStack(spacing: ToolbarLayout.gripperGap) {
-            GripperView(
-                isPressed: isGripperPressed || isDragging,
-                isHovered: isGripperHovered,
-                onHoverChanged: { isGripperHovered = $0 }
-            )
+            ZStack {
+                gripperBackdrop
+                GripperView(
+                    isPressed: isGripperPressed || isDragging,
+                    isHovered: isGripperHovered,
+                    onHoverChanged: { isGripperHovered = $0 }
+                )
+                .frame(
+                    width: ToolbarLayout.gripperWidth,
+                    height: ToolbarLayout.sectionHeight
+                )
+
+                ToolbarInteractionProbe(
+                    target: gripperInteractionTarget,
+                    size: CGSize(
+                        width: ToolbarLayout.gripperWidth,
+                        height: ToolbarLayout.sectionHeight
+                    )
+                )
+                .frame(
+                    width: ToolbarLayout.gripperWidth,
+                    height: ToolbarLayout.sectionHeight
+                )
+                .allowsHitTesting(false)
+            }
             .frame(
                 width: ToolbarLayout.gripperWidth,
                 height: ToolbarLayout.sectionHeight
             )
             .contentShape(Rectangle())
             .simultaneousGesture(drag)
-            .simultaneousGesture(
-                ToolbarPressGesture(
-                    onBegan: { view, location in
-                        _ = gripperInteractionTarget.begin(view: view, location: location)
-                    },
-                    onEnded: { gripperInteractionTarget.end() }
-                )
-            )
 
             HStack(spacing: ToolbarLayout.gridSpacing) {
                 historyButton(
@@ -1148,125 +1148,65 @@ enum ToolbarHapticStyle {
     case selection
 }
 
-// A continuous press recognizer observes the actual touch-down instead of
-// waiting for SwiftUI's Button or ScrollView gesture timing. It never consumes
-// touches, so Button actions and horizontal scrolling remain independent.
-final class ToolbarPressGestureRecognizer: UIGestureRecognizer {
-    var onBegan: ((UIView, CGPoint) -> Void)?
-    var onEnded: (() -> Void)?
-    private weak var trackedTouch: UITouch?
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        super.touchesBegan(touches, with: event)
-        guard state == .possible, let touch = touches.first else { return }
-        trackedTouch = touch
-        state = .began
-        if let view {
-            onBegan?(view, touch.location(in: view))
-        }
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        super.touchesMoved(touches, with: event)
-        guard state == .began, let trackedTouch, touches.contains(trackedTouch),
-              let view else { return }
-        guard !view.bounds.contains(trackedTouch.location(in: view)) else { return }
-        state = .cancelled
-        finishPress()
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        super.touchesEnded(touches, with: event)
-        guard state == .began, let trackedTouch, touches.contains(trackedTouch) else {
-            return
-        }
-        state = .ended
-        finishPress()
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        super.touchesCancelled(touches, with: event)
-        guard state == .began, let trackedTouch, touches.contains(trackedTouch) else {
-            return
-        }
-        state = .cancelled
-        finishPress()
-    }
-
-    override func reset() {
-        trackedTouch = nil
-        super.reset()
-    }
-
-    private func finishPress() {
-        onEnded?()
-        trackedTouch = nil
-    }
-}
-
-struct ToolbarPressGesture: UIGestureRecognizerRepresentable {
-    let onBegan: (UIView, CGPoint) -> Void
-    let onEnded: () -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
-    }
-
-    func makeUIGestureRecognizer(context: Context) -> ToolbarPressGestureRecognizer {
-        let recognizer = ToolbarPressGestureRecognizer()
-        recognizer.cancelsTouchesInView = false
-        recognizer.delaysTouchesBegan = false
-        recognizer.delaysTouchesEnded = false
-        recognizer.numberOfTouchesRequired = 1
-        recognizer.delegate = context.coordinator
-        recognizer.onBegan = onBegan
-        recognizer.onEnded = onEnded
-        return recognizer
-    }
-
-    func updateUIGestureRecognizer(
-        _ recognizer: ToolbarPressGestureRecognizer,
-        context: Context
-    ) {
-        recognizer.onBegan = onBegan
-        recognizer.onEnded = onEnded
-    }
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-        ) -> Bool {
-            true
-        }
-    }
-}
-
-// Each button owns its touch state. The view modifier below associates the
-// resulting feedback generation with this button, rather than looking up a
-// global frame that could belong to another window or another control.
+// Each toolbar control owns a target and a real, button-sized UIKit probe.
+// The probe is interaction-transparent, but lets the window calculate the
+// exact current frame after scrolling, dragging, or a window resize.
 final class ToolbarInteractionTarget: ObservableObject {
     @Published private(set) var isTouching = false
 
+    let id = UUID()
     var hapticStyle: ToolbarHapticStyle
     var isInteractionEnabled: Bool
+    let cancelsOnMove: Bool
     var onBegan: (() -> Void)?
     var onEnded: (() -> Void)?
 
-    private weak var feedbackView: UIView?
+    private weak var probeView: ToolbarInteractionProbeView?
     private var impactGenerator: UIImpactFeedbackGenerator?
     private var selectionGenerator: UISelectionFeedbackGenerator?
+    private(set) var frame = CGRect.zero
 
     init(
         hapticStyle: ToolbarHapticStyle = .selection,
         isInteractionEnabled: Bool = true,
+        cancelsOnMove: Bool = true,
         onBegan: (() -> Void)? = nil,
         onEnded: (() -> Void)? = nil
     ) {
         self.hapticStyle = hapticStyle
         self.isInteractionEnabled = isInteractionEnabled
+        self.cancelsOnMove = cancelsOnMove
         self.onBegan = onBegan
         self.onEnded = onEnded
+    }
+
+    var feedbackView: UIView? {
+        probeView
+    }
+
+    func attach(_ view: ToolbarInteractionProbeView) {
+        probeView = view
+        refreshFrame()
+    }
+
+    func detach(_ view: ToolbarInteractionProbeView) {
+        guard probeView === view else { return }
+        probeView = nil
+        frame = .zero
+        end()
+    }
+
+    func refreshFrame(in window: UIWindow? = nil) {
+        guard let probeView,
+              let window = window ?? probeView.window else {
+            frame = .zero
+            return
+        }
+        frame = probeView.convert(probeView.bounds, to: window)
+    }
+
+    func isAttached(to window: UIWindow) -> Bool {
+        probeView?.window === window
     }
 
     @discardableResult
@@ -1284,20 +1224,17 @@ final class ToolbarInteractionTarget: ObservableObject {
         onEnded?()
     }
 
-    // Associate the generators with the actual UIView that received the touch.
-    // On iOS 17.5+ this is the Pencil Pro-aware API; older systems use the
-    // compatible generators. The system still controls whether hardware and
-    // the user's haptics settings permit playback.
+    // Associate the generators with this button's probe view. On iOS 17.5+
+    // the location-aware APIs are the Pencil Pro-aware path; older systems use
+    // the compatible generators. The system decides whether hardware and the
+    // user's haptics settings permit actual playback.
     private func playFeedback(view: UIView, location: CGPoint) {
-        if feedbackView !== view {
-            feedbackView = view
-            if #available(iOS 17.5, *) {
-                impactGenerator = UIImpactFeedbackGenerator(style: .light, view: view)
-                selectionGenerator = UISelectionFeedbackGenerator(view: view)
-            } else {
-                impactGenerator = UIImpactFeedbackGenerator(style: .light)
-                selectionGenerator = UISelectionFeedbackGenerator()
-            }
+        if #available(iOS 17.5, *) {
+            impactGenerator = UIImpactFeedbackGenerator(style: .light, view: view)
+            selectionGenerator = UISelectionFeedbackGenerator(view: view)
+        } else {
+            impactGenerator = UIImpactFeedbackGenerator(style: .light)
+            selectionGenerator = UISelectionFeedbackGenerator()
         }
         impactGenerator?.prepare()
         selectionGenerator?.prepare()
@@ -1319,6 +1256,101 @@ final class ToolbarInteractionTarget: ObservableObject {
         }
         impactGenerator?.prepare()
         selectionGenerator?.prepare()
+    }
+}
+
+final class ToolbarInteractionRegistry {
+    static let shared = ToolbarInteractionRegistry()
+
+    private var targets: [UUID: ToolbarInteractionTarget] = [:]
+
+    private init() {}
+
+    func register(_ target: ToolbarInteractionTarget) {
+        targets[target.id] = target
+    }
+
+    func unregister(_ target: ToolbarInteractionTarget) {
+        targets.removeValue(forKey: target.id)
+    }
+
+    func target(at point: CGPoint, in window: UIWindow) -> ToolbarInteractionTarget? {
+        let candidates = targets.values.compactMap { target -> ToolbarInteractionTarget? in
+            target.refreshFrame(in: window)
+            guard target.isInteractionEnabled,
+                  target.isAttached(to: window),
+                  !target.frame.isEmpty,
+                  target.frame.contains(point) else { return nil }
+            return target
+        }
+        return candidates.sorted {
+            ($0.frame.width * $0.frame.height)
+                < ($1.frame.width * $1.frame.height)
+        }.first
+    }
+}
+
+final class ToolbarInteractionProbeView: UIView {
+    weak var target: ToolbarInteractionTarget?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+        importantForAccessibility = .no
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+        importantForAccessibility = .no
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if let target {
+            target.attach(self)
+            target.refreshFrame()
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        target?.refreshFrame()
+    }
+}
+
+struct ToolbarInteractionProbe: UIViewRepresentable {
+    let target: ToolbarInteractionTarget
+    let size: CGSize
+
+    func makeUIView(context: Context) -> ToolbarInteractionProbeView {
+        let view = ToolbarInteractionProbeView()
+        view.target = target
+        target.attach(view)
+        ToolbarInteractionRegistry.shared.register(target)
+        return view
+    }
+
+    func updateUIView(_ view: ToolbarInteractionProbeView, context: Context) {
+        view.target = target
+        target.attach(view)
+        ToolbarInteractionRegistry.shared.register(target)
+        view.setNeedsLayout()
+    }
+
+    func sizeThatFits(_ proposal: ProposedSize, uiView: ToolbarInteractionProbeView) -> CGSize? {
+        size
+    }
+
+    func dismantleUIView(_ view: ToolbarInteractionProbeView, coordinator: Context.Coordinator) {
+        ToolbarInteractionRegistry.shared.unregister(target)
+        target.detach(view)
     }
 }
 
@@ -1462,57 +1494,60 @@ struct ToolbarButton<Content: View>: View {
     }
 
     var body: some View {
-        Button {
-            // The disabled history item remains visually pressable, but its
-            // action is suppressed. No undo/redo behavior is introduced.
-            guard isEnabled else { return }
-            action()
-        } label: {
-            content
-        }
-        .buttonStyle(
-            ToolbarButtonStyle(
-                hovered: isHovered,
-                selectionHighlighted: isSelectionHighlighted,
-                interactionHighlighted: isInteractionHighlighted,
-                selected: isSelected,
-                touching: interactionTarget.isTouching,
-                enabled: isEnabled,
-                colorScheme: colorScheme,
-                size: size,
-                contentScale: contentScale,
-                selectionStyle: selectionStyle,
-                selectionNamespace: selectionNamespace,
-                selectionID: selectionID,
-                magnetOffset: magnetOffset
+        ZStack {
+            Button {
+                // The disabled history item remains visually pressable, but its
+                // action is suppressed. No undo/redo behavior is introduced.
+                guard isEnabled else { return }
+                action()
+            } label: {
+                content
+            }
+            .buttonStyle(
+                ToolbarButtonStyle(
+                    hovered: isHovered,
+                    selectionHighlighted: isSelectionHighlighted,
+                    interactionHighlighted: isInteractionHighlighted,
+                    selected: isSelected,
+                    touching: interactionTarget.isTouching,
+                    enabled: isEnabled,
+                    colorScheme: colorScheme,
+                    size: size,
+                    contentScale: contentScale,
+                    selectionStyle: selectionStyle,
+                    selectionNamespace: selectionNamespace,
+                    selectionID: selectionID,
+                    magnetOffset: magnetOffset
+                )
             )
-        )
+            .frame(width: size, height: size)
+            .contentShape(Rectangle())
+            .toolbarContinuousHover { phase in
+                switch phase {
+                case .active(let location):
+                    let wasActive = hoverTracker.location != nil
+                    hoverTracker.update(to: location)
+                    if !wasActive { onHoverChanged(true) }
+                case .ended:
+                    if hoverTracker.location != nil { onHoverChanged(false) }
+                    hoverTracker.end()
+                }
+            }
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityHint(isEnabled ? "Aktiviert" : "Derzeit nicht verfügbar")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+
+            // This transparent UIKit probe supplies exact geometry and the
+            // view-associated haptic target without intercepting the Button.
+            ToolbarInteractionProbe(
+                target: interactionTarget,
+                size: CGSize(width: size, height: size)
+            )
+            .frame(width: size, height: size)
+            .allowsHitTesting(false)
+        }
         .frame(width: size, height: size)
         .contentShape(Rectangle())
-        .toolbarContinuousHover { phase in
-            switch phase {
-            case .active(let location):
-                let wasActive = hoverTracker.location != nil
-                hoverTracker.update(to: location)
-                if !wasActive { onHoverChanged(true) }
-            case .ended:
-                if hoverTracker.location != nil { onHoverChanged(false) }
-                hoverTracker.end()
-            }
-        }
-        // Observe touch-down locally, independently of ButtonStyle's delayed
-        // isPressed value. Selection remains in Button's action on release.
-        .simultaneousGesture(
-            ToolbarPressGesture(
-                onBegan: { view, location in
-                    _ = interactionTarget.begin(view: view, location: location)
-                },
-                onEnded: { interactionTarget.end() }
-            )
-        )
-        .accessibilityLabel(accessibilityLabel)
-        .accessibilityHint(isEnabled ? "Aktiviert" : "Derzeit nicht verfügbar")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .onChange(of: interactionEnabled) { enabled in
             interactionTarget.isInteractionEnabled = enabled
             if !enabled { interactionTarget.end() }
@@ -1520,7 +1555,6 @@ struct ToolbarButton<Content: View>: View {
         .onDisappear {
             interactionTarget.end()
         }
-        .frame(width: size, height: size)
     }
 }
 
