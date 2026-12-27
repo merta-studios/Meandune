@@ -214,7 +214,7 @@ enum FloatingWindowGeometry {
             (FloatingWindowTailDirection.leading, abs(frame.minX - anchor.minX)),
             (FloatingWindowTailDirection.trailing, abs(frame.maxX - anchor.maxX))
         ]
-        if let nearest = distances.min { $0.1 < $1.1 } {
+        if let nearest = distances.min(by: { $0.1 < $1.1 }) {
             return nearest.0
         }
         return .bottom

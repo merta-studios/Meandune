@@ -286,7 +286,7 @@ enum ToolbarLayout {
         visibleSize: CGSize? = nil,
         edgeMargin requestedMargin: CGFloat? = nil
     ) -> CGPoint {
-        let size = visibleSize ?? visibleSize(for: container)
+        let size = visibleSize ?? ToolbarLayout.visibleSize(for: container)
         let xRange = horizontalRange(for: container, visibleSize: size, edgeMargin: requestedMargin)
         let yRange = verticalRange(for: container, visibleSize: size, edgeMargin: requestedMargin)
         return CGPoint(x: ratio(for: center.x, in: xRange), y: ratio(for: center.y, in: yRange))
@@ -372,7 +372,7 @@ enum ToolbarLayout {
         constrainedCenter(
             requested,
             for: container,
-            visibleSize: visibleSize ?? visibleSize(for: container),
+            visibleSize: visibleSize ?? ToolbarLayout.visibleSize(for: container),
             edgeMargin: 0
         )
     }

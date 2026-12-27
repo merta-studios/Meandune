@@ -175,7 +175,7 @@ final class SingleInputWindow: UIWindow {
         didAttemptTarget = false
     }
 
-    private func finishEndedTouches(_ touches: [UITouch]) {
+    private func finishEndedTouches(_ touches: Set<UITouch>) {
         for touch in touches where touch.phase == .ended || touch.phase == .cancelled {
             if activeTargetTouch === touch {
                 activeTarget?.end()
