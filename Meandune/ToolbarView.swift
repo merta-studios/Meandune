@@ -1207,7 +1207,10 @@ final class ToolbarInteractionTarget: ObservableObject {
             frame = .zero
             return
         }
-        frame = probeView.convert(probeView.bounds, to: window)
+        let bounds = probeView.bounds
+        let size = bounds.size == .zero ? probeView.interactionSize : bounds.size
+        let rect = CGRect(origin: bounds.origin, size: size)
+        frame = probeView.convert(rect, to: window)
     }
 
     func isAttached(to window: UIWindow) -> Bool {
@@ -1297,6 +1300,7 @@ final class ToolbarInteractionRegistry {
 
 final class ToolbarInteractionProbeView: UIView {
     weak var target: ToolbarInteractionTarget?
+    var interactionSize = CGSize.zero
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1337,6 +1341,7 @@ struct ToolbarInteractionProbe: UIViewRepresentable {
     func makeUIView(context: Context) -> ToolbarInteractionProbeView {
         let view = ToolbarInteractionProbeView()
         view.target = target
+        view.interactionSize = size
         target.attach(view)
         ToolbarInteractionRegistry.shared.register(target)
         return view
@@ -1344,6 +1349,7 @@ struct ToolbarInteractionProbe: UIViewRepresentable {
 
     func updateUIView(_ view: ToolbarInteractionProbeView, context: Context) {
         view.target = target
+        view.interactionSize = size
         target.attach(view)
         ToolbarInteractionRegistry.shared.register(target)
         view.setNeedsLayout()
