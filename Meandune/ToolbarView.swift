@@ -1271,8 +1271,9 @@ final class ToolbarInteractionTarget: ObservableObject {
     private weak var preparedView: UIView?
     private var impactGenerator: UIImpactFeedbackGenerator?
     private var selectionGenerator: UISelectionFeedbackGenerator?
-    @available(iOS 17.5, *)
-    private var canvasGenerator: UICanvasFeedbackGenerator?
+    // Any? keeps the stored property available on iOS 16. The concrete type is
+    // only referenced inside iOS 17.5 availability branches below.
+    private var canvasGenerator: Any?
     private(set) var frame = CGRect.zero
 
     init(
@@ -1372,7 +1373,7 @@ final class ToolbarInteractionTarget: ObservableObject {
         impactGenerator?.prepare()
         selectionGenerator?.prepare()
         if #available(iOS 17.5, *) {
-            canvasGenerator?.prepare()
+            (canvasGenerator as? UICanvasFeedbackGenerator)?.prepare()
         }
     }
 
@@ -1399,7 +1400,7 @@ final class ToolbarInteractionTarget: ObservableObject {
         guard isInteractionEnabled, isEnabled else { return }
         prepareGenerators(for: view)
         if #available(iOS 17.5, *) {
-            canvasGenerator?.alignmentOccurred(at: location)
+            (canvasGenerator as? UICanvasFeedbackGenerator)?.alignmentOccurred(at: location)
         }
     }
 
@@ -1407,7 +1408,7 @@ final class ToolbarInteractionTarget: ObservableObject {
         guard isInteractionEnabled, isEnabled else { return }
         prepareGenerators(for: view)
         if #available(iOS 17.5, *) {
-            canvasGenerator?.pathCompleted(at: location)
+            (canvasGenerator as? UICanvasFeedbackGenerator)?.pathCompleted(at: location)
         }
     }
 }

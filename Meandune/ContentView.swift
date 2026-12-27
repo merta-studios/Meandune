@@ -80,7 +80,6 @@ struct AppTopBar: View {
 // value is used as an additional lower bound during the first layout pass.
 final class SafeAreaInsetsProbeView: UIView {
     var onInsetsChanged: ((UIEdgeInsets) -> Void)?
-    private var hasReportedInsets = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -114,13 +113,10 @@ final class SafeAreaInsetsProbeView: UIView {
     }
 
     func refresh() {
-        let insets = window?.safeAreaInsets ?? safeAreaInsets
-        // A zero first layout pass is not necessarily the final safe area. Keep
-        // the SwiftUI fallback until UIKit has a real value; once UIKit has
-        // reported a value, zero is valid and must be forwarded as well.
-        guard insets != .zero || hasReportedInsets else { return }
-        hasReportedInsets = true
-        onInsetsChanged?(insets)
+        // Forward every actual value, including zero. UIKit can report zero in
+        // an early layout pass and a nonzero value a moment later; the latest
+        // callback is the authoritative one after resize/rotation as well.
+        onInsetsChanged?(window?.safeAreaInsets ?? safeAreaInsets)
     }
 }
 
@@ -199,9 +195,27 @@ struct ContentFrameObserver: UIViewRepresentable {
     }
 }
 
+private func meanduneCurrentWindowSafeAreaInsets() -> UIEdgeInsets {
+    for scene in UIApplication.shared.connectedScenes {
+        guard let windowScene = scene as? UIWindowScene else { continue }
+        let window = windowScene.windows.first(where: { $0.isKeyWindow })
+            ?? windowScene.windows.first
+        if let window {
+            return window.safeAreaInsets
+        }
+    }
+    return .zero
+}
+
 final class ContentAreaState: ObservableObject {
     @Published var systemInsets: UIEdgeInsets?
     @Published var frameInWindow = CGRect.zero
+
+    init() {
+        // This is only an initial fallback. SafeAreaInsetsProbeView subsequently
+        // supplies the actual window value and every later resize update.
+        systemInsets = meanduneCurrentWindowSafeAreaInsets()
+    }
 }
 
 struct ContentArea: View {
@@ -238,20 +252,10 @@ struct ContentArea: View {
 
 struct ContentView: View {
     @StateObject private var contentState = ContentAreaState()
-    @Environment(\.safeAreaInsets) private var swiftUISafeAreaInsets: EdgeInsets
     @Environment(\.colorScheme) private var colorScheme
 
-    private var environmentInsets: UIEdgeInsets {
-        UIEdgeInsets(
-            top: swiftUISafeAreaInsets.top,
-            left: swiftUISafeAreaInsets.leading,
-            bottom: swiftUISafeAreaInsets.bottom,
-            right: swiftUISafeAreaInsets.trailing
-        )
-    }
-
     private var systemInsets: UIEdgeInsets {
-        contentState.systemInsets ?? environmentInsets
+        contentState.systemInsets ?? .zero
     }
 
     var body: some View {
@@ -284,14 +288,6 @@ struct ContentView: View {
             .ignoresSafeArea()
         }
         .ignoresSafeArea()
-        .onChange(of: swiftUISafeAreaInsets) { insets in
-            contentState.systemInsets = UIEdgeInsets(
-                top: insets.top,
-                left: insets.leading,
-                bottom: insets.bottom,
-                right: insets.trailing
-            )
-        }
         .font(AppTypography.font())
         .accessibilityLabel("Meandune")
         .environment(\.colorScheme, colorScheme)
