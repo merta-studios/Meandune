@@ -228,9 +228,7 @@ final class SingleInputWindow: UIWindow {
 
         // A blocked touch in the same event must not be routed through a
         // window-level recognizer merely because the hit-test point is elsewhere.
-        if windowTouches.contains(where: {
-            SingleInputGate.shared.isBlocked($0) && $0.phase != .stationary
-        }) {
+        if windowTouches.contains(where: SingleInputGate.shared.isBlocked) {
             return nil
         }
         return super.hitTest(point, with: event)
@@ -276,9 +274,7 @@ final class SingleInputWindow: UIWindow {
             rejectEvent = true
         }
         if !rejectEvent,
-           touches.contains(where: {
-               $0.phase != .stationary && !SingleInputGate.shared.isAdmitted($0)
-           }) {
+           touches.contains(where: { !SingleInputGate.shared.isAdmitted($0) }) {
             rejectEvent = true
         }
 
