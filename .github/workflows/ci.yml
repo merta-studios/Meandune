@@ -72,8 +72,13 @@ jobs:
         run: |
           set -euo pipefail
           simulator_id_file="$RUNNER_TEMP/meandune-simulator-id"
-          if ! python3 scripts/ci_simulator.py > "$simulator_id_file"; then
+          simulator_error_file="$RUNNER_TEMP/meandune-simulator-error"
+          if ! python3 scripts/ci_simulator.py > "$simulator_id_file" 2> "$simulator_error_file"; then
             cat "$simulator_id_file"
+            cat "$simulator_error_file"
+            while IFS= read -r line; do
+              echo "::error::$line"
+            done < "$simulator_error_file"
             echo "::error::Simulator konnte nicht bereitgestellt werden."
             exit 1
           fi
