@@ -238,7 +238,7 @@ struct ContentArea: View {
 
 struct ContentView: View {
     @StateObject private var contentState = ContentAreaState()
-    @Environment(\.safeAreaInsets) private var swiftUISafeAreaInsets
+    @Environment(\.safeAreaInsets) private var swiftUISafeAreaInsets: EdgeInsets
     @Environment(\.colorScheme) private var colorScheme
 
     private var environmentInsets: UIEdgeInsets {

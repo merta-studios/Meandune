@@ -1271,6 +1271,7 @@ final class ToolbarInteractionTarget: ObservableObject {
     private weak var preparedView: UIView?
     private var impactGenerator: UIImpactFeedbackGenerator?
     private var selectionGenerator: UISelectionFeedbackGenerator?
+    @available(iOS 17.5, *)
     private var canvasGenerator: UICanvasFeedbackGenerator?
     private(set) var frame = CGRect.zero
 
@@ -1315,7 +1316,9 @@ final class ToolbarInteractionTarget: ObservableObject {
         preparedView = nil
         impactGenerator = nil
         selectionGenerator = nil
-        canvasGenerator = nil
+        if #available(iOS 17.5, *) {
+            canvasGenerator = nil
+        }
         frame = .zero
         end()
     }
@@ -1364,12 +1367,13 @@ final class ToolbarInteractionTarget: ObservableObject {
             } else {
                 impactGenerator = UIImpactFeedbackGenerator(style: .light)
                 selectionGenerator = UISelectionFeedbackGenerator()
-                canvasGenerator = UICanvasFeedbackGenerator()
             }
         }
         impactGenerator?.prepare()
         selectionGenerator?.prepare()
-        canvasGenerator?.prepare()
+        if #available(iOS 17.5, *) {
+            canvasGenerator?.prepare()
+        }
     }
 
     private func playFeedback(view: UIView, location: CGPoint) {
