@@ -1567,7 +1567,7 @@ struct GripperBackdropShape: Shape {
     let cornerRadius: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        let radius = min(cornerRadius, rect.width / 2, rect.height / 2)
+        let radius = min(cornerRadius, min(rect.width / 2, rect.height / 2))
         guard radius > 0 else { return Path(rect) }
 
         // Rounded only on the bar's left edge; the right edge stays square so
