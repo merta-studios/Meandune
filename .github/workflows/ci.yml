@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   xcode-build:
@@ -63,5 +63,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           if (( status != 0 )); then
             echo "::error::xcodebuild exited with $status"
+            blob_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/blobs" \
+              -X POST -f content="$(cat "$LOG")" -f encoding=utf-8 --jq .sha)
+            echo "::error::DIAGNOSTIC_BLOB=$blob_sha"
           fi
           exit "$status"
