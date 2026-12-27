@@ -225,7 +225,7 @@ final class MeanduneGeometryTests: XCTestCase {
         let unit = view.projectPoint(SCNVector3(x: 1, y: 0, z: 0))
         let dx = unit.x - origin.x
         let dy = unit.y - origin.y
-        let projectedUnitLength = sqrt(dx * dx + dy * dy)
+        let projectedUnitLength = CGFloat(sqrt(dx * dx + dy * dy))
         XCTAssertEqual(
             projectedUnitLength,
             PencilPoseTransform.pixelsPerUnit,
