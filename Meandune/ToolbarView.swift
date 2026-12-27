@@ -1669,19 +1669,22 @@ struct ToolbarSensoryFeedbackModifier: ViewModifier {
     let trigger: Int
     let style: ToolbarHapticStyle
 
+    @available(iOS 17.0, *)
+    private var feedback: SensoryFeedback {
+        switch style {
+        case .impact:
+            return .impact(weight: .light, intensity: 0.45)
+        case .selection:
+            return .selection
+        }
+    }
+
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(iOS 17.0, *) {
             // Attach this modifier to the actual button/gripper. Apple's
             // Pencil Pro feedback APIs use this view association for routing.
             // The generation changes only on a new touch-down, never on release.
-            let feedback: SensoryFeedback
-            switch style {
-            case .impact:
-                feedback = .impact(weight: .light, intensity: 0.45)
-            case .selection:
-                feedback = .selection
-            }
             content.sensoryFeedback(feedback, trigger: trigger)
         } else {
             // ToolbarInteractionTarget supplies the iOS 16 UIKit fallback.
