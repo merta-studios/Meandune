@@ -59,7 +59,13 @@ final class SingleInputGate {
 
     func admit(_ touch: UITouch) -> Bool {
         guard touch.phase == .began else { return false }
-        reconcile()
+        // Only the accepted touch may be reconciled here. Blocked touches must
+        // stay marked through an ended event that shares this event with a new
+        // input; reconcile() removes them after normal delivery.
+        if let activeTouch,
+           activeTouch.phase == .ended || activeTouch.phase == .cancelled {
+            self.activeTouch = nil
+        }
         if activeTouch === touch { return true }
         if blockedTouches.contains(touch) { return false }
         if activeTouch != nil || hasActiveBlockedTouch {
@@ -109,13 +115,18 @@ final class SingleInputWindow: UIWindow {
     private var activeTarget: ToolbarInteractionTarget?
     private var didAttemptTarget = false
 
+    private func belongsToWindow(_ touch: UITouch) -> Bool {
+        touch.window === self || touch === activeTouch
+            || (touch.phase == .began && touch.window == nil)
+    }
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard event?.type == .touches, let touches = event?.allTouches else {
             return super.hitTest(point, with: event)
         }
 
         let candidates = touches.filter { touch in
-            guard touch.window === self else { return false }
+            guard belongsToWindow(touch) else { return false }
             let location = touch.location(in: self)
             return abs(location.x - point.x) <= 4
                 && abs(location.y - point.y) <= 4
@@ -136,10 +147,10 @@ final class SingleInputWindow: UIWindow {
             return result
         }
 
-        // A blocked touch on an empty area must not reach a window-level
-        // recognizer either, even when no candidate could be matched.
-        if touches.contains(where: {
-            $0.window === self && SingleInputGate.shared.isBlocked($0)
+        // If no candidate can be matched, a blocked touch on an empty area
+        // must not reach a window-level recognizer either.
+        if candidates.isEmpty, touches.contains(where: {
+            belongsToWindow($0) && SingleInputGate.shared.isBlocked($0)
         }) {
             return nil
         }
@@ -164,7 +175,19 @@ final class SingleInputWindow: UIWindow {
         }
 
         let touches = allTouches.filter {
-            $0.window === self || $0 === activeTouch
+            belongsToWindow($0)
+        }
+
+        // If an old input ends in the same event as a new one begins, release
+        // the old local target before admitting the new input. Without a began
+        // touch, normal ended delivery below preserves Button-action ordering.
+        if touches.contains(where: { $0.phase == .began }),
+           let activeTouch,
+           activeTouch.phase == .ended || activeTouch.phase == .cancelled {
+            activeTarget?.end()
+            activeTarget = nil
+            self.activeTouch = nil
+            didAttemptTarget = false
         }
 
         // Began is deliberately handled before super.sendEvent. This makes the
@@ -203,11 +226,16 @@ final class SingleInputWindow: UIWindow {
         guard !didAttemptTarget else { return }
         didAttemptTarget = true
 
-        // GeometryReader registrations use global coordinates. Window-base
-        // coordinates are the same for this full-screen iPad app; the raw
-        // window-point fallback also covers embedded window scenes.
+        // GeometryReader registrations use global screen coordinates. Convert
+        // the window-base point back through the window frame so multitasking
+        // windows with a nonzero origin still hit the correct button.
         let basePoint = self.convert(point, to: nil)
-        let target = ToolbarInteractionRegistry.shared.target(at: basePoint)
+        let globalPoint = CGPoint(
+            x: basePoint.x + self.frame.minX - self.bounds.minX,
+            y: basePoint.y + self.frame.minY - self.bounds.minY
+        )
+        let target = ToolbarInteractionRegistry.shared.target(at: globalPoint)
+            ?? ToolbarInteractionRegistry.shared.target(at: basePoint)
             ?? ToolbarInteractionRegistry.shared.target(at: point)
         activeTarget = target
         guard let target, target.begin() else { return }

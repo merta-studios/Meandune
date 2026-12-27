@@ -704,20 +704,24 @@ struct ToolbarView: View {
                 )
             }
             .onEnded { _ in
+                // Keep the requested drag ratio as well as the visible spring
+                // destination. If the drag ended beyond an edge, a later larger
+                // window must be able to restore that intentional side position.
+                let requestedCenter = toolbarCenter
                 let finalCenter = ToolbarLayout.constrainedCenter(
-                    toolbarCenter,
+                    requestedCenter,
                     for: containerSize,
                     visibleSize: ToolbarLayout.visibleSize(for: containerSize)
                 )
                 withAnimation(.spring(response: 0.30, dampingFraction: 0.72)) {
                     toolbarCenter = finalCenter
                 }
-                // Save the settled position and the size at which it was
+                // Save the requested position and the size at which it was
                 // chosen. Later resizes must reuse this ratio, not a clamped
                 // intermediate center from a smaller window.
                 positionMemory = ToolbarPositionMemory(
                     containerSize: containerSize,
-                    center: finalCenter
+                    center: requestedCenter
                 )
                 dragStartCenter = nil
                 isDragging = false
@@ -731,6 +735,10 @@ struct ToolbarView: View {
                 onHoverChanged: { isGripperHovered = $0 }
             )
             .toolbarInteractionTarget(gripperInteractionTarget)
+            .frame(
+                width: ToolbarLayout.gripperWidth,
+                height: ToolbarLayout.sectionHeight
+            )
             .simultaneousGesture(drag)
 
             HStack(spacing: ToolbarLayout.gridSpacing) {
@@ -1316,52 +1324,50 @@ struct ToolbarButton<Content: View>: View {
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            Button {
-                // The disabled history item remains visually pressable, but its
-                // action is suppressed. No undo/redo behavior is introduced.
-                guard isEnabled else { return }
-                action()
-            } label: {
-                content
-            }
-            .buttonStyle(
-                ToolbarButtonStyle(
-                    hovered: isHovered,
-                    selectionHighlighted: isSelectionHighlighted,
-                    interactionHighlighted: isInteractionHighlighted,
-                    selected: isSelected,
-                    touching: interactionTarget.isTouching,
-                    enabled: isEnabled,
-                    colorScheme: colorScheme,
-                    size: size,
-                    contentScale: contentScale,
-                    selectionStyle: selectionStyle,
-                    selectionNamespace: selectionNamespace,
-                    selectionID: selectionID,
-                    magnetOffset: magnetOffset
-                )
+        Button {
+            // The disabled history item remains visually pressable, but its
+            // action is suppressed. No undo/redo behavior is introduced.
+            guard isEnabled else { return }
+            action()
+        } label: {
+            content
+        }
+        .buttonStyle(
+            ToolbarButtonStyle(
+                hovered: isHovered,
+                selectionHighlighted: isSelectionHighlighted,
+                interactionHighlighted: isInteractionHighlighted,
+                selected: isSelected,
+                touching: interactionTarget.isTouching,
+                enabled: isEnabled,
+                colorScheme: colorScheme,
+                size: size,
+                contentScale: contentScale,
+                selectionStyle: selectionStyle,
+                selectionNamespace: selectionNamespace,
+                selectionID: selectionID,
+                magnetOffset: magnetOffset
             )
-            .frame(width: size, height: size)
-            .contentShape(Rectangle())
-            .toolbarContinuousHover { phase in
-                switch phase {
-                case .active(let location):
-                    let wasActive = hoverTracker.location != nil
-                    hoverTracker.update(to: location)
-                    if !wasActive { onHoverChanged(true) }
-                case .ended:
-                    if hoverTracker.location != nil { onHoverChanged(false) }
-                    hoverTracker.end()
-                }
+        )
+        .frame(width: size, height: size)
+        .contentShape(Rectangle())
+        .toolbarContinuousHover { phase in
+            switch phase {
+            case .active(let location):
+                let wasActive = hoverTracker.location != nil
+                hoverTracker.update(to: location)
+                if !wasActive { onHoverChanged(true) }
+            case .ended:
+                if hoverTracker.location != nil { onHoverChanged(false) }
+                hoverTracker.end()
             }
-            .accessibilityLabel(accessibilityLabel)
-            .accessibilityHint(isEnabled ? "Aktiviert" : "Derzeit nicht verfügbar")
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
-            .toolbarInteractionTarget(interactionTarget)
-            .onChange(of: interactionEnabled) { enabled in
-                interactionTarget.isInteractionEnabled = enabled
-            }
+        }
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityHint(isEnabled ? "Aktiviert" : "Derzeit nicht verfügbar")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .toolbarInteractionTarget(interactionTarget)
+        .onChange(of: interactionEnabled) { enabled in
+            interactionTarget.isInteractionEnabled = enabled
         }
         .frame(width: size, height: size)
     }
