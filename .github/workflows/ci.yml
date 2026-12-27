@@ -56,10 +56,10 @@ jobs:
           cat "$RUNNER_TEMP/xcodebuild.log"
           if (( status != 0 )); then
             echo "::error::xcodebuild exited with status $status"
-            grep -n -E -B 3 -A 3 'error:|warning:|failed|Failed|timeout|complex' \
-              "$RUNNER_TEMP/xcodebuild.log" | head -120 > "$RUNNER_TEMP/xcode-errors.log" || true
+            grep -E 'error:|warning:|type checker|too complex|Expression was|Segmentation fault|signal' \
+              "$RUNNER_TEMP/xcodebuild.log" | head -60 > "$RUNNER_TEMP/xcode-errors.log" || true
             if [[ ! -s "$RUNNER_TEMP/xcode-errors.log" ]]; then
-              head -n 120 "$RUNNER_TEMP/xcodebuild.log" > "$RUNNER_TEMP/xcode-errors.log"
+              head -n 60 "$RUNNER_TEMP/xcodebuild.log" > "$RUNNER_TEMP/xcode-errors.log"
             fi
             while IFS= read -r line; do
               echo "::error::$line"
