@@ -66,3 +66,46 @@ jobs:
             done < "$RUNNER_TEMP/xcode-errors.log"
             exit "$status"
           fi
+
+      - name: iPhone-Simulator für die Tests auswählen
+        shell: bash
+        run: |
+          set -euo pipefail
+          simulator_id="$(xcrun simctl list devices available --json | python3 -c '
+          import json
+          import sys
+
+          data = json.load(sys.stdin)
+          for runtime in data.get("runtimes", []):
+              for devices in runtime.get("devices", {}).values():
+                  for device in devices:
+                      if device.get("isAvailable", True) and device.get("name", "").startswith("iPhone"):
+                          print(device["udid"])
+                          raise SystemExit(0)
+          raise SystemExit("Kein verfügbarer iPhone-Simulator gefunden.")
+          ')"
+          echo "SIMULATOR_ID=$simulator_id" >> "$GITHUB_ENV"
+          xcrun simctl boot "$simulator_id" 2>/dev/null || true
+          xcrun simctl bootstatus "$simulator_id" -status
+
+      - name: Geometrie-, Mesh- und SceneKit-Tests ausführen
+        shell: bash
+        run: |
+          set -euo pipefail
+          if xcodebuild test \
+            -project Meandune.xcodeproj \
+            -scheme Meandune \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -only-testing:MeanduneTests \
+            -derivedDataPath "$RUNNER_TEMP/TestDerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            > "$RUNNER_TEMP/xcodebuild-tests.log" 2>&1; then
+            cat "$RUNNER_TEMP/xcodebuild-tests.log"
+          else
+            status=$?
+            cat "$RUNNER_TEMP/xcodebuild-tests.log"
+            grep -E 'error:|failed|Test .* failed|XCTAssert' \
+              "$RUNNER_TEMP/xcodebuild-tests.log" | head -80 || true
+            exit "$status"
+          fi

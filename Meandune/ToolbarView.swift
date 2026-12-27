@@ -153,6 +153,9 @@ enum ToolbarLayout {
     static let iconSize: CGFloat = 28
     static let colorDotSize: CGFloat = 26
     static let gripperDotSize: CGFloat = 4.5
+    static let gripperRowCount = 3
+    static let gripperColumnCount = 2
+    static var gripperDotCount: Int { gripperRowCount * gripperColumnCount }
     static let gridSpacing: CGFloat = 4
     static let gripperWidth: CGFloat = 40
     static let gripperGap: CGFloat = 8
@@ -1929,9 +1932,9 @@ struct GripperView: View {
         let dotOpacity = isPressed ? 0.85 : (isHovered ? 0.70 : 0.55)
 
         return VStack(spacing: 4) {
-            ForEach(0..<3, id: \.self) { _ in
+            ForEach(0..<ToolbarLayout.gripperRowCount, id: \.self) { _ in
                 HStack(spacing: 4) {
-                    ForEach(0..<2, id: \.self) { _ in
+                    ForEach(0..<ToolbarLayout.gripperColumnCount, id: \.self) { _ in
                         Circle()
                             .fill(dotColor.opacity(dotOpacity))
                             .frame(
