@@ -40,7 +40,10 @@ jobs:
           git diff --check
 
       - name: App für den iOS-Simulator kompilieren
+        shell: bash
         run: |
+          set +e
+          LOG="$RUNNER_TEMP/xcodebuild.log"
           xcodebuild \
             -project Meandune.xcodeproj \
             -scheme Meandune \
@@ -48,4 +51,17 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
-            build
+            build >"$LOG" 2>&1
+          status=$?
+          {
+            echo "## Temporäre Xcode-Diagnose"
+            echo "Status: $status"
+            echo "Log bytes: $(wc -c < "$LOG")"
+            echo '```text'
+            tail -n 250 "$LOG"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if (( status != 0 )); then
+            echo "::error::xcodebuild exited with $status"
+          fi
+          exit "$status"
