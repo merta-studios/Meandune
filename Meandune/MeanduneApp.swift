@@ -81,10 +81,6 @@ final class SingleInputGate {
         blockedTouches.contains(touch)
     }
 
-    func tracks(_ touch: UITouch) -> Bool {
-        activeTouch === touch || blockedTouches.contains(touch)
-    }
-
     // Reject an ambiguous additional touch as well. It remains blocked through
     // its ended event and cannot activate a Button when it is lifted.
     func reject(_ touch: UITouch) {
@@ -137,10 +133,12 @@ final class SingleInputWindow: UIWindow {
     private var didAttemptTarget = false
 
     private func belongsToWindow(_ touch: UITouch) -> Bool {
-        if touch.window === self || knownTouches.contains(touch) {
-            return true
-        }
-        guard touch.window == nil, touch.phase == .began else { return false }
+        if touch.window === self { return true }
+        // A touch explicitly assigned to another window must never be routed
+        // through this window, even if the shared gate already tracks it.
+        guard touch.window == nil else { return false }
+        if knownTouches.contains(touch) { return true }
+        guard touch.phase == .began else { return false }
         // A newly began touch can have a nil window until hit-testing has run.
         // Only accept that fallback inside this window; touches belonging to
         // another scene must not consume this window's input gate.
@@ -210,9 +208,7 @@ final class SingleInputWindow: UIWindow {
             return
         }
         remember(allTouches)
-        let touches = allTouches.filter {
-            belongsToWindow($0) || SingleInputGate.shared.tracks($0)
-        }
+        let touches = allTouches.filter { belongsToWindow($0) }
 
         // Fallback for a began touch whose hit-test pass was not available.
         // admit is idempotent for touches already admitted by hitTest.
@@ -266,10 +262,10 @@ final class SingleInputWindow: UIWindow {
         ) else { return }
         activeTarget = target
 
-        // The probe is a real button-sized UIView. Associating the generator
-        // with it gives Pencil Pro a stable view/location pair for this button,
-        // rather than a global frame or an unrelated window-level view.
-        let feedbackView = target.feedbackView ?? touch.view ?? self
+        // Prefer the view UIKit actually hit. The button-sized probe is a
+        // stable fallback when SwiftUI has not populated touch.view yet. Both
+        // provide a real view/location pair instead of a global frame lookup.
+        let feedbackView = touch.view ?? target.feedbackView ?? self
         let location = touch.location(in: feedbackView)
         _ = target.begin(view: feedbackView, location: location)
     }

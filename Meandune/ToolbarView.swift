@@ -174,12 +174,6 @@ enum ToolbarLayout {
         gripperWidth + gripperGap + (2 * buttonSize) + gridSpacing + (2 * gripperPadding)
     }
 
-    // The gripper backdrop reaches the bar's left, top and bottom edges. Its
-    // right edge stays beside the six dots, before the history buttons.
-    static var gripperBackgroundWidth: CGFloat {
-        outerPadding + gripperPadding + gripperWidth
-    }
-
     static var mainSectionWidth: CGFloat {
         (4 * buttonSize) + (3 * gridSpacing) + (2 * mainSectionPadding)
     }
@@ -306,9 +300,16 @@ enum ToolbarLayout {
         )
         let minX = horizontalMargin + visibleSize.width / 2
         let maxX = max(minX, container.width - horizontalMargin - visibleSize.width / 2)
-        // With no horizontal freedom every center is equivalent; do not turn
-        // the initial centered position into an edge-docked position later.
-        guard maxX > minX + 0.5 else { return nil }
+        if maxX <= minX + 0.5 {
+            // The bar fills the available width, so clamping makes every
+            // settled center identical. During a drag, however, the requested
+            // center is still unclamped and preserves the user's direction.
+            // A simple centered release must not become an edge anchor.
+            let initialX = container.width / 2
+            if requestedCenter.x > initialX + 0.5 { return .trailing }
+            if requestedCenter.x < initialX - 0.5 { return .leading }
+            return nil
+        }
         if requestedCenter.x >= maxX - 0.5 { return .trailing }
         if requestedCenter.x <= minX + 0.5 { return .leading }
         return nil
@@ -546,7 +547,9 @@ struct ToolbarView: View {
         guard oldSize != newSize else { return }
         guard hasPosition else {
             let initialCenter = ToolbarLayout.initialCenter(for: newSize)
-            toolbarCenter = initialCenter
+            withAnimation(nil) {
+                toolbarCenter = initialCenter
+            }
             positionMemory = ToolbarPositionMemory(
                 containerSize: newSize,
                 center: initialCenter
@@ -558,15 +561,17 @@ struct ToolbarView: View {
         // not overwrite the free drag position with the remembered center.
         guard !isDragging else { return }
         guard newSize.width > 0, newSize.height > 0 else { return }
-        if let positionMemory {
-            toolbarCenter = positionMemory.center(for: newSize)
-        } else {
-            let initialCenter = ToolbarLayout.initialCenter(for: newSize)
-            toolbarCenter = initialCenter
-            positionMemory = ToolbarPositionMemory(
-                containerSize: newSize,
-                center: initialCenter
-            )
+        withAnimation(nil) {
+            if let positionMemory {
+                toolbarCenter = positionMemory.center(for: newSize)
+            } else {
+                let initialCenter = ToolbarLayout.initialCenter(for: newSize)
+                toolbarCenter = initialCenter
+                positionMemory = ToolbarPositionMemory(
+                    containerSize: newSize,
+                    center: initialCenter
+                )
+            }
         }
     }
 
@@ -1633,10 +1638,14 @@ struct ToolbarButtonStyle: ButtonStyle {
         }
         .frame(width: size, height: size)
         .animation(.spring(response: 0.28, dampingFraction: 0.65), value: magnetOffset)
-        .animation(.spring(response: 0.25, dampingFraction: 0.55), value: pressed)
+        // Down/up feedback is immediate; it must not wait for a spring while
+        // the ScrollView is deciding whether this will become a scroll.
+        .animation(nil, value: pressed)
         .animation(.spring(response: 0.30, dampingFraction: 0.65), value: contentScale)
         .animation(.easeOut(duration: 0.15), value: hovered)
-        .animation(.easeInOut(duration: 0.16), value: interactionVisible)
+        .animation(nil, value: interactionVisible)
+        // Only the persistent selection highlight uses the spring. The gray
+        // press layer is already gone when Button's release action selects it.
         .animation(.spring(response: 0.30, dampingFraction: 0.72), value: selectionHighlighted)
     }
 
