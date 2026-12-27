@@ -141,7 +141,11 @@ struct PencilModelView: UIViewRepresentable {
             view.allowsCameraControl = false
             view.autoenablesDefaultLighting = false
             view.preferredFramesPerSecond = 60
-            view.isPlaying = false
+            // Render on hover-data changes, not continuously while hidden.
+            // Multisampling keeps the small FBX silhouette smooth.
+            view.rendersContinuously = false
+            view.isPlaying = true
+            view.antialiasingMode = .multisampling4X
 
             let camera = SCNCamera()
             camera.usesOrthographicProjection = true

@@ -239,6 +239,11 @@ struct FloatingWindow: View {
                 )
         }
         .frame(width: frame.width, height: frame.height)
+        // The bubble itself is a hit-test surface. Without this explicit shape,
+        // an empty part of the bubble could route a tap to a toolbar button
+        // underneath while the window-level outside-click guard only handles
+        // custom haptics. Children remain above this surface and stay usable.
+        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 Text(configuration.title)

@@ -1034,9 +1034,8 @@ struct ToolbarView: View {
         ToolbarButton(
             content: LineWidthGlyph(
                 lineWidth: width.previewLineWidth,
-                color: selectedLineWidth == width
-                    ? ToolbarColors.accentForeground(for: colorScheme)
-                    : ToolbarColors.icon(for: colorScheme)
+                // Width previews and their selection circle are grayscale only.
+                color: ToolbarColors.icon(for: colorScheme)
             ),
             accessibilityLabel: width.rawValue,
             isSelected: selectedLineWidth == width,
@@ -1578,10 +1577,11 @@ struct ToolbarButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         // Do not use ButtonStyle.Configuration.isPressed here. On Pencil input
         // it can lag behind the actual touch-down by roughly half a second.
-        // Once a tool/width item is selected, its persistent circle is the only
-        // selection feedback; the transient press layer is not kept on it.
+        // The persistent circle and the transient press feedback are separate.
+        // Keep the generic scale feedback while a selected tool is held, but do
+        // not show a second transient background on that selected item.
         let isToolSelection = selectionNamespace != nil
-        let pressed = touching && !(selected && isToolSelection)
+        let pressed = touching
         let interactionVisible: Bool
         let selectionColor: Color
         let interactionColor: Color
