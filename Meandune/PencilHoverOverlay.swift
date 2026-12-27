@@ -50,12 +50,34 @@ final class PencilHoverController: NSObject {
         guard let view = attachedView else { return }
         switch sender.state {
         case .began, .changed:
+            let altitude: CGFloat
+            let azimuth: CGFloat
+            if #available(iOS 16.4, *) {
+                altitude = sender.altitudeAngle
+                azimuth = sender.azimuthAngle(in: view)
+            } else {
+                // Tilt and azimuth are not delivered before iOS 16.4.
+                altitude = .pi / 3
+                azimuth = 0
+            }
+            let hoverDistance: CGFloat
+            if #available(iOS 16.1, *) {
+                hoverDistance = sender.zOffset
+            } else {
+                hoverDistance = 0
+            }
+            let roll: CGFloat
+            if #available(iOS 17.5, *) {
+                roll = sender.rollAngle
+            } else {
+                roll = 0
+            }
             state.pose = PencilHoverPoseData(
                 location: sender.location(in: view),
-                altitude: sender.altitudeAngle,
-                azimuth: sender.azimuthAngle(in: view),
-                hoverDistance: sender.zOffset,
-                roll: sender.rollAngle
+                altitude: altitude,
+                azimuth: azimuth,
+                hoverDistance: hoverDistance,
+                roll: roll
             )
         case .ended, .cancelled, .failed:
             state.pose = nil
