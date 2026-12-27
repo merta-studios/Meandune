@@ -84,8 +84,27 @@ jobs:
           fi
           simulator_id="$(cat "$simulator_id_file")"
           echo "SIMULATOR_ID=$simulator_id" >> "$GITHUB_ENV"
-          xcrun simctl boot "$simulator_id" 2>/dev/null || true
-          xcrun simctl bootstatus "$simulator_id" -status
+          echo "::notice::Ausgewählter Simulator: $simulator_id"
+          boot_log="$RUNNER_TEMP/meandune-simulator-boot.log"
+          if xcrun simctl boot "$simulator_id" > "$boot_log" 2>&1; then
+            :
+          else
+            boot_status=$?
+            state="$(xcrun simctl list devices | grep "$simulator_id" || true)"
+            if [[ "$state" != *Booted* ]]; then
+              cat "$boot_log"
+              echo "::error::Simulator konnte nicht gebootet werden: $state"
+              exit "$boot_status"
+            fi
+          fi
+          if xcrun simctl bootstatus "$simulator_id" -status; then
+            :
+          else
+            boot_status=$?
+            xcrun simctl list devices | grep "$simulator_id" || true
+            echo "::error::Simulator-Bootstatus fehlgeschlagen (Exit $boot_status)."
+            exit "$boot_status"
+          fi
 
       - name: Geometrie-, Mesh- und SceneKit-Tests ausführen
         shell: bash

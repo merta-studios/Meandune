@@ -33,8 +33,15 @@ def collect_json_devices(value: Any, candidates: list[tuple[str, str]]) -> None:
     """Handle both the old runtimes wrapper and the current devices map."""
     if isinstance(value, dict):
         if "udid" in value and "name" in value:
-            if value.get("isAvailable", True):
-                candidates.append((str(value["name"]), str(value["udid"])))
+            name = str(value["name"])
+            device_type = str(value.get("deviceTypeIdentifier", ""))
+            is_ios_device = (
+                name.startswith(("iPad", "iPhone"))
+                or "SimDeviceType.iPad" in device_type
+                or "SimDeviceType.iPhone" in device_type
+            )
+            if is_ios_device and value.get("isAvailable", True):
+                candidates.append((name, str(value["udid"])))
         for child in value.values():
             collect_json_devices(child, candidates)
     elif isinstance(value, list):
