@@ -536,4 +536,19 @@ final class MeanduneGeometryTests: XCTestCase {
         XCTAssertEqual(PencilReflectionTransform.hidden(for: 160), 1)
         XCTAssertEqual(PencilReflectionTransform.hidden(for: 300), 1)
     }
+
+    func testPencilReflectionSmoothingRateLimit() {
+        var component = PencilReflectionSmoothingComponent(0)
+        let shown = component.step(
+            to: 10,
+            dt: 0.1,
+            calm: 0.15,
+            slack: 0.032,
+            patience: 0.08,
+            softness: 0.001,
+            maximumRate: 3
+        )
+        XCTAssertEqual(shown, 0.3, accuracy: 0.0001)
+        XCTAssertEqual(component.value, shown, accuracy: 0.0001)
+    }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import QuartzCore
 import simd
 
 /// The original, centered millimeter model used by BESCHREIBUNG_Schatten.md.
@@ -401,14 +402,129 @@ enum PencilReflectionTransform {
     }
 }
 
+struct PencilReflectionSmoothingComponent {
+    var value: Float
+    private var pull: Float = 0
+    private var tension: Float = 0
+
+    init(_ value: Float) {
+        self.value = value
+    }
+
+    mutating func step(
+        to target: Float,
+        dt: Float,
+        calm: Float,
+        slack: Float,
+        patience: Float,
+        softness: Float,
+        maximumRate: Float? = nil
+    ) -> Float {
+        let deltaTime = max(0, dt)
+        let gap = target - value
+        pull += (1 - exp(-deltaTime / max(patience, 0.0001))) * (gap - pull)
+        tension = max(pull * pull, tension * exp(-2 * deltaTime / 0.3))
+        let softnessValue = max(softness, 0.00001)
+        let haste = 1 + tension / pow(softnessValue * slack, 2)
+        let step = 1 - exp(-deltaTime * haste / (softnessValue * calm))
+        var next = value + step * gap
+        if let maximumRate {
+            let maximumDelta = maximumRate * deltaTime
+            next = min(max(next, value - maximumDelta), value + maximumDelta)
+        }
+        value = next
+        return next
+    }
+}
+
+/// Component-wise implementation of section 6. The default smoothing value is
+/// intentionally very direct (0.001), while touch temporarily reduces it.
+struct PencilReflectionSmoothingState {
+    private var locationX: PencilReflectionSmoothingComponent
+    private var locationY: PencilReflectionSmoothingComponent
+    private var height: PencilReflectionSmoothingComponent
+    private var leanX: PencilReflectionSmoothingComponent
+    private var leanY: PencilReflectionSmoothingComponent
+    private var roll: PencilReflectionSmoothingComponent
+
+    init(_ pose: PencilHoverPoseData) {
+        let sampleLeanLength = cos(pose.altitude)
+        locationX = PencilReflectionSmoothingComponent(Float(pose.location.x))
+        locationY = PencilReflectionSmoothingComponent(Float(pose.location.y))
+        height = PencilReflectionSmoothingComponent(Float(pose.hoverDistance) * 20)
+        leanX = PencilReflectionSmoothingComponent(Float(sampleLeanLength * cos(pose.azimuth)))
+        leanY = PencilReflectionSmoothingComponent(Float(-sampleLeanLength * sin(pose.azimuth)))
+        roll = PencilReflectionSmoothingComponent(Float(pose.roll))
+    }
+
+    mutating func step(
+        to pose: PencilHoverPoseData,
+        dt: Float,
+        softness: Float
+    ) -> PencilHoverPoseData {
+        let x = locationX.step(
+            to: Float(pose.location.x), dt: dt, calm: 0.2, slack: 0.7,
+            patience: 0.015, softness: softness
+        )
+        let y = locationY.step(
+            to: Float(pose.location.y), dt: dt, calm: 0.2, slack: 0.7,
+            patience: 0.015, softness: softness
+        )
+        let h = height.step(
+            to: Float(pose.hoverDistance) * 20, dt: dt, calm: 0.15, slack: 1.2,
+            patience: 0.08, softness: softness
+        )
+        let oldLeanLength = sqrt(leanX.value * leanX.value + leanY.value * leanY.value)
+        let targetLeanLength = cos(pose.altitude)
+        let nearPerpendicular = oldLeanLength < sin(7 * Float.pi / 180)
+        let movingTowardPerpendicular = targetLeanLength < oldLeanLength
+        let leanRate: Float = nearPerpendicular && movingTowardPerpendicular ? 0.06 : 3
+        let lx = leanX.step(
+            to: Float(cos(pose.altitude) * cos(pose.azimuth)), dt: dt,
+            calm: 0.15, slack: 0.032, patience: 0.08,
+            softness: softness, maximumRate: leanRate
+        )
+        let ly = leanY.step(
+            to: Float(-cos(pose.altitude) * sin(pose.azimuth)), dt: dt,
+            calm: 0.15, slack: 0.032, patience: 0.08,
+            softness: softness, maximumRate: leanRate
+        )
+        let smoothedRoll = roll.step(
+            to: Float(pose.roll), dt: dt, calm: 0.15, slack: 0.08,
+            patience: 0.08, softness: softness, maximumRate: 12
+        )
+        let leanLength = min(sqrt(lx * lx + ly * ly), 0.999)
+        let altitude = atan2(sqrt(max(0, 1 - leanLength * leanLength)), leanLength)
+        let azimuth = atan2(-ly, lx)
+        return PencilHoverPoseData(
+            location: CGPoint(x: CGFloat(x), y: CGFloat(y)),
+            altitude: CGFloat(altitude),
+            azimuth: CGFloat(azimuth),
+            hoverDistance: CGFloat(h / 20),
+            roll: CGFloat(smoothedRoll)
+        )
+    }
+}
+
 /// A small CPU renderer for the reflection. It uses the exact PNC2 triangles,
 /// projection and per-vertex lighting/fog calculations above. CoreGraphics
 /// supplies antialiasing and compositing over every app window; no Apple icon,
 /// screenshot, certificate, or external renderer is involved.
 final class PencilReflectionView: UIView {
     var pose: PencilHoverPoseData? {
-        didSet { setNeedsDisplay() }
+        didSet { updatePose(oldValue: oldValue) }
     }
+
+    var isTouching: Bool = false {
+        didSet { softness = 0.001 * (isTouching ? 0.15 : 1) }
+    }
+
+    private var displayedPose: PencilHoverPoseData?
+    private var smoothing: PencilReflectionSmoothingState?
+    private var displayLink: CADisplayLink?
+    private var previousTimestamp: CFTimeInterval = 0
+    // The guide's default smoothing=0 maps to softness=0.001.
+    private var softness: Float = 0.001
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -426,8 +542,108 @@ final class PencilReflectionView: UIView {
         contentMode = .redraw
     }
 
+    deinit {
+        displayLink?.invalidate()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            stopDisplayLink()
+        } else {
+            startDisplayLinkIfNeeded()
+        }
+    }
+
+    func invalidate() {
+        stopDisplayLink()
+        smoothing = nil
+        displayedPose = nil
+        previousTimestamp = 0
+    }
+
+    private var millimetersPerPoint: CGFloat {
+        let screen = window?.screen ?? UIScreen.main
+        return PencilReflectionTransform.millimetersPerPoint(
+            nativeScale: screen.nativeScale,
+            pixelSize: screen.nativeBounds.size
+        )
+    }
+
+    private func updatePose(oldValue: PencilHoverPoseData?) {
+        guard pose != oldValue else {
+            startDisplayLinkIfNeeded()
+            return
+        }
+        guard let pose else {
+            stopDisplayLink()
+            smoothing = nil
+            displayedPose = nil
+            previousTimestamp = 0
+            setNeedsDisplay()
+            return
+        }
+
+        let beginsNewSession: Bool
+        if let oldValue {
+            let dx = pose.location.x - oldValue.location.x
+            let dy = pose.location.y - oldValue.location.y
+            beginsNewSession = sqrt(dx * dx + dy * dy) * millimetersPerPoint
+                >= PencilReflectionTransform.sessionJumpMillimeters
+        } else {
+            beginsNewSession = true
+        }
+        if beginsNewSession || smoothing == nil {
+            // A session change must appear at the new location, not glide
+            // across the display from the previous session's location.
+            smoothing = PencilReflectionSmoothingState(pose)
+            displayedPose = pose
+            previousTimestamp = 0
+        }
+        setNeedsDisplay()
+        startDisplayLinkIfNeeded()
+    }
+
+    private func startDisplayLinkIfNeeded() {
+        guard window != nil, pose != nil, displayLink == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(advanceDisplayLink(_:)))
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+        previousTimestamp = 0
+    }
+
+    @objc private func advanceDisplayLink(_ link: CADisplayLink) {
+        guard let targetPose = pose else {
+            stopDisplayLink()
+            return
+        }
+        let deltaTime: Float
+        if previousTimestamp > 0 {
+            // Clamp a background/resume gap so a resumed app does not jump.
+            deltaTime = Float(min(max(link.timestamp - previousTimestamp, 0), 0.1))
+        } else {
+            deltaTime = 0
+        }
+        previousTimestamp = link.timestamp
+
+        guard var state = smoothing else {
+            smoothing = PencilReflectionSmoothingState(targetPose)
+            displayedPose = targetPose
+            setNeedsDisplay()
+            return
+        }
+        displayedPose = state.step(to: targetPose, dt: deltaTime, softness: softness)
+        smoothing = state
+        setNeedsDisplay()
+    }
+
     override func draw(_ rect: CGRect) {
-        guard let pose, bounds.width > 0, bounds.height > 0,
+        guard let pose = displayedPose ?? self.pose, bounds.width > 0, bounds.height > 0,
               let context = UIGraphicsGetCurrentContext() else { return }
         let screen = window?.screen ?? UIScreen.main
         let mmPerPoint = PencilReflectionTransform.millimetersPerPoint(
@@ -523,12 +739,18 @@ final class PencilReflectionView: UIView {
 
 struct PencilReflectionRepresentable: UIViewRepresentable {
     let pose: PencilHoverPoseData
+    let isTouching: Bool
 
     func makeUIView(context: Context) -> PencilReflectionView {
         PencilReflectionView(frame: .zero)
     }
 
     func updateUIView(_ view: PencilReflectionView, context: Context) {
+        view.isTouching = isTouching
         view.pose = pose
+    }
+
+    static func dismantleUIView(_ view: PencilReflectionView, coordinator: Coordinator) {
+        view.invalidate()
     }
 }

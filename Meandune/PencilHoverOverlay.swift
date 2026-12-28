@@ -15,6 +15,7 @@ final class PencilHoverOverlayState: ObservableObject {
     @Published var pose: PencilHoverPoseData?
     @Published var visibility: CGFloat = 0
     @Published var fadeDuration: TimeInterval = 0.3
+    @Published var isTouching = false
 
     private var generation = 0
     private var sessionTransition = false
@@ -75,6 +76,7 @@ final class PencilHoverOverlayState: ObservableObject {
     }
 
     func hide() {
+        isTouching = false
         generation += 1
         let token = generation
         sessionTransition = false
@@ -88,6 +90,7 @@ final class PencilHoverOverlayState: ObservableObject {
     }
 
     func reset() {
+        isTouching = false
         generation += 1
         sessionTransition = false
         pendingPose = nil
@@ -109,6 +112,7 @@ final class PencilHoverOverlayState: ObservableObject {
         guard touch.phase == .began || touch.phase == .moved || touch.phase == .stationary else {
             return
         }
+        isTouching = true
         let roll: CGFloat
         if #available(iOS 17.5, *) {
             roll = touch.rollAngle
@@ -504,11 +508,12 @@ struct PencilModelView: UIViewRepresentable {
 
 struct PencilShadow: View {
     let pose: PencilHoverPoseData
+    let isTouching: Bool
 
     var body: some View {
         // The reflection is a separate exact-PNC2 renderer. It deliberately
         // does not reuse PencilModelView's roll, silhouette offset, or blur.
-        PencilReflectionRepresentable(pose: pose)
+        PencilReflectionRepresentable(pose: pose, isTouching: isTouching)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .allowsHitTesting(false)
     }
@@ -543,7 +548,7 @@ struct PencilHoverOverlay: View {
             }
             ZStack {
                 if let pose {
-                    PencilShadow(pose: pose)
+                    PencilShadow(pose: pose, isTouching: state.isTouching)
                     let centerOffset = PencilPoseTransform.overlayCenterOffset(for: pose)
                     PencilModelView(pose: pose)
                         .frame(

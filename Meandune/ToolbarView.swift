@@ -1846,14 +1846,14 @@ struct ToolbarButton<Content: View>: View {
         .contentShape(Rectangle())
         .onChange(of: interactionEnabled) { enabled in
             interactionTarget.isInteractionEnabled = enabled
-            if !enabled { interactionTarget.end() }
+            if !enabled { interactionTarget.end(playReleaseFeedback: false) }
         }
         .onChange(of: isEnabled) { enabled in
             interactionTarget.isEnabled = enabled
-            if !enabled { interactionTarget.end() }
+            if !enabled { interactionTarget.end(playReleaseFeedback: false) }
         }
         .onDisappear {
-            interactionTarget.end()
+            interactionTarget.end(playReleaseFeedback: false)
         }
     }
 }
