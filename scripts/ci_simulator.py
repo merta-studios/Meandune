@@ -8,6 +8,7 @@ success so the calling workflow can capture it.
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import subprocess
@@ -163,16 +164,27 @@ def create_simulator() -> str | None:
 
 
 def main() -> int:
-    candidates = json_candidates()
-    if not candidates:
-        candidates = text_candidates()
-    selected = preferred(candidates)
-    if selected is not None:
-        print(f"Ausgewählt: {selected[0]}", file=sys.stderr)
-        print(selected[1])
-        return 0
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--create",
+        action="store_true",
+        help="Immer einen frischen Simulator erstellen statt einen vorhandenen zu verwenden.",
+    )
+    args = parser.parse_args()
 
-    print("Kein verfügbarer Simulator; versuche, einen iPad-Simulator zu erstellen.", file=sys.stderr)
+    if not args.create:
+        candidates = json_candidates()
+        if not candidates:
+            candidates = text_candidates()
+        selected = preferred(candidates)
+        if selected is not None:
+            print(f"Ausgewählt: {selected[0]}", file=sys.stderr)
+            print(selected[1])
+            return 0
+        print("Kein verfügbarer Simulator; versuche, einen iPad-Simulator zu erstellen.", file=sys.stderr)
+    else:
+        print("Erstelle einen frischen iPad-Simulator für den CI-Lauf.", file=sys.stderr)
+
     udid = create_simulator()
     if udid is None:
         print("::error::Kein iOS-Simulator konnte bereitgestellt werden.", file=sys.stderr)

@@ -82,7 +82,9 @@ jobs:
           set -euo pipefail
           simulator_id_file="$RUNNER_TEMP/meandune-simulator-id"
           simulator_error_file="$RUNNER_TEMP/meandune-simulator-error"
-          if ! python3 scripts/ci_simulator.py > "$simulator_id_file" 2> "$simulator_error_file"; then
+          # A fresh simulator avoids stale CoreSimulator processes that can
+          # leave bootstatus waiting indefinitely on the macOS 26 image.
+          if ! python3 scripts/ci_simulator.py --create > "$simulator_id_file" 2> "$simulator_error_file"; then
             cat "$simulator_id_file"
             cat "$simulator_error_file"
             while IFS= read -r line; do
