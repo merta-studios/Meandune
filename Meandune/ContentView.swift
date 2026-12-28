@@ -26,25 +26,29 @@ struct AppTopBarShape: Shape {
         let radius = min(cornerRadius, rect.width / 2, rect.height / 2)
         guard radius > 0 else { return Path(rect) }
 
-        // Square at the system-bar edge, continuously rounded at the bottom.
+        // Square at the system-bar edge. The lower corners deliberately flare
+        // outward/downward instead of using RoundedRectangle's inward cutouts.
+        // Quadratic controls make a negative/inverted corner appearance without
+        // requiring the iOS 26 negative-radius rectangle API.
+        let controlOutset = radius * 0.65
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - radius))
-        path.addArc(
-            center: CGPoint(x: rect.maxX - radius, y: rect.maxY - radius),
-            radius: radius,
-            startAngle: .degrees(0),
-            endAngle: .degrees(90),
-            clockwise: false
+        path.addQuadCurve(
+            to: CGPoint(x: rect.maxX - radius, y: rect.maxY),
+            control: CGPoint(
+                x: rect.maxX + controlOutset,
+                y: rect.maxY + controlOutset
+            )
         )
         path.addLine(to: CGPoint(x: rect.minX + radius, y: rect.maxY))
-        path.addArc(
-            center: CGPoint(x: rect.minX + radius, y: rect.maxY - radius),
-            radius: radius,
-            startAngle: .degrees(90),
-            endAngle: .degrees(180),
-            clockwise: false
+        path.addQuadCurve(
+            to: CGPoint(x: rect.minX, y: rect.maxY - radius),
+            control: CGPoint(
+                x: rect.minX - controlOutset,
+                y: rect.maxY + controlOutset
+            )
         )
         path.closeSubpath()
         return path

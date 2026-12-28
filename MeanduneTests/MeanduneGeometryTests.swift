@@ -63,10 +63,12 @@ final class MeanduneGeometryTests: XCTestCase {
             center: ToolbarLayout.dragCenter(request, for: narrow),
             requestedCenter: request
         )
-        XCTAssertEqual(memory.horizontalAnchor, .trailing)
+        XCTAssertNil(memory.horizontalAnchor)
         XCTAssertEqual(memory.center(for: narrow).x, 200, accuracy: 0.01)
 
         let empty = ToolbarPositionMemory(containerSize: .zero, center: .zero)
+        XCTAssertNil(empty.horizontalAnchor)
+        XCTAssertNil(empty.verticalAnchor)
         assertPoint(empty.center(for: .zero), .zero)
         XCTAssertTrue(empty.center(for: .zero).x.isFinite)
         XCTAssertTrue(empty.center(for: .zero).y.isFinite)
@@ -142,23 +144,99 @@ final class MeanduneGeometryTests: XCTestCase {
         )
     }
 
+    func testFloatingWindowTailUsesBubbleEdgeAndOutwardTip() {
+        let rect = CGRect(x: 10, y: 20, width: 18, height: 9)
+        let bottom = floatingTailPoints(
+            direction: .bottom,
+            in: rect
+        )
+        assertPoint(bottom.0, CGPoint(x: 10, y: 20))
+        assertPoint(bottom.1, CGPoint(x: 19, y: 29))
+        assertPoint(bottom.2, CGPoint(x: 28, y: 20))
+
+        let top = floatingTailPoints(
+            direction: .top,
+            in: rect
+        )
+        assertPoint(top.0, CGPoint(x: 10, y: 29))
+        assertPoint(top.1, CGPoint(x: 19, y: 20))
+        assertPoint(top.2, CGPoint(x: 28, y: 29))
+
+        let verticalRect = CGRect(x: 10, y: 20, width: 9, height: 18)
+        let trailing = floatingTailPoints(
+            direction: .trailing,
+            in: verticalRect
+        )
+        assertPoint(trailing.0, CGPoint(x: 10, y: 20))
+        assertPoint(trailing.1, CGPoint(x: 19, y: 29))
+        assertPoint(trailing.2, CGPoint(x: 10, y: 38))
+
+        let leading = floatingTailPoints(
+            direction: .leading,
+            in: verticalRect
+        )
+        assertPoint(leading.0, CGPoint(x: 19, y: 20))
+        assertPoint(leading.1, CGPoint(x: 10, y: 29))
+        assertPoint(leading.2, CGPoint(x: 19, y: 38))
+
+        for points in [bottom, top, trailing, leading] {
+            let firstLeg = hypot(points.1.x - points.0.x, points.1.y - points.0.y)
+            let secondLeg = hypot(points.1.x - points.2.x, points.1.y - points.2.y)
+            XCTAssertEqual(firstLeg, secondLeg, accuracy: 0.001)
+        }
+    }
+
     func testPencilMeshesHaveCompleteValidGeometry() {
         let tip = PencilModelGeometry.tip()
         let shaft = PencilModelGeometry.shaft()
-        XCTAssertEqual(tip.vertices.count, 183)
-        XCTAssertEqual(tip.normals.count, 183)
-        XCTAssertEqual(tip.indices.count, 996)
-        XCTAssertEqual(shaft.vertices.count, 745)
-        XCTAssertEqual(shaft.normals.count, 745)
-        XCTAssertEqual(shaft.indices.count, 4368)
-        XCTAssertEqual(PencilModelGeometry.allVertices.count, 928)
+        XCTAssertEqual(tip.vertices.count, 7_520)
+        XCTAssertEqual(tip.normals.count, 7_520)
+        XCTAssertEqual(tip.textureCoordinates.count, 7_520)
+        XCTAssertEqual(tip.indices.count, 42_714)
+        XCTAssertEqual(shaft.vertices.count, 28_495)
+        XCTAssertEqual(shaft.normals.count, 28_495)
+        XCTAssertEqual(shaft.textureCoordinates.count, 28_495)
+        XCTAssertEqual(shaft.indices.count, 167_514)
+        XCTAssertEqual(PencilModelGeometry.allVertices.count, 36_015)
 
         for mesh in [tip, shaft] {
             XCTAssertEqual(mesh.vertices.count, mesh.normals.count)
+            XCTAssertEqual(mesh.vertices.count, mesh.textureCoordinates.count)
             XCTAssertEqual(mesh.indices.count % 3, 0)
             XCTAssertTrue(mesh.indices.allSatisfy { $0 < mesh.vertices.count })
+            for normal in mesh.normals {
+                let length = sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z)
+                XCTAssertEqual(length, 1, accuracy: 0.0001)
+            }
+            for point in mesh.textureCoordinates {
+                XCTAssertTrue(point.x.isFinite && point.y.isFinite)
+                XCTAssertGreaterThanOrEqual(point.x, 0)
+                XCTAssertLessThanOrEqual(point.x, 1)
+                XCTAssertGreaterThanOrEqual(point.y, 0)
+                XCTAssertLessThanOrEqual(point.y, 1)
+            }
         }
-        XCTAssertEqual(tip.indices.count / 3 + shaft.indices.count / 3, 1788)
+        XCTAssertEqual(tip.indices.count / 3 + shaft.indices.count / 3, 70_076)
+        XCTAssertNil(tip.material.textureName)
+        XCTAssertEqual(shaft.material.textureName, "apple_pencil_pro_albedo")
+        XCTAssertNotNil(shaft.texture)
+    }
+
+    func testPencilAssetUsesMillimeterScaleAndSceneKitUVOrigin() {
+        let vertices = PencilModelGeometry.allVertices
+        XCTAssertEqual(vertices.count, 36_015)
+        let maximumZ = vertices.map { $0.z }.max() ?? 0
+        XCTAssertEqual(maximumZ, 165.997997, accuracy: 0.01)
+        XCTAssertTrue(vertices.allSatisfy {
+            abs($0.x) <= 4.46 && abs($0.y) <= 4.46 && $0.z >= 0 && $0.z <= 166.01
+        })
+
+        // FBX UVs start at the bottom left. The conversion stores SceneKit's
+        // top-left coordinates, so the tip's original V=0.5 becomes V=0.5 and
+        // its original V=0 becomes V=1.
+        let tipUVs = PencilModelGeometry.tip().textureCoordinates
+        XCTAssertTrue(tipUVs.contains { abs($0.y - 1) < 0.0001 })
+        XCTAssertTrue(tipUVs.contains { abs($0.y - 0.5) < 0.0001 })
     }
 
     func testPencilPoseProjectionAndConvexHull() {

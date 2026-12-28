@@ -160,25 +160,25 @@ enum ToolbarLayout {
     static let gripperWidth: CGFloat = 40
     static let gripperGap: CGFloat = 8
     static let gripperPadding: CGFloat = 4
-    // The backdrop is positioned in the gripper's own coordinate system.
-    // Left/top insets keep it away from the gray rim; the bottom extension
-    // reaches almost to the bar's lower edge without crossing its rim. The
-    // right extension stops at the existing gap before the history buttons.
-    // The six dots and their hit target remain in the 40×96 gripper frame.
-    static let gripperBackdropLeftInset: CGFloat = 2
-    static let gripperBackdropTopInset: CGFloat = 1
+    // The backdrop is positioned in the gripper's own coordinate system. It
+    // reaches the bar's left, top and bottom rim, while the right side stops
+    // at the existing gap before the history buttons. The six dots and their
+    // hit target remain in the 40×96 gripper frame; only the decorative
+    // backdrop extends beyond that frame.
+    static let gripperBackdropLeftExtension: CGFloat = outerPadding + gripperPadding
+    static let gripperBackdropTopExtension: CGFloat = outerPadding
     static let gripperBackdropRightExtension: CGFloat = 8
-    static let gripperBackdropBottomExtension: CGFloat = 2
+    static let gripperBackdropBottomExtension: CGFloat = outerPadding
     static var gripperBackdropSize: CGSize {
         CGSize(
-            width: gripperWidth + gripperBackdropRightExtension - gripperBackdropLeftInset,
-            height: sectionHeight + gripperBackdropBottomExtension - gripperBackdropTopInset
+            width: gripperWidth + gripperBackdropLeftExtension + gripperBackdropRightExtension,
+            height: sectionHeight + gripperBackdropTopExtension + gripperBackdropBottomExtension
         )
     }
     static var gripperBackdropOffset: CGSize {
         CGSize(
-            width: gripperBackdropLeftInset,
-            height: gripperBackdropTopInset
+            width: -gripperBackdropLeftExtension,
+            height: -gripperBackdropTopExtension
         )
     }
     static let mainSectionPadding: CGFloat = 10
@@ -190,6 +190,9 @@ enum ToolbarLayout {
     static let dividerHeight: CGFloat = 68
     static let cornerRadius: CGFloat = 28
     static let edgeMargin: CGFloat = 12
+    // During a drag the bar may cross a screen edge. This bounded overshoot
+    // keeps a grabable part visible; release always returns to edgeMargin.
+    static let dragOvershoot: CGFloat = 48
     static let borderInset: CGFloat = 0.75
 
     static var gripperSectionWidth: CGFloat {
@@ -282,7 +285,8 @@ enum ToolbarLayout {
 
     // A ratio in the actual free travel range, not a ratio of the whole app.
     // A centered bar has 0.5 and remains centered after a resize. Edge positions
-    // have 0 or 1; when the range is zero, edge anchors preserve drag direction.
+    // have 0 or 1; when the range is zero, the centered ratio is used and no
+    // edge anchor is inferred from a drag request.
     static func travelRatio(
         for center: CGPoint,
         in container: CGSize,
@@ -338,15 +342,16 @@ enum ToolbarLayout {
         visibleSize: CGSize,
         edgeMargin requestedMargin: CGFloat? = nil
     ) -> ToolbarEdgeAnchor? {
+        // Keep the parameter for source compatibility with the position-memory
+        // API, but never infer an edge from a request when there is no travel.
+        // In a narrow app the only valid position is the centered one; treating
+        // a drag request as a dock would throw that position away on resize.
+        _ = requestedCenter
         let range = horizontalRange(for: container, visibleSize: visibleSize, edgeMargin: requestedMargin)
-        if range.upperBound - range.lowerBound > 0.5 {
-            if abs(settledCenter.x - range.lowerBound) <= 0.5 { return .leading }
-            if abs(settledCenter.x - range.upperBound) <= 0.5 { return .trailing }
-            return nil
-        }
-        let initialX = initialCenter(for: container).x
-        guard abs(requestedCenter.x - initialX) > 0.5 else { return nil }
-        return requestedCenter.x > initialX ? .trailing : .leading
+        guard range.upperBound - range.lowerBound > 0.5 else { return nil }
+        if abs(settledCenter.x - range.lowerBound) <= 0.5 { return .leading }
+        if abs(settledCenter.x - range.upperBound) <= 0.5 { return .trailing }
+        return nil
     }
 
     static func verticalAnchor(
@@ -356,15 +361,12 @@ enum ToolbarLayout {
         visibleSize: CGSize,
         edgeMargin requestedMargin: CGFloat? = nil
     ) -> ToolbarEdgeAnchor? {
+        _ = requestedCenter
         let range = verticalRange(for: container, visibleSize: visibleSize, edgeMargin: requestedMargin)
-        if range.upperBound - range.lowerBound > 0.5 {
-            if abs(settledCenter.y - range.lowerBound) <= 0.5 { return .leading }
-            if abs(settledCenter.y - range.upperBound) <= 0.5 { return .trailing }
-            return nil
-        }
-        let initialY = initialCenter(for: container).y
-        guard abs(requestedCenter.y - initialY) > 0.5 else { return nil }
-        return requestedCenter.y > initialY ? .trailing : .leading
+        guard range.upperBound - range.lowerBound > 0.5 else { return nil }
+        if abs(settledCenter.y - range.lowerBound) <= 0.5 { return .leading }
+        if abs(settledCenter.y - range.upperBound) <= 0.5 { return .trailing }
+        return nil
     }
 
     static func dragCenter(
@@ -372,11 +374,21 @@ enum ToolbarLayout {
         for container: CGSize,
         visibleSize: CGSize? = nil
     ) -> CGPoint {
-        constrainedCenter(
-            requested,
-            for: container,
-            visibleSize: visibleSize ?? ToolbarLayout.visibleSize(for: container),
-            edgeMargin: 0
+        let size = visibleSize ?? ToolbarLayout.visibleSize(for: container)
+        // Unlike the settled range, the active drag range deliberately extends
+        // past every screen edge. It is still bounded so the bar cannot be lost
+        // completely off-screen. The next release uses constrainedCenter with
+        // the normal edgeMargin, producing one smooth return to the old limit.
+        guard requested.x.isFinite, requested.y.isFinite else { return initialCenter(for: container) }
+        let halfWidth = size.width / 2
+        let halfHeight = size.height / 2
+        let minX = halfWidth - dragOvershoot
+        let maxX = max(minX, container.width - halfWidth + dragOvershoot)
+        let minY = halfHeight - dragOvershoot
+        let maxY = max(minY, container.height - halfHeight + dragOvershoot)
+        return CGPoint(
+            x: clamp(requested.x, lower: minX, upper: maxX),
+            y: clamp(requested.y, lower: minY, upper: maxY)
         )
     }
 
@@ -393,6 +405,9 @@ struct ToolbarPositionMemory {
 
     init(containerSize: CGSize, center: CGPoint, requestedCenter: CGPoint? = nil) {
         let visibleSize = ToolbarLayout.visibleSize(for: containerSize)
+        // Memory always describes the settled position, never the temporary
+        // overshoot. Travel is normalized against the actual free range of
+        // this container, not against the whole app or a fixed percentage.
         let settledCenter = ToolbarLayout.constrainedCenter(
             center,
             for: containerSize,
@@ -807,6 +822,13 @@ struct ToolbarView: View {
             .frame(width: ToolbarLayout.dividerWidth, height: ToolbarLayout.dividerHeight)
     }
 
+    private func feedbackLocation(in view: UIView, fallback: CGPoint) -> CGPoint {
+        // DragGesture uses global coordinates for stable translation. UIKit's
+        // active touch still provides the authoritative view-local point for
+        // spatial feedback, including while the toolbar itself is moving.
+        SingleInputGate.shared.currentTouch?.location(in: view) ?? fallback
+    }
+
     private func gripperSection(containerSize: CGSize) -> some View {
         gripperInteractionTarget.onBegan = {
             isGripperPressed = true
@@ -815,46 +837,78 @@ struct ToolbarView: View {
             isGripperPressed = false
         }
 
-        let drag = DragGesture(minimumDistance: 0, coordinateSpace: .local)
+        let drag = DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .onChanged { value in
-                if isGripperPressed,
-                   let feedbackView = gripperInteractionTarget.feedbackView {
-                    gripperInteractionTarget.alignmentOccurred(
-                        view: feedbackView,
-                        location: value.location
-                    )
-                }
+                let didStartDrag = !isDragging
                 if dragStartCenter == nil {
+                    // The first callback can already contain a nonzero
+                    // translation. Keep that translation as movement from the
+                    // old center instead of discarding the first drag step.
                     dragStartCenter = toolbarCenter
-                    dragStartTranslation = value.translation
+                    dragStartTranslation = .zero
                 }
                 lastDragTranslation = value.translation
                 isDragging = true
                 isGripperPressed = true
+                if didStartDrag, let feedbackView = gripperInteractionTarget.feedbackView {
+                    // A canvas alignment is an event, not a per-frame effect.
+                    // Use the real touch location because the gesture is now in
+                    // global coordinates while the generator needs view-local
+                    // coordinates.
+                    let location = feedbackLocation(
+                        in: feedbackView,
+                        fallback: value.location
+                    )
+                    gripperInteractionTarget.alignmentOccurred(
+                        view: feedbackView,
+                        location: location
+                    )
+                }
                 guard let start = dragStartCenter else { return }
                 let requested = CGPoint(
                     x: start.x + value.translation.width - dragStartTranslation.width,
                     y: start.y + value.translation.height - dragStartTranslation.height
                 )
                 let size = currentContainerSize == .zero ? containerSize : currentContainerSize
-                toolbarCenter = ToolbarLayout.dragCenter(
+                let center = ToolbarLayout.dragCenter(
                     requested,
                     for: size,
                     visibleSize: ToolbarLayout.visibleSize(for: size)
                 )
+                // Cancel a previous release spring immediately when a new drag
+                // starts; otherwise the old animation can fight the new touch.
+                withAnimation(nil) {
+                    toolbarCenter = center
+                }
             }
             .onEnded { value in
+                let size = currentContainerSize == .zero ? containerSize : currentContainerSize
+                let visibleSize = ToolbarLayout.visibleSize(for: size)
+                let requestedCenter: CGPoint
+                if let start = dragStartCenter {
+                    let requested = CGPoint(
+                        x: start.x + value.translation.width - dragStartTranslation.width,
+                        y: start.y + value.translation.height - dragStartTranslation.height
+                    )
+                    requestedCenter = ToolbarLayout.dragCenter(
+                        requested,
+                        for: size,
+                        visibleSize: visibleSize
+                    )
+                } else {
+                    requestedCenter = toolbarCenter
+                }
                 if let feedbackView = gripperInteractionTarget.feedbackView {
                     gripperInteractionTarget.pathCompleted(
                         view: feedbackView,
-                        location: value.location
+                        location: feedbackLocation(
+                            in: feedbackView,
+                            fallback: value.location
+                        )
                     )
                 }
-                let size = currentContainerSize == .zero ? containerSize : currentContainerSize
-                let requestedCenter = toolbarCenter
-                let visibleSize = ToolbarLayout.visibleSize(for: size)
                 // The settled position always restores the normal edge margin;
-                // edgeMargin: 0 is only for the active drag, never for release.
+                // overshoot exists only during the active drag.
                 let finalCenter = ToolbarLayout.constrainedCenter(
                     requestedCenter,
                     for: size,
@@ -906,7 +960,7 @@ struct ToolbarView: View {
                 height: ToolbarLayout.sectionHeight
             )
             .contentShape(Rectangle())
-            .simultaneousGesture(drag)
+            .highPriorityGesture(drag)
 
             HStack(spacing: ToolbarLayout.gridSpacing) {
                 historyButton(
@@ -1272,6 +1326,7 @@ final class ToolbarInteractionTarget: ObservableObject {
 
     private weak var probeView: ToolbarInteractionProbeView?
     private weak var preparedView: UIView?
+    private weak var preparedFeedbackView: UIView?
     private var impactGenerator: UIImpactFeedbackGenerator?
     private var selectionGenerator: UISelectionFeedbackGenerator?
     // Any? keeps the stored property available on iOS 16. The concrete type is
@@ -1318,6 +1373,7 @@ final class ToolbarInteractionTarget: ObservableObject {
         guard probeView === view else { return }
         probeView = nil
         preparedView = nil
+        preparedFeedbackView = nil
         impactGenerator = nil
         selectionGenerator = nil
         if #available(iOS 17.5, *) {
@@ -1358,16 +1414,37 @@ final class ToolbarInteractionTarget: ObservableObject {
         onEnded?()
     }
 
-    // Prepare once when the real probe view is attached. Recreating a
-    // generator immediately before impact would miss the system's preparation
-    // window, especially for Apple Pencil Pro.
+    // The probe is only a geometry/hit-testing aid and is deliberately
+    // interaction-transparent. Feedback generators must instead be associated
+    // with the real, visible app view in the window. Otherwise UIKit has no
+    // usable interaction context for Apple Pencil Pro, even though the probe
+    // itself is attached to the view hierarchy.
+    private func resolvedFeedbackView(for view: UIView) -> UIView {
+        guard let window = view.window else { return view }
+        return window.rootViewController?.view ?? window
+    }
+
+    private func feedbackLocation(
+        _ location: CGPoint,
+        in view: UIView,
+        to feedbackView: UIView
+    ) -> CGPoint {
+        guard feedbackView !== view else { return location }
+        return view.convert(location, to: feedbackView)
+    }
+
+    // Prepare once for the actual visible view. If the probe is attached
+    // before its window exists, attach/didMoveToWindow causes a new generator
+    // to be created with the window's root view and the correct coordinates.
     private func prepareGenerators(for view: UIView) {
-        if preparedView !== view {
+        let feedbackView = resolvedFeedbackView(for: view)
+        if preparedView !== view || preparedFeedbackView !== feedbackView {
             preparedView = view
+            preparedFeedbackView = feedbackView
             if #available(iOS 17.5, *) {
-                impactGenerator = UIImpactFeedbackGenerator(style: .light, view: view)
-                selectionGenerator = UISelectionFeedbackGenerator(view: view)
-                canvasGenerator = UICanvasFeedbackGenerator(view: view)
+                impactGenerator = UIImpactFeedbackGenerator(style: .light, view: feedbackView)
+                selectionGenerator = UISelectionFeedbackGenerator(view: feedbackView)
+                canvasGenerator = UICanvasFeedbackGenerator(view: feedbackView)
             } else {
                 impactGenerator = UIImpactFeedbackGenerator(style: .light)
                 selectionGenerator = UISelectionFeedbackGenerator()
@@ -1381,13 +1458,15 @@ final class ToolbarInteractionTarget: ObservableObject {
     }
 
     private func playFeedback(view: UIView, location: CGPoint) {
+        let feedbackView = resolvedFeedbackView(for: view)
         prepareGenerators(for: view)
+        let point = feedbackLocation(location, in: view, to: feedbackView)
         if #available(iOS 17.5, *) {
             switch hapticStyle {
             case .impact:
-                impactGenerator?.impactOccurred(intensity: 0.45, at: location)
+                impactGenerator?.impactOccurred(intensity: 0.45, at: point)
             case .selection:
-                selectionGenerator?.selectionChanged(at: location)
+                selectionGenerator?.selectionChanged(at: point)
             }
         } else {
             switch hapticStyle {
@@ -1401,17 +1480,21 @@ final class ToolbarInteractionTarget: ObservableObject {
 
     func alignmentOccurred(view: UIView, location: CGPoint) {
         guard isInteractionEnabled, isEnabled else { return }
+        let feedbackView = resolvedFeedbackView(for: view)
         prepareGenerators(for: view)
         if #available(iOS 17.5, *) {
-            (canvasGenerator as? UICanvasFeedbackGenerator)?.alignmentOccurred(at: location)
+            let point = feedbackLocation(location, in: view, to: feedbackView)
+            (canvasGenerator as? UICanvasFeedbackGenerator)?.alignmentOccurred(at: point)
         }
     }
 
     func pathCompleted(view: UIView, location: CGPoint) {
         guard isInteractionEnabled, isEnabled else { return }
+        let feedbackView = resolvedFeedbackView(for: view)
         prepareGenerators(for: view)
         if #available(iOS 17.5, *) {
-            (canvasGenerator as? UICanvasFeedbackGenerator)?.pathCompleted(at: location)
+            let point = feedbackLocation(location, in: view, to: feedbackView)
+            (canvasGenerator as? UICanvasFeedbackGenerator)?.pathCompleted(at: point)
         }
     }
 }
