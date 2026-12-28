@@ -1,6 +1,7 @@
 import XCTest
 import UIKit
 import SceneKit
+import simd
 @testable import Meandune
 
 final class MeanduneGeometryTests: XCTestCase {
@@ -74,14 +75,12 @@ final class MeanduneGeometryTests: XCTestCase {
         XCTAssertTrue(empty.center(for: .zero).y.isFinite)
     }
 
-    func testGripperHasSixDotsAndBackdropStaysInsideBar() {
+    func testGripperHasSixDotsAndExtendedIndependentBackdrop() {
         XCTAssertEqual(ToolbarLayout.gripperDotCount, 6)
         XCTAssertEqual(ToolbarLayout.gripperWidth, 40)
         XCTAssertEqual(ToolbarLayout.sectionHeight, 96)
+        XCTAssertGreaterThan(ToolbarLayout.gripperDotHorizontalOffset, 0)
 
-        // The gripper starts inside the toolbar's outer and section padding.
-        // Its backdrop may use the gap on the right, but must not cross the
-        // outer bar rectangle or its inset rim.
         let sectionOrigin = CGPoint(
             x: ToolbarLayout.outerPadding + ToolbarLayout.gripperPadding,
             y: ToolbarLayout.outerPadding
@@ -93,7 +92,11 @@ final class MeanduneGeometryTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(backdropMinX, ToolbarLayout.borderInset)
         XCTAssertGreaterThanOrEqual(backdropMinY, ToolbarLayout.borderInset)
         XCTAssertLessThanOrEqual(backdropMaxX, ToolbarLayout.naturalWidth - ToolbarLayout.borderInset)
-        XCTAssertLessThanOrEqual(backdropMaxY, ToolbarLayout.naturalHeight - ToolbarLayout.borderInset)
+        // The lower extension is intentional. It is clipped by the bar shape,
+        // while the dot offset has no effect on this backdrop frame.
+        XCTAssertGreaterThan(backdropMaxY, ToolbarLayout.naturalHeight - ToolbarLayout.borderInset)
+        XCTAssertEqual(ToolbarLayout.gripperBackdropOffset.width, -ToolbarLayout.gripperBackdropLeftExtension)
+        XCTAssertEqual(ToolbarLayout.gripperBackdropOffset.height, -ToolbarLayout.gripperBackdropTopExtension)
     }
 
     func testFloatingWindowGeometryClampsToVisibleContainer() {
@@ -365,5 +368,172 @@ final class MeanduneGeometryTests: XCTestCase {
         let insets = UIEdgeInsets(top: 20, left: 0, bottom: 34, right: 0)
         XCTAssertEqual(AppTopBarLayout.contentHeight(for: 800, systemInsets: insets), 698)
         XCTAssertEqual(AppTopBarLayout.contentHeight(for: 100, systemInsets: insets), 0)
+    }
+
+    func testDockTrianglesAndMandatoryEdgeSnap() {
+        let container = CGSize(width: 1000, height: 600)
+        let leadingPoint = CGPoint(x: 100, y: 300)
+        XCTAssertTrue(ToolbarDockGeometry.triangleContains(
+            leadingPoint,
+            in: container,
+            side: .leading
+        ))
+        XCTAssertFalse(ToolbarDockGeometry.triangleContains(
+            CGPoint(x: 500, y: 300),
+            in: container,
+            side: .leading
+        ))
+        XCTAssertEqual(
+            ToolbarDockGeometry.dockSide(for: leadingPoint, in: container),
+            .leading
+        )
+
+        let visible = ToolbarDockGeometry.visibleSize(for: container, dock: .leading)
+        let bounds = ToolbarDockGeometry.boundsSize(
+            for: visible,
+            dock: .leading,
+            in: container
+        )
+        XCTAssertTrue(ToolbarDockGeometry.shouldRotate(for: .leading, in: container))
+        XCTAssertEqual(bounds.width, visible.height)
+        XCTAssertEqual(bounds.height, visible.width)
+        let settled = ToolbarDockGeometry.settledCenter(
+            CGPoint(x: -900, y: 300),
+            for: container,
+            visibleSize: visible,
+            dock: .leading
+        )
+        XCTAssertEqual(settled.x, ToolbarLayout.edgeMargin + bounds.width / 2, accuracy: 0.01)
+        XCTAssertEqual(settled.y, 300, accuracy: 0.01)
+
+        let topVisible = ToolbarDockGeometry.visibleSize(for: container, dock: .top)
+        let top = ToolbarDockGeometry.settledCenter(
+            CGPoint(x: 500, y: 300),
+            for: container,
+            visibleSize: topVisible,
+            dock: .top
+        )
+        XCTAssertEqual(top.y, ToolbarLayout.edgeMargin + topVisible.height / 2, accuracy: 0.01)
+
+        // Active drag is deliberately unrestricted, including beyond an edge.
+        let outside = CGPoint(x: -900, y: 900)
+        XCTAssertEqual(ToolbarLayout.dragCenter(outside, for: container), outside)
+    }
+
+    func testDockPositionMemoryRetainsRotatedEdge() {
+        let container = CGSize(width: 1000, height: 600)
+        let visible = ToolbarDockGeometry.visibleSize(for: container, dock: .leading)
+        let center = ToolbarDockGeometry.settledCenter(
+            CGPoint(x: 20, y: 250),
+            for: container,
+            visibleSize: visible,
+            dock: .leading
+        )
+        let memory = ToolbarPositionMemory(
+            containerSize: container,
+            center: center,
+            requestedCenter: CGPoint(x: 20, y: 250),
+            dockSide: .leading
+        )
+        let resized = CGSize(width: 1200, height: 800)
+        let resizedVisible = ToolbarDockGeometry.visibleSize(for: resized, dock: .leading)
+        let resizedBounds = ToolbarDockGeometry.boundsSize(
+            for: resizedVisible,
+            dock: .leading,
+            in: resized
+        )
+        let resizedCenter = memory.center(for: resized)
+        XCTAssertEqual(
+            resizedCenter.x,
+            ToolbarLayout.edgeMargin + resizedBounds.width / 2,
+            accuracy: 0.01
+        )
+    }
+
+    func testFloatingWindowAnimationStartsSmallerAndFinishesFaster() {
+        XCTAssertLessThan(FloatingWindowAnimation.duration, 0.22)
+        XCTAssertLessThan(FloatingWindowAnimation.openingScale, 0.88)
+        XCTAssertEqual(FloatingWindowAnimation.openingScale, 0.72)
+    }
+
+    func testPencilReflectionMeshesMatchSuppliedGuide() {
+        let tip = PencilReflectionModel.tip
+        let shaft = PencilReflectionModel.shaft
+        XCTAssertEqual(tip.vertices.count, 183)
+        XCTAssertEqual(tip.indices.count, 996)
+        XCTAssertEqual(shaft.vertices.count, 745)
+        XCTAssertEqual(shaft.indices.count, 4_368)
+        XCTAssertEqual(tip.indices.count / 3, 332)
+        XCTAssertEqual(shaft.indices.count / 3, 1_456)
+        XCTAssertEqual(tip.vertices.map { $0.position.z }.min() ?? 0, -83, accuracy: 0.001)
+        XCTAssertEqual(shaft.vertices.map { $0.position.z }.max() ?? 0, 83, accuracy: 0.001)
+    }
+
+    func testPencilReflectionGlassInvariantAndRollIndependence() {
+        let viewSize = CGSize(width: 800, height: 600)
+        let pose = PencilHoverPoseData(
+            location: CGPoint(x: 400, y: 300),
+            altitude: .pi / 2,
+            azimuth: 0,
+            hoverDistance: 0,
+            roll: 0
+        )
+        let sample = PencilReflectionTransform.sample(
+            for: pose,
+            viewSize: viewSize,
+            nativeScale: 2,
+            pixelSize: CGSize(width: 1600, height: 1200)
+        )
+        let world = PencilReflectionTransform.worldFromModel(for: sample)
+        let projection = PencilReflectionTransform.projection(
+            for: sample,
+            viewSize: viewSize,
+            millimetersPerPoint: 0.1
+        )
+        let tipWorld = PencilReflectionTransform.worldPoint(
+            SIMD3<Float>(x: 0, y: 0, z: -83),
+            worldFromModel: world
+        )
+        let clip = PencilReflectionTransform.clipPoint(tipWorld, projection: projection)
+        let screen = PencilReflectionTransform.screenPoint(for: clip, viewSize: viewSize)
+        assertPoint(screen, pose.location, accuracy: 0.5)
+
+        var rolledPose = pose
+        rolledPose = PencilHoverPoseData(
+            location: pose.location,
+            altitude: pose.altitude,
+            azimuth: pose.azimuth,
+            hoverDistance: pose.hoverDistance,
+            roll: 1.7
+        )
+        let rolledSample = PencilReflectionTransform.sample(
+            for: rolledPose,
+            viewSize: viewSize,
+            nativeScale: 2,
+            pixelSize: CGSize(width: 1600, height: 1200)
+        )
+        let rolledWorld = PencilReflectionTransform.worldFromModel(for: rolledSample)
+        let originalPoint = PencilReflectionTransform.worldPoint(
+            SIMD3<Float>(x: 1, y: 2, z: 3),
+            worldFromModel: world
+        )
+        let rolledPoint = PencilReflectionTransform.worldPoint(
+            SIMD3<Float>(x: 1, y: 2, z: 3),
+            worldFromModel: rolledWorld
+        )
+        XCTAssertEqual(originalPoint.x, rolledPoint.x, accuracy: 0.0001)
+        XCTAssertEqual(originalPoint.y, rolledPoint.y, accuracy: 0.0001)
+        XCTAssertEqual(originalPoint.z, rolledPoint.z, accuracy: 0.0001)
+    }
+
+    func testPencilReflectionFogAndConstants() {
+        XCTAssertEqual(PencilReflectionTransform.modelScale, 1.045)
+        XCTAssertEqual(PencilReflectionTransform.eyeHeight, 1000)
+        XCTAssertEqual(PencilReflectionTransform.sessionJumpMillimeters, 45)
+        XCTAssertEqual(PencilReflectionTransform.hidden(for: 0), 0)
+        XCTAssertEqual(PencilReflectionTransform.hidden(for: 20), 0)
+        XCTAssertEqual(PencilReflectionTransform.hidden(for: 90), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(PencilReflectionTransform.hidden(for: 160), 1)
+        XCTAssertEqual(PencilReflectionTransform.hidden(for: 300), 1)
     }
 }

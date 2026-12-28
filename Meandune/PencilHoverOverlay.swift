@@ -13,8 +13,119 @@ struct PencilHoverPoseData: Equatable {
 final class PencilHoverOverlayState: ObservableObject {
     static let shared = PencilHoverOverlayState()
     @Published var pose: PencilHoverPoseData?
+    @Published var visibility: CGFloat = 0
+    @Published var fadeDuration: TimeInterval = 0.3
+
+    private var generation = 0
+    private var sessionTransition = false
+    private var pendingPose: PencilHoverPoseData?
 
     private init() {}
+
+    static func millimetersPerPoint(for view: UIView) -> CGFloat {
+        let screen = view.window?.screen ?? UIScreen.main
+        return PencilReflectionTransform.millimetersPerPoint(
+            nativeScale: screen.nativeScale,
+            pixelSize: screen.nativeBounds.size
+        )
+    }
+
+    func show(
+        _ newPose: PencilHoverPoseData,
+        millimetersPerPoint: CGFloat = 1
+    ) {
+        guard newPose.location.x.isFinite, newPose.location.y.isFinite else { return }
+        // Updates during the old-location fade only replace the pending new
+        // pose; they do not restart the 0.1-second transition indefinitely.
+        if sessionTransition {
+            pendingPose = newPose
+            return
+        }
+        let mm = millimetersPerPoint > 0 ? millimetersPerPoint : 1
+        let isNewSession = pose.map { oldPose in
+            let dx = newPose.location.x - oldPose.location.x
+            let dy = newPose.location.y - oldPose.location.y
+            return sqrt(dx * dx + dy * dy) * mm >= 45
+        } ?? false
+
+        if isNewSession, pose != nil {
+            generation += 1
+            let token = generation
+            sessionTransition = true
+            pendingPose = newPose
+            fadeDuration = 0.1
+            visibility = 0
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                guard self.generation == token, self.sessionTransition else { return }
+                self.pose = self.pendingPose ?? newPose
+                self.pendingPose = nil
+                self.sessionTransition = false
+                self.fadeDuration = 0.3
+                self.visibility = 1
+            }
+            return
+        }
+
+        generation += 1
+        pose = newPose
+        if visibility < 0.99 {
+            fadeDuration = 0.3
+        }
+        visibility = 1
+    }
+
+    func hide() {
+        generation += 1
+        let token = generation
+        sessionTransition = false
+        pendingPose = nil
+        fadeDuration = 0.1
+        visibility = 0
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            guard self.generation == token else { return }
+            self.pose = nil
+        }
+    }
+
+    func reset() {
+        generation += 1
+        sessionTransition = false
+        pendingPose = nil
+        pose = nil
+        visibility = 0
+        fadeDuration = 0.3
+    }
+
+    /// UIKit delivers pencil touches through the window rather than through
+    /// UIHoverGestureRecognizer. Route those samples through the same state so
+    /// the reflection follows a touching Pencil Pro instead of freezing at the
+    /// last hover location.
+    func updateTouch(_ touch: UITouch, in view: UIView) {
+        guard touch.type == .pencil else { return }
+        if touch.phase == .ended || touch.phase == .cancelled {
+            hide()
+            return
+        }
+        guard touch.phase == .began || touch.phase == .moved || touch.phase == .stationary else {
+            return
+        }
+        let roll: CGFloat
+        if #available(iOS 17.5, *) {
+            roll = touch.rollAngle
+        } else {
+            roll = 0
+        }
+        show(
+            PencilHoverPoseData(
+                location: touch.location(in: view),
+                altitude: touch.altitudeAngle,
+                azimuth: touch.azimuthAngle(in: view),
+                hoverDistance: 0,
+                roll: roll
+            ),
+            millimetersPerPoint: Self.millimetersPerPoint(for: view)
+        )
+    }
 }
 
 // A single recognizer is attached to the app window. It observes hover events
@@ -43,7 +154,7 @@ final class PencilHoverController: NSObject {
     func detach() {
         attachedView?.removeGestureRecognizer(recognizer)
         attachedView = nil
-        state.pose = nil
+        state.reset()
     }
 
     @objc private func handleHover(_ sender: UIHoverGestureRecognizer) {
@@ -56,7 +167,6 @@ final class PencilHoverController: NSObject {
                 altitude = sender.altitudeAngle
                 azimuth = sender.azimuthAngle(in: view)
             } else {
-                // Tilt and azimuth are not delivered before iOS 16.4.
                 altitude = .pi / 3
                 azimuth = 0
             }
@@ -72,15 +182,18 @@ final class PencilHoverController: NSObject {
             } else {
                 roll = 0
             }
-            state.pose = PencilHoverPoseData(
-                location: sender.location(in: view),
-                altitude: altitude,
-                azimuth: azimuth,
-                hoverDistance: hoverDistance,
-                roll: roll
+            state.show(
+                PencilHoverPoseData(
+                    location: sender.location(in: view),
+                    altitude: altitude,
+                    azimuth: azimuth,
+                    hoverDistance: hoverDistance,
+                    roll: roll
+                ),
+                millimetersPerPoint: PencilHoverOverlayState.millimetersPerPoint(for: view)
             )
         case .ended, .cancelled, .failed:
-            state.pose = nil
+            state.hide()
         default:
             break
         }
@@ -393,23 +506,10 @@ struct PencilShadow: View {
     let pose: PencilHoverPoseData
 
     var body: some View {
-        let hoverDistance = min(max(pose.hoverDistance, 0), 1)
-        let opacity = 0.08 + ((1 - hoverDistance) * 0.12)
-        let blurRadius = 3 + (hoverDistance * 8)
-
-        // Render the supplied FBX meshes through the same SceneKit hierarchy
-        // as the pencil itself, rather than drawing a separate hull or a
-        // self-modelled replacement. The shadow receives the same center
-        // offset as the model, then only the physical hover offset is added.
-        return PencilModelView(pose: pose, isShadow: true)
-            .frame(
-                width: PencilPoseTransform.viewSize.width,
-                height: PencilPoseTransform.viewSize.height
-            )
-            .opacity(opacity)
-            .blur(radius: blurRadius)
-            .offset(PencilPoseTransform.overlayCenterOffset(for: pose))
-            .offset(PencilPoseTransform.shadowOffset(for: pose))
+        // The reflection is a separate exact-PNC2 renderer. It deliberately
+        // does not reuse PencilModelView's roll, silhouette offset, or blur.
+        PencilReflectionRepresentable(pose: pose)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .allowsHitTesting(false)
     }
 }
@@ -444,7 +544,6 @@ struct PencilHoverOverlay: View {
             ZStack {
                 if let pose {
                     PencilShadow(pose: pose)
-                        .position(x: pose.location.x, y: pose.location.y)
                     let centerOffset = PencilPoseTransform.overlayCenterOffset(for: pose)
                     PencilModelView(pose: pose)
                         .frame(
@@ -459,12 +558,12 @@ struct PencilHoverOverlay: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
-            .opacity(state.pose == nil ? 0 : 1)
-            .animation(.easeInOut(duration: 0.18), value: state.pose != nil)
+            .opacity(state.visibility)
+            .animation(.easeInOut(duration: state.fadeDuration), value: state.visibility)
             .allowsHitTesting(false)
-            .zIndex(2000)
+            .zIndex(4000)
         }
         .allowsHitTesting(false)
-        .zIndex(2000)
+        .zIndex(4000)
     }
 }

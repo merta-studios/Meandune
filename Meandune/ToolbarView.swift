@@ -168,7 +168,12 @@ enum ToolbarLayout {
     static let gripperBackdropLeftExtension: CGFloat = outerPadding + gripperPadding - borderInset
     static let gripperBackdropTopExtension: CGFloat = outerPadding - borderInset
     static let gripperBackdropRightExtension: CGFloat = 8
-    static let gripperBackdropBottomExtension: CGFloat = outerPadding - borderInset
+    // The gripper's press/hover surface intentionally reaches the lower rim.
+    // It is clipped by the toolbar shape, so the extra length is visible as a
+    // full lower backdrop rather than a short floating pill. The six dots have
+    // a separate offset and never move this backdrop.
+    static let gripperBackdropBottomExtension: CGFloat = outerPadding + 18 - borderInset
+    static let gripperDotHorizontalOffset: CGFloat = 3
     static var gripperBackdropSize: CGSize {
         CGSize(
             width: gripperWidth + gripperBackdropLeftExtension + gripperBackdropRightExtension,
@@ -190,9 +195,6 @@ enum ToolbarLayout {
     static let dividerHeight: CGFloat = 68
     static let cornerRadius: CGFloat = 28
     static let edgeMargin: CGFloat = 12
-    // During a drag the bar may cross a screen edge. This bounded overshoot
-    // keeps a grabable part visible; release always returns to edgeMargin.
-    static let dragOvershoot: CGFloat = 48
     static let borderInset: CGFloat = 0.75
 
     static var gripperSectionWidth: CGFloat {
@@ -374,22 +376,12 @@ enum ToolbarLayout {
         for container: CGSize,
         visibleSize: CGSize? = nil
     ) -> CGPoint {
-        let size = visibleSize ?? ToolbarLayout.visibleSize(for: container)
-        // Unlike the settled range, the active drag range deliberately extends
-        // past every screen edge. It is still bounded so the bar cannot be lost
-        // completely off-screen. The next release uses constrainedCenter with
-        // the normal edgeMargin, producing one smooth return to the old limit.
+        _ = visibleSize
+        // There is intentionally no active-drag clamp. The toolbar may be
+        // pulled completely behind any screen edge; the release path in
+        // ToolbarDockGeometry always chooses an edge and springs back to it.
         guard requested.x.isFinite, requested.y.isFinite else { return initialCenter(for: container) }
-        let halfWidth = size.width / 2
-        let halfHeight = size.height / 2
-        let minX = halfWidth - dragOvershoot
-        let maxX = max(minX, container.width - halfWidth + dragOvershoot)
-        let minY = halfHeight - dragOvershoot
-        let maxY = max(minY, container.height - halfHeight + dragOvershoot)
-        return CGPoint(
-            x: clamp(requested.x, lower: minX, upper: maxX),
-            y: clamp(requested.y, lower: minY, upper: maxY)
-        )
+        return requested
     }
 
     private static func clamp(_ value: CGFloat, lower: CGFloat, upper: CGFloat) -> CGFloat {
@@ -402,23 +394,48 @@ struct ToolbarPositionMemory {
     let travelRatio: CGPoint
     let horizontalAnchor: ToolbarEdgeAnchor?
     let verticalAnchor: ToolbarEdgeAnchor?
+    let dockSide: ToolbarDockSide?
+    private let dockTravelRatio: CGFloat
 
-    init(containerSize: CGSize, center: CGPoint, requestedCenter: CGPoint? = nil) {
-        let visibleSize = ToolbarLayout.visibleSize(for: containerSize)
+    init(
+        containerSize: CGSize,
+        center: CGPoint,
+        requestedCenter: CGPoint? = nil,
+        dockSide: ToolbarDockSide? = nil
+    ) {
+        let visibleSize = dockSide.map {
+            ToolbarDockGeometry.visibleSize(for: containerSize, dock: $0)
+        } ?? ToolbarLayout.visibleSize(for: containerSize)
         // Memory always describes the settled position, never the temporary
-        // overshoot. Travel is normalized against the actual free range of
-        // this container, not against the whole app or a fixed percentage.
-        let settledCenter = ToolbarLayout.constrainedCenter(
+        // unrestricted drag position. The legacy ratios remain available for
+        // an un docked/initial position; a real release also stores its edge.
+        let settledCenter = dockSide.map {
+            ToolbarDockGeometry.settledCenter(
+                center,
+                for: containerSize,
+                visibleSize: visibleSize,
+                dock: $0
+            )
+        } ?? ToolbarLayout.constrainedCenter(
             center,
             for: containerSize,
             visibleSize: visibleSize
         )
         self.containerSize = containerSize
+        self.dockSide = dockSide
         self.travelRatio = ToolbarLayout.travelRatio(
             for: settledCenter,
             in: containerSize,
             visibleSize: visibleSize
         )
+        self.dockTravelRatio = dockSide.map {
+            ToolbarDockGeometry.travelRatio(
+                for: settledCenter,
+                in: containerSize,
+                visibleSize: visibleSize,
+                dock: $0
+            )
+        } ?? 0.5
         self.horizontalAnchor = ToolbarLayout.horizontalAnchor(
             forRequestedCenter: requestedCenter ?? center,
             settledCenter: settledCenter,
@@ -434,7 +451,19 @@ struct ToolbarPositionMemory {
     }
 
     func center(for newContainer: CGSize) -> CGPoint {
-        ToolbarLayout.center(
+        if let dockSide {
+            let visibleSize = ToolbarDockGeometry.visibleSize(
+                for: newContainer,
+                dock: dockSide
+            )
+            return ToolbarDockGeometry.center(
+                forTravelRatio: dockTravelRatio,
+                dock: dockSide,
+                in: newContainer,
+                visibleSize: visibleSize
+            )
+        }
+        return ToolbarLayout.center(
             forTravelRatio: travelRatio,
             in: newContainer,
             horizontalAnchor: horizontalAnchor,
@@ -539,6 +568,8 @@ struct ToolbarView: View {
     @State private var historyPressed: Int?
 
     @State private var toolbarCenter = CGPoint.zero
+    @State private var toolbarDockSide: ToolbarDockSide?
+    @State private var hasDraggedToolbar = false
     @State private var previousContainerSize = CGSize.zero
     @State private var currentContainerSize = CGSize.zero
     @State private var positionMemory: ToolbarPositionMemory?
@@ -551,6 +582,7 @@ struct ToolbarView: View {
     @State private var isGripperHovered = false
     @StateObject private var gripperInteractionTarget = ToolbarInteractionTarget(
         hapticStyle: .impact,
+        hapticIntensity: 0.18,
         cancelsOnMove: false
     )
     @Namespace private var selectionNamespace
@@ -596,15 +628,25 @@ struct ToolbarView: View {
     var body: some View {
         GeometryReader { geometry in
             let containerSize = geometry.size
-            let visibleSize = ToolbarLayout.visibleSize(for: containerSize)
             let center = hasPosition
                 ? toolbarCenter
                 : ToolbarLayout.initialCenter(for: containerSize)
+            // While dragging, the triangle under the current center determines
+            // the preview orientation. A settled toolbar keeps its stored dock.
+            let previewDock = isDragging && hasDraggedToolbar
+                ? ToolbarDockGeometry.dockSide(for: center, in: containerSize)
+                : toolbarDockSide
+            let visibleSize = ToolbarDockGeometry.visibleSize(
+                for: containerSize,
+                dock: previewDock
+            )
+            let rotation = ToolbarDockGeometry.rotation(for: previewDock, in: containerSize)
 
             ZStack(alignment: .topLeading) {
                 toolbarScrollContent(
                     containerSize: containerSize,
-                    visibleSize: visibleSize
+                    visibleSize: visibleSize,
+                    rotation: rotation
                 )
                 .position(x: center.x, y: center.y)
             }
@@ -665,6 +707,7 @@ struct ToolbarView: View {
             let newCenter = positionMemory?.center(for: newSize)
                 ?? ToolbarLayout.initialCenter(for: newSize)
             toolbarCenter = newCenter
+            toolbarDockSide = positionMemory?.dockSide
             if positionMemory == nil {
                 positionMemory = ToolbarPositionMemory(
                     containerSize: newSize,
@@ -679,9 +722,15 @@ struct ToolbarView: View {
     @ViewBuilder
     private func toolbarScrollContent(
         containerSize: CGSize,
-        visibleSize: CGSize
+        visibleSize: CGSize,
+        rotation: Angle
     ) -> some View {
-        let canScroll = ToolbarLayout.canScroll(for: containerSize)
+        // visibleSize is expressed before rotation. After a quarter-turn its
+        // width is the visual height, so the original horizontal ScrollView
+        // becomes the required vertical scrolling axis without rotating any
+        // button artwork with it.
+        let canScroll = visibleSize.width < ToolbarLayout.naturalWidth - 0.5
+        let contentRotation = rotation.degrees == 0 ? Angle.zero : -rotation
         ZStack {
             toolbarBackground
                 .frame(width: visibleSize.width, height: visibleSize.height)
@@ -693,8 +742,6 @@ struct ToolbarView: View {
                     )
             }
             .frame(width: visibleSize.width, height: visibleSize.height)
-            // A full-size bar is not scrollable. A narrowed viewport is the
-            // only situation in which its hidden content can be revealed.
             .scrollDisabled(!canScroll || isDragging || isGripperPressed)
         }
         .frame(width: visibleSize.width, height: visibleSize.height)
@@ -712,9 +759,9 @@ struct ToolbarView: View {
             x: 0,
             y: 3
         )
-        // Draw the actual gray rim after clipping, inset by half the stroke.
-        // It therefore remains visible instead of being cut in half at an edge.
         .overlay(toolbarBorder(for: visibleSize))
+        .rotationEffect(rotation)
+        .environment(\.toolbarContentRotation, contentRotation)
     }
 
     private func toolbarContent(containerSize: CGSize) -> some View {
@@ -846,6 +893,10 @@ struct ToolbarView: View {
                     // old center instead of discarding the first drag step.
                     dragStartCenter = toolbarCenter
                     dragStartTranslation = .zero
+                    hasDraggedToolbar = false
+                }
+                if value.translation != .zero {
+                    hasDraggedToolbar = true
                 }
                 lastDragTranslation = value.translation
                 isDragging = true
@@ -879,11 +930,16 @@ struct ToolbarView: View {
                 // starts; otherwise the old animation can fight the new touch.
                 withAnimation(nil) {
                     toolbarCenter = center
+                    if hasDraggedToolbar {
+                        toolbarDockSide = ToolbarDockGeometry.dockSide(
+                            for: center,
+                            in: size
+                        )
+                    }
                 }
             }
             .onEnded { value in
                 let size = currentContainerSize == .zero ? containerSize : currentContainerSize
-                let visibleSize = ToolbarLayout.visibleSize(for: size)
                 let requestedCenter: CGPoint
                 if let start = dragStartCenter {
                     let requested = CGPoint(
@@ -893,7 +949,7 @@ struct ToolbarView: View {
                     requestedCenter = ToolbarLayout.dragCenter(
                         requested,
                         for: size,
-                        visibleSize: visibleSize
+                        visibleSize: ToolbarLayout.visibleSize(for: size)
                     )
                 } else {
                     requestedCenter = toolbarCenter
@@ -907,24 +963,40 @@ struct ToolbarView: View {
                         )
                     )
                 }
-                // The settled position always restores the normal edge margin;
-                // overshoot exists only during the active drag.
-                let finalCenter = ToolbarLayout.constrainedCenter(
-                    requestedCenter,
-                    for: size,
-                    visibleSize: visibleSize
-                )
-                positionMemory = ToolbarPositionMemory(
-                    containerSize: size,
-                    center: finalCenter,
-                    requestedCenter: requestedCenter
-                )
-                withAnimation(.spring(response: 0.30, dampingFraction: 0.72)) {
-                    toolbarCenter = finalCenter
+
+                if hasDraggedToolbar {
+                    // Unlike the active drag, release never accepts a middle
+                    // position. Choose the triangle/nearest edge first, then
+                    // calculate the center using the rotated bounding box.
+                    let dock = ToolbarDockGeometry.dockSide(
+                        for: requestedCenter,
+                        in: size
+                    )
+                    let visibleSize = ToolbarDockGeometry.visibleSize(
+                        for: size,
+                        dock: dock
+                    )
+                    let finalCenter = ToolbarDockGeometry.settledCenter(
+                        requestedCenter,
+                        for: size,
+                        visibleSize: visibleSize,
+                        dock: dock
+                    )
+                    positionMemory = ToolbarPositionMemory(
+                        containerSize: size,
+                        center: finalCenter,
+                        requestedCenter: requestedCenter,
+                        dockSide: dock
+                    )
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.72)) {
+                        toolbarDockSide = dock
+                        toolbarCenter = finalCenter
+                    }
                 }
                 dragStartCenter = nil
                 dragStartTranslation = .zero
                 lastDragTranslation = .zero
+                hasDraggedToolbar = false
                 isDragging = false
                 isGripperPressed = false
             }
@@ -1318,6 +1390,7 @@ final class ToolbarInteractionTarget: ObservableObject {
 
     let id = UUID()
     var hapticStyle: ToolbarHapticStyle
+    var hapticIntensity: CGFloat
     var isInteractionEnabled: Bool
     var isEnabled: Bool
     let cancelsOnMove: Bool
@@ -1327,6 +1400,8 @@ final class ToolbarInteractionTarget: ObservableObject {
     private weak var probeView: ToolbarInteractionProbeView?
     private weak var preparedView: UIView?
     private weak var preparedFeedbackView: UIView?
+    private weak var lastFeedbackView: UIView?
+    private var lastFeedbackLocation = CGPoint.zero
     private var impactGenerator: UIImpactFeedbackGenerator?
     private var selectionGenerator: UISelectionFeedbackGenerator?
     // Any? keeps the stored property available on iOS 16. The concrete type is
@@ -1336,6 +1411,7 @@ final class ToolbarInteractionTarget: ObservableObject {
 
     init(
         hapticStyle: ToolbarHapticStyle = .selection,
+        hapticIntensity: CGFloat = 0.45,
         isInteractionEnabled: Bool = true,
         isEnabled: Bool = true,
         cancelsOnMove: Bool = true,
@@ -1343,6 +1419,7 @@ final class ToolbarInteractionTarget: ObservableObject {
         onEnded: (() -> Void)? = nil
     ) {
         self.hapticStyle = hapticStyle
+        self.hapticIntensity = hapticIntensity
         self.isInteractionEnabled = isInteractionEnabled
         self.isEnabled = isEnabled
         self.cancelsOnMove = cancelsOnMove
@@ -1380,7 +1457,7 @@ final class ToolbarInteractionTarget: ObservableObject {
             canvasGenerator = nil
         }
         frame = .zero
-        end()
+        end(playReleaseFeedback: false)
     }
 
     func refreshFrame(in window: UIWindow? = nil) {
@@ -1403,14 +1480,28 @@ final class ToolbarInteractionTarget: ObservableObject {
     func begin(view: UIView, location: CGPoint) -> Bool {
         guard isInteractionEnabled, isEnabled, !isTouching else { return false }
         isTouching = true
+        lastFeedbackView = view
+        lastFeedbackLocation = location
         onBegan?()
         playFeedback(view: view, location: location)
         return true
     }
 
-    func end() {
+    func end(playReleaseFeedback: Bool = true) {
         guard isTouching else { return }
         isTouching = false
+        // Every control now acknowledges both ends of the touch. The gripper
+        // supplies a much smaller intensity; the release uses the same view
+        // and coordinate context as the original down event.
+        if playReleaseFeedback, isInteractionEnabled, isEnabled,
+           let view = lastFeedbackView, view.window != nil {
+            playFeedback(
+                view: view,
+                location: lastFeedbackLocation,
+                intensity: max(0.08, hapticIntensity * 0.55)
+            )
+        }
+        lastFeedbackView = nil
         onEnded?()
     }
 
@@ -1457,21 +1548,26 @@ final class ToolbarInteractionTarget: ObservableObject {
         }
     }
 
-    private func playFeedback(view: UIView, location: CGPoint) {
+    private func playFeedback(
+        view: UIView,
+        location: CGPoint,
+        intensity requestedIntensity: CGFloat? = nil
+    ) {
         let feedbackView = resolvedFeedbackView(for: view)
         prepareGenerators(for: view)
         let point = feedbackLocation(location, in: view, to: feedbackView)
+        let intensity = min(max(requestedIntensity ?? hapticIntensity, 0), 1)
         if #available(iOS 17.5, *) {
             switch hapticStyle {
             case .impact:
-                impactGenerator?.impactOccurred(intensity: 0.45, at: point)
+                impactGenerator?.impactOccurred(intensity: intensity, at: point)
             case .selection:
                 selectionGenerator?.selectionChanged(at: point)
             }
         } else {
             switch hapticStyle {
             case .impact:
-                impactGenerator?.impactOccurred(intensity: 0.45)
+                impactGenerator?.impactOccurred(intensity: intensity)
             case .selection:
                 selectionGenerator?.selectionChanged()
             }
@@ -1616,6 +1712,7 @@ struct ToolbarButton<Content: View>: View {
     let size: CGFloat
     let contentScale: CGFloat
     let selectionStyle: ToolbarSelectionStyle
+    let magneticHoverEnabled: Bool
     let selectionNamespace: Namespace.ID?
     let selectionID: String?
     let floatingWindowTitle: String?
@@ -1626,6 +1723,7 @@ struct ToolbarButton<Content: View>: View {
     let action: () -> Void
 
     @StateObject private var interactionTarget: ToolbarInteractionTarget
+    @Environment(\.toolbarContentRotation) private var contentRotation: Angle
 
     init(
         content: Content,
@@ -1639,6 +1737,7 @@ struct ToolbarButton<Content: View>: View {
         size: CGFloat = ToolbarLayout.buttonSize,
         contentScale: CGFloat = 1,
         selectionStyle: ToolbarSelectionStyle = .accent,
+        magneticHoverEnabled: Bool = false,
         selectionNamespace: Namespace.ID? = nil,
         selectionID: String? = nil,
         floatingWindowTitle: String? = nil,
@@ -1670,6 +1769,7 @@ struct ToolbarButton<Content: View>: View {
         self.size = size
         self.contentScale = contentScale
         self.selectionStyle = selectionStyle
+        self.magneticHoverEnabled = magneticHoverEnabled
         self.selectionNamespace = selectionNamespace
         self.selectionID = selectionID
         self.floatingWindowTitle = floatingWindowTitle
@@ -1719,6 +1819,8 @@ struct ToolbarButton<Content: View>: View {
                     size: size,
                     contentScale: contentScale,
                     selectionStyle: selectionStyle,
+                    magneticHoverEnabled: magneticHoverEnabled,
+                    contentRotation: contentRotation,
                     selectionNamespace: selectionNamespace,
                     selectionID: selectionID,
                     interactionEnabled: interactionEnabled,
@@ -1767,6 +1869,8 @@ struct ToolbarButtonStyle: ButtonStyle {
     let size: CGFloat
     let contentScale: CGFloat
     let selectionStyle: ToolbarSelectionStyle
+    let magneticHoverEnabled: Bool
+    let contentRotation: Angle
     let selectionNamespace: Namespace.ID?
     let selectionID: String?
     let interactionEnabled: Bool
@@ -1826,59 +1930,71 @@ struct ToolbarButtonStyle: ButtonStyle {
                 : ToolbarColors.hovered(for: colorScheme)
         }
 
+        let circlePressScale: CGFloat = pressed ? 1.22 : 1
         return ZStack {
             ZStack {
-                selectionBackground(for: selectionColor)
-                interactionBackground(for: interactionColor, visible: interactionVisible)
+                selectionBackground(for: selectionColor, scale: circlePressScale)
+                interactionBackground(
+                    for: interactionColor,
+                    visible: interactionVisible,
+                    scale: circlePressScale
+                )
             }
-            .magneticHover(
-                maximumOffset: MagneticHover.backgroundMaximumOffset,
-                isEnabled: interactionEnabled && enabled
-            )
             configuration.label
                 .frame(width: size, height: size)
                 .foregroundStyle(foreground)
                 .opacity(enabled ? 1 : 0.38)
                 .scaleEffect((pressed ? 0.94 : selectionScale) * contentScale)
-                // Label and backgrounds move independently by small amounts;
-                // the Button's hit target and selection logic stay fixed.
+                // Counter-rotate only the artwork. The toolbar, its dividers,
+                // and the hit-testing layout remain in the docked coordinate
+                // system, while every icon stays upright for the user.
+                .rotationEffect(contentRotation)
+                // Hover tracking remains active for every button. Only color
+                // dots opt into actual magnetic displacement.
                 .magneticHover(
                     isEnabled: interactionEnabled && enabled,
+                    motionEnabled: magneticHoverEnabled,
                     onHoverChanged: onHoverChanged
                 )
         }
         .frame(width: size, height: size)
-        // Down/up feedback is immediate; it must not wait for a spring while
-        // the ScrollView is deciding whether this will become a scroll.
-        .animation(nil, value: pressed)
+        // The circle has a deliberate, stronger spring than the label. The
+        // transient layer is neutral for tool/width controls; only the
+        // matched-geometry selection circle supplies the persistent blue.
+        .animation(.spring(response: 0.22, dampingFraction: 0.55), value: pressed)
         .animation(.spring(response: 0.30, dampingFraction: 0.65), value: contentScale)
         .animation(.easeOut(duration: 0.15), value: hovered)
         .animation(nil, value: interactionVisible)
-        // Only the persistent selection highlight uses the spring. The gray
-        // press layer is already gone when Button's release action selects it.
         .animation(.spring(response: 0.30, dampingFraction: 0.72), value: selectionHighlighted)
     }
 
     @ViewBuilder
-    private func selectionBackground(for color: Color) -> some View {
+    private func selectionBackground(for color: Color, scale: CGFloat) -> some View {
         if selectionHighlighted {
             if let namespace = selectionNamespace, let id = selectionID {
                 Circle()
                     .fill(color)
                     .frame(width: size, height: size)
+                    .scaleEffect(scale)
                     .matchedGeometryEffect(id: id, in: namespace)
             } else {
                 Circle()
                     .fill(color)
                     .frame(width: size, height: size)
+                    .scaleEffect(scale)
             }
         }
     }
 
-    private func interactionBackground(for color: Color, visible: Bool) -> some View {
+    private func interactionBackground(
+        for color: Color,
+        visible: Bool,
+        scale: CGFloat
+    ) -> some View {
         Circle()
             .fill(color)
             .frame(width: size, height: size)
+            .scaleEffect(scale)
             .opacity(visible ? 1 : 0)
     }
 }
@@ -1913,6 +2029,7 @@ struct ColorButton: View {
             size: ToolbarLayout.colorButtonSize,
             contentScale: bounceScale,
             selectionStyle: .neutral,
+            magneticHoverEnabled: true,
             onHoverChanged: onHoverChanged,
             onPressedChanged: onPressedChanged,
             action: {
@@ -2009,6 +2126,7 @@ struct GripperView: View {
     let onHoverChanged: (Bool) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.toolbarContentRotation) private var contentRotation: Angle
 
     var body: some View {
         let dotColor = ToolbarColors.icon(for: colorScheme)
@@ -2029,6 +2147,10 @@ struct GripperView: View {
                 .frame(width: 14, alignment: .center)
             }
         }
+        // Only the dots move. GripperBackdrop has its own frame and offset,
+        // so extending the lower backdrop cannot drag the six-dot glyph with it.
+        .offset(x: ToolbarLayout.gripperDotHorizontalOffset)
+        .rotationEffect(contentRotation)
         .frame(
             width: ToolbarLayout.gripperWidth,
             height: ToolbarLayout.sectionHeight,
