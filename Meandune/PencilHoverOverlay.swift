@@ -564,7 +564,7 @@ struct PencilHoverOverlay: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
             .opacity(state.visibility)
-            .animation(.easeInOut(duration: state.fadeDuration), value: state.visibility)
+            .animation(.linear(duration: state.fadeDuration), value: state.visibility)
             .allowsHitTesting(false)
             .zIndex(4000)
         }

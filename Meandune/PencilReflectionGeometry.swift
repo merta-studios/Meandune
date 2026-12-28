@@ -1,3 +1,4 @@
+import SwiftUI
 import Foundation
 import UIKit
 import QuartzCore
@@ -662,6 +663,9 @@ final class PencilReflectionView: UIView {
             viewSize: bounds.size,
             millimetersPerPoint: mmPerPoint
         )
+        // A transparent UIView does not reliably erase its previous custom
+        // drawing between frames. Clear it explicitly to avoid pencil trails.
+        context.clear(rect)
         context.saveGState()
         context.setBlendMode(.normal)
         context.setShouldAntialias(true)
