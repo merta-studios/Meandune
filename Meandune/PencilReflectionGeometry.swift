@@ -449,12 +449,14 @@ struct PencilReflectionSmoothingState {
     private var roll: PencilReflectionSmoothingComponent
 
     init(_ pose: PencilHoverPoseData) {
-        let sampleLeanLength = cos(pose.altitude)
+        let altitude = Float(pose.altitude)
+        let azimuth = Float(pose.azimuth)
+        let sampleLeanLength = cos(altitude)
         locationX = PencilReflectionSmoothingComponent(Float(pose.location.x))
         locationY = PencilReflectionSmoothingComponent(Float(pose.location.y))
         height = PencilReflectionSmoothingComponent(Float(pose.hoverDistance) * 20)
-        leanX = PencilReflectionSmoothingComponent(Float(sampleLeanLength * cos(pose.azimuth)))
-        leanY = PencilReflectionSmoothingComponent(Float(-sampleLeanLength * sin(pose.azimuth)))
+        leanX = PencilReflectionSmoothingComponent(sampleLeanLength * cos(azimuth))
+        leanY = PencilReflectionSmoothingComponent(-sampleLeanLength * sin(azimuth))
         roll = PencilReflectionSmoothingComponent(Float(pose.roll))
     }
 
@@ -476,7 +478,7 @@ struct PencilReflectionSmoothingState {
             patience: 0.08, softness: softness
         )
         let oldLeanLength = sqrt(leanX.value * leanX.value + leanY.value * leanY.value)
-        let targetLeanLength = cos(pose.altitude)
+        let targetLeanLength = cos(Float(pose.altitude))
         let nearPerpendicular = oldLeanLength < sin(7 * Float.pi / 180)
         let movingTowardPerpendicular = targetLeanLength < oldLeanLength
         let leanRate: Float = nearPerpendicular && movingTowardPerpendicular ? 0.06 : 3
@@ -590,7 +592,7 @@ final class PencilReflectionView: UIView {
             let dx = pose.location.x - oldValue.location.x
             let dy = pose.location.y - oldValue.location.y
             beginsNewSession = sqrt(dx * dx + dy * dy) * millimetersPerPoint
-                >= PencilReflectionTransform.sessionJumpMillimeters
+                >= CGFloat(PencilReflectionTransform.sessionJumpMillimeters)
         } else {
             beginsNewSession = true
         }
