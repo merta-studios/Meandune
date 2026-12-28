@@ -18,6 +18,100 @@ enum FloatingWindowTailDirection {
     case trailing
 }
 
+enum FloatingWindowTailGeometry {
+    // The base is the hypotenuse of a right isosceles triangle. Its two
+    // sloping legs have equal length and run at exactly 45 degrees.
+    static let baseLength: CGFloat = 18
+    static let attachmentCoverThickness: CGFloat = 1.5
+    private static let edgeMargin: CGFloat = 8
+
+    static func size(for direction: FloatingWindowTailDirection) -> CGSize {
+        switch direction {
+        case .top, .bottom:
+            return CGSize(width: baseLength, height: baseLength / 2)
+        case .leading, .trailing:
+            return CGSize(width: baseLength / 2, height: baseLength)
+        }
+    }
+
+    static func origin(
+        for frame: CGRect,
+        anchor: CGRect,
+        direction: FloatingWindowTailDirection
+    ) -> CGSize {
+        let tailSize = size(for: direction)
+        let anchorX = anchor.midX - frame.minX
+        let anchorY = anchor.midY - frame.minY
+        switch direction {
+        case .top, .bottom:
+            let x = clamp(
+                anchorX - tailSize.width / 2,
+                lower: edgeMargin,
+                upper: max(edgeMargin, frame.width - tailSize.width - edgeMargin)
+            )
+            // The base lies exactly on the bubble edge. The tip points outward
+            // by the triangle height, with no old two-point overlap offset.
+            return CGSize(
+                width: x,
+                height: direction == .top ? -tailSize.height : frame.height
+            )
+        case .leading, .trailing:
+            let y = clamp(
+                anchorY - tailSize.height / 2,
+                lower: edgeMargin,
+                upper: max(edgeMargin, frame.height - tailSize.height - edgeMargin)
+            )
+            return CGSize(
+                width: direction == .leading ? -tailSize.width : frame.width,
+                height: y
+            )
+        }
+    }
+
+    static func contains(
+        _ point: CGPoint,
+        for frame: CGRect,
+        anchor: CGRect,
+        direction: FloatingWindowTailDirection
+    ) -> Bool {
+        let offset = origin(for: frame, anchor: anchor, direction: direction)
+        let rect = CGRect(
+            origin: CGPoint(
+                x: frame.minX + offset.width,
+                y: frame.minY + offset.height
+            ),
+            size: size(for: direction)
+        )
+        let points = floatingTailPoints(direction: direction, in: rect)
+        return pointInTriangle(point, points)
+    }
+
+    private static func pointInTriangle(
+        _ point: CGPoint,
+        _ points: (CGPoint, CGPoint, CGPoint)
+    ) -> Bool {
+        func cross(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint) -> CGFloat {
+            (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+        }
+
+        guard abs(cross(points.0, points.1, points.2)) > 0.001 else { return false }
+        let first = cross(points.0, points.1, point)
+        let second = cross(points.1, points.2, point)
+        let third = cross(points.2, points.0, point)
+        let hasNegative = first < 0 || second < 0 || third < 0
+        let hasPositive = first > 0 || second > 0 || third > 0
+        return !(hasNegative && hasPositive)
+    }
+
+    private static func clamp(_ value: CGFloat, lower: CGFloat, upper: CGFloat) -> CGFloat {
+        min(max(value, lower), upper)
+    }
+}
+
+enum FloatingWindowAnimation {
+    static let duration: TimeInterval = 0.22
+}
+
 struct FloatingWindowConfiguration {
     let id = UUID()
     // The identifier is stable across presentations; id is only used to
@@ -48,20 +142,31 @@ struct FloatingWindowConfiguration {
 
 // One app-wide owner guarantees that presenting another item replaces the
 // current mini-window instead of stacking windows. Presenting the same stable
-// identifier again toggles it closed.
+// identifier again toggles it closed. Configuration is retained during the
+// reverse animation; only the completion callback removes it.
 final class FloatingWindowManager: ObservableObject {
     static let shared = FloatingWindowManager()
+
+    private struct PendingPresentation {
+        let configuration: FloatingWindowConfiguration
+        let anchorFrame: CGRect
+        let window: UIWindow
+    }
 
     @Published private(set) var configuration: FloatingWindowConfiguration?
     @Published private(set) var anchorFrame = CGRect.zero
     @Published private(set) var visibleFrame = CGRect.zero
+    @Published private(set) var isDismissing = false
 
     private weak var window: UIWindow?
+    private var dismissalWorkItem: DispatchWorkItem?
+    private var dismissalGeneration = 0
+    private var pendingPresentation: PendingPresentation?
 
     private init() {}
 
     var isVisible: Bool {
-        configuration != nil
+        configuration != nil && !isDismissing
     }
 
     func present(
@@ -69,18 +174,48 @@ final class FloatingWindowManager: ObservableObject {
         anchorFrame: CGRect,
         in window: UIWindow
     ) {
-        if let current = self.configuration,
-           current.identifier == configuration.identifier,
-           self.window === window {
-            dismiss()
+        if let current = self.configuration {
+            if current.identifier == configuration.identifier,
+               self.window === window {
+                if isDismissing {
+                    // A second tap during closing reverses the close instead
+                    // of leaving a invisible window stuck in the host.
+                    cancelDismissal()
+                    pendingPresentation = nil
+                    self.anchorFrame = anchorFrame
+                    self.window = window
+                } else {
+                    dismiss()
+                }
+                return
+            }
+            // Replacing a window is a close path too: animate the old one out,
+            // then show the requested configuration from the completion.
+            pendingPresentation = PendingPresentation(
+                configuration: configuration,
+                anchorFrame: anchorFrame,
+                window: window
+            )
+            beginDismissal()
             return
         }
+        show(configuration, anchorFrame: anchorFrame, in: window)
+    }
+
+    private func show(
+        _ configuration: FloatingWindowConfiguration,
+        anchorFrame: CGRect,
+        in window: UIWindow
+    ) {
+        cancelDismissal()
+        pendingPresentation = nil
         if self.window !== window {
             visibleFrame = .zero
         }
         self.configuration = configuration
         self.anchorFrame = anchorFrame
         self.window = window
+        isDismissing = false
     }
 
     func updateVisibleFrame(_ frame: CGRect) {
@@ -88,13 +223,66 @@ final class FloatingWindowManager: ObservableObject {
         visibleFrame = frame
     }
 
-    // Outside dismissal is deliberately immediate. In particular, do not
-    // animate this path: Pencil and finger outside clicks must feel identical.
+    // Outside touches and explicit toggles use the reverse animation. Scene
+    // disconnect is different: its window is already being torn down, so it
+    // uses dismissImmediately() instead of leaving a timed animation behind.
     func dismiss() {
+        pendingPresentation = nil
+        beginDismissal()
+    }
+
+    func dismissImmediately() {
+        dismissalGeneration += 1
+        dismissalWorkItem?.cancel()
+        dismissalWorkItem = nil
+        pendingPresentation = nil
         configuration = nil
         anchorFrame = .zero
         visibleFrame = .zero
         window = nil
+        isDismissing = false
+    }
+
+    private func beginDismissal() {
+        guard configuration != nil, !isDismissing else { return }
+        isDismissing = true
+        dismissalGeneration += 1
+        let generation = dismissalGeneration
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self = self, self.dismissalGeneration == generation else { return }
+            self.finishDismissal()
+        }
+        dismissalWorkItem = workItem
+        // The host removes the view only after FloatingWindow's reverse
+        // scale/opacity animation has had time to finish.
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + FloatingWindowAnimation.duration + 0.05,
+            execute: workItem
+        )
+    }
+
+    private func cancelDismissal() {
+        dismissalGeneration += 1
+        dismissalWorkItem?.cancel()
+        dismissalWorkItem = nil
+        isDismissing = false
+    }
+
+    private func finishDismissal() {
+        dismissalWorkItem = nil
+        configuration = nil
+        anchorFrame = .zero
+        visibleFrame = .zero
+        window = nil
+        isDismissing = false
+        if let pending = pendingPresentation {
+            self.pendingPresentation = nil
+            show(
+                pending.configuration,
+                anchorFrame: pending.anchorFrame,
+                in: pending.window
+            )
+        }
     }
 
     private var containerFrame: CGRect {
@@ -123,12 +311,26 @@ final class FloatingWindowManager: ObservableObject {
         )
     }
 
+    private func bubbleOrTailContains(_ point: CGPoint) -> Bool {
+        let frame = currentFrame()
+        let anchor = localAnchor()
+        let direction = FloatingWindowGeometry.tailDirection(
+            for: frame,
+            anchor: anchor
+        )
+        return frame.contains(point) || FloatingWindowTailGeometry.contains(
+            point,
+            for: frame,
+            anchor: anchor,
+            direction: direction
+        )
+    }
+
     @discardableResult
     func handleTouch(at point: CGPoint, in window: UIWindow) -> Bool {
-        guard configuration != nil, self.window === window else { return false }
+        guard configuration != nil, !isDismissing, self.window === window else { return false }
         let point = localPoint(point)
-        let frame = currentFrame()
-        if frame.contains(point) { return true }
+        if bubbleOrTailContains(point) { return true }
 
         // Do not dismiss on the began event when the user is about to toggle
         // the window through its own toolbar button. The button action performs
@@ -141,8 +343,8 @@ final class FloatingWindowManager: ObservableObject {
     }
 
     func contains(_ point: CGPoint, in window: UIWindow) -> Bool {
-        guard configuration != nil, self.window === window else { return false }
-        return currentFrame().contains(localPoint(point))
+        guard configuration != nil, !isDismissing, self.window === window else { return false }
+        return bubbleOrTailContains(localPoint(point))
     }
 }
 
@@ -265,7 +467,8 @@ struct FloatingWindowHost: View {
                 FloatingWindow(
                     configuration: configuration,
                     frame: frame,
-                    anchorFrame: anchor
+                    anchorFrame: anchor,
+                    dismissing: manager.isDismissing
                 )
                 .position(x: frame.midX, y: frame.midY)
                 .id(configuration.id)
@@ -296,6 +499,19 @@ struct FloatingWindow: View {
     let configuration: FloatingWindowConfiguration
     let frame: CGRect
     let anchorFrame: CGRect
+    let dismissing: Bool
+
+    init(
+        configuration: FloatingWindowConfiguration,
+        frame: CGRect,
+        anchorFrame: CGRect,
+        dismissing: Bool = false
+    ) {
+        self.configuration = configuration
+        self.frame = frame
+        self.anchorFrame = anchorFrame
+        self.dismissing = dismissing
+    }
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var appeared = false
@@ -313,15 +529,17 @@ struct FloatingWindow: View {
                 .stroke(bubbleBorder, lineWidth: 1)
                 .frame(width: frame.width, height: frame.height)
 
-            // Draw the tail after the bubble so its fill covers the bubble rim
-            // at the attachment point. Only its two outer sides are stroked.
+            // Fill and outline share the exact right-isosceles geometry. The
+            // small background-colored cover hides only the bubble rim at the
+            // join; it does not change the triangle or leave a base seam.
             FloatingWindowTail(direction: tailDirection)
                 .fill(bubbleBackground)
-                .frame(width: 18, height: 12)
+                .frame(width: tailSize.width, height: tailSize.height)
                 .offset(tailOrigin)
+            tailAttachment
             FloatingWindowTailOutline(direction: tailDirection)
                 .stroke(bubbleBorder, lineWidth: 1)
-                .frame(width: 18, height: 12)
+                .frame(width: tailSize.width, height: tailSize.height)
                 .offset(tailOrigin)
         }
         .frame(width: frame.width, height: frame.height)
@@ -337,7 +555,7 @@ struct FloatingWindow: View {
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 Text(configuration.title)
-                    .font(AppTypography.font(size: 16, emphasized: true))
+                    .font(AppTypography.floatingWindowTitleFont(size: 16, emphasized: true))
                     .foregroundStyle(ToolbarColors.icon(for: colorScheme))
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.top, 18)
@@ -355,8 +573,15 @@ struct FloatingWindow: View {
         .scaleEffect(appeared ? 1 : 0.88, anchor: animationAnchor)
         .opacity(appeared ? 1 : 0)
         .onAppear {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
-                appeared = true
+            withAnimation(.easeInOut(duration: FloatingWindowAnimation.duration)) {
+                appeared = !dismissing
+            }
+        }
+        .onChange(of: dismissing) { dismissing in
+            // Every manager dismissal keeps this view alive until this reverse
+            // animation has completed; no close path removes it immediately.
+            withAnimation(.easeInOut(duration: FloatingWindowAnimation.duration)) {
+                appeared = !dismissing
             }
         }
         .accessibilityLabel(configuration.title)
@@ -374,30 +599,53 @@ struct FloatingWindow: View {
             : Color.gray.opacity(0.48)
     }
 
+    private var tailSize: CGSize {
+        FloatingWindowTailGeometry.size(for: tailDirection)
+    }
+
     private var tailOrigin: CGSize {
-        let anchorX = anchorFrame.midX - frame.minX
-        let anchorY = anchorFrame.midY - frame.minY
+        FloatingWindowTailGeometry.origin(
+            for: frame,
+            anchor: anchorFrame,
+            direction: tailDirection
+        )
+    }
+
+    private var tailAttachmentSize: CGSize {
+        let thickness = FloatingWindowTailGeometry.attachmentCoverThickness
         switch tailDirection {
         case .top, .bottom:
-            let x = clamp(
-                anchorX - 9,
-                lower: 8,
-                upper: max(8, frame.width - 26)
-            )
-            return CGSize(width: x, height: tailDirection == .top ? -10 : frame.height - 2)
+            return CGSize(width: tailSize.width, height: thickness)
         case .leading, .trailing:
-            let y = clamp(
-                anchorY - 6,
-                lower: 8,
-                upper: max(8, frame.height - 20)
-            )
-            return CGSize(width: tailDirection == .leading ? -10 : frame.width - 8, height: y)
+            return CGSize(width: thickness, height: tailSize.height)
         }
     }
 
+    private var tailAttachmentOrigin: CGSize {
+        let thickness = FloatingWindowTailGeometry.attachmentCoverThickness
+        switch tailDirection {
+        case .top:
+            return CGSize(width: tailOrigin.width, height: -thickness / 2)
+        case .bottom:
+            return CGSize(width: tailOrigin.width, height: frame.height - thickness / 2)
+        case .leading:
+            return CGSize(width: -thickness / 2, height: tailOrigin.height)
+        case .trailing:
+            return CGSize(width: frame.width - thickness / 2, height: tailOrigin.height)
+        }
+    }
+
+    private var tailAttachment: some View {
+        Rectangle()
+            .fill(bubbleBackground)
+            .frame(width: tailAttachmentSize.width, height: tailAttachmentSize.height)
+            .offset(tailAttachmentOrigin)
+            .allowsHitTesting(false)
+    }
+
     private var animationAnchor: UnitPoint {
-        let tailCenterX = tailOrigin.width + 9
-        let tailCenterY = tailOrigin.height + 6
+        let tailCenterX = tailOrigin.width + tailSize.width / 2
+        let tailCenterY = tailOrigin.height + tailSize.height / 2
         switch tailDirection {
         case .top:
             return UnitPoint(x: normalized(tailCenterX, total: frame.width), y: 0)
@@ -420,7 +668,7 @@ struct FloatingWindow: View {
     }
 }
 
-private func floatingTailPoints(
+func floatingTailPoints(
     direction: FloatingWindowTailDirection,
     in rect: CGRect
 ) -> (CGPoint, CGPoint, CGPoint) {

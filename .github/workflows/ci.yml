@@ -2,8 +2,16 @@ name: Code prüfen
 
 on:
   pull_request:
+  # PR-Branch-Pushes werden durch pull_request bereits geprüft. main und
+  # manuelle Läufe bleiben zusätzlich ohne doppelte Queue-Einträge abgedeckt.
   push:
+    branches:
+      - main
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -11,7 +19,8 @@ permissions:
 jobs:
   xcode-build:
     name: Xcode-Build für den iOS-Simulator
-    # The Intel pool has successfully started Xcode 26 simulator builds.
+    # Xcode 26 is available on the Intel pool. The arm64 pool currently
+    # reports capacity constraints and leaves jobs queued before startup.
     runs-on: macos-15-intel
     steps:
       - name: Repository auschecken

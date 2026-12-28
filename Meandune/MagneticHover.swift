@@ -3,10 +3,11 @@ import UIKit
 
 // Apple reserves system magnetism for pointer/lift effects. This subtle visual
 // effect moves only rendered content; the control's hit target stays fixed.
-// Labels use 3.5 pt and button backgrounds use a separate 1.5 pt limit.
+// Labels use 3.5 pt and button backgrounds use a separate, deliberately
+// sub-point limit so their magnetic response is barely perceptible.
 enum MagneticHover {
     static let maximumOffset: CGFloat = 3.5
-    static let backgroundMaximumOffset: CGFloat = 1.5
+    static let backgroundMaximumOffset: CGFloat = 0.65
     static let activationPadding: CGFloat = 12
 
     static func offset(

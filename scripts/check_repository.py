@@ -26,6 +26,8 @@ def main() -> None:
         "Meandune/Assets.xcassets/Contents.json",
         "Meandune/Icons/Source/PlatzhalterIcon.PNG",
         "Meandune/Info.plist",
+        "Meandune/PencilPro/PencilProGeometry.bin",
+        "Meandune/PencilPro/apple_pencil_pro_albedo.png",
         "Meandune.xcodeproj/project.pbxproj",
         "Meandune.xcodeproj/xcshareddata/xcschemes/Meandune.xcscheme",
         ".github/workflows/ci.yml",
@@ -52,6 +54,14 @@ def main() -> None:
     for filename in ("MeanduneApp.swift", "ContentView.swift", "ToolbarView.swift"):
         require(f"path = {filename};" in project, f"{filename} ist nicht im Xcode-Projekt referenziert.")
     require("path = Assets.xcassets;" in project, "Der Asset-Katalog ist nicht im Xcode-Projekt referenziert.")
+    for filename in ("PencilProGeometry.bin", "apple_pencil_pro_albedo.png"):
+        require(f"path = {filename};" in project, f"{filename} ist nicht im Xcode-Projekt referenziert.")
+        require(f"{filename} in Resources" in project, f"{filename} fehlt in den App-Ressourcen.")
+
+    geometry = (ROOT / "Meandune/PencilPro/PencilProGeometry.bin").read_bytes()
+    require(geometry.startswith(b"MDPGEOM1"), "PencilProGeometry.bin hat einen ungültigen Header.")
+    texture = (ROOT / "Meandune/PencilPro/apple_pencil_pro_albedo.png").read_bytes()
+    require(texture.startswith(b"\x89PNG\r\n\x1a\n"), "Die Pencil-Albedo-Textur ist kein PNG.")
 
     for swift_file in (ROOT / "Meandune").glob("*.swift"):
         require(

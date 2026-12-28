@@ -48,7 +48,7 @@ final class MeanduneSceneDelegate: UIResponder, UIWindowSceneDelegate {
         (window as? SingleInputWindow)?.resetInput()
         pencilHoverController?.detach()
         pencilHoverController = nil
-        FloatingWindowManager.shared.dismiss()
+        FloatingWindowManager.shared.dismissImmediately()
         window = nil
     }
 }
@@ -285,9 +285,9 @@ final class SingleInputWindow: UIWindow {
             return
         }
 
-        // Dismiss an open mini-window on the began event, not on release and
-        // not with a hide animation. The manager preserves its own anchor so a
-        // second tap on that button can toggle the window closed.
+        // Start the close path on the began event, not on release. The manager
+        // preserves its anchor so a second tap on the same button can reverse
+        // or toggle the window without a stale pending presentation.
         for touch in beganTouches
         where SingleInputGate.shared.isAdmitted(touch) {
             _ = FloatingWindowManager.shared.handleTouch(

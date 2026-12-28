@@ -94,7 +94,6 @@ enum PencilPoseTransform {
     // camera below uses orthographicSize / 2, so this is the matching scale.
     static let orthographicSize: CGFloat = 190
     static let pixelsPerUnit: CGFloat = viewSize.height / orthographicSize
-    private static let barrelScale: Float = 2.2
 
     // UIKit altitude is zero for a stylus parallel to the screen and pi/2 for
     // one perpendicular to it. Zero is a real pose, not missing data. The
@@ -104,18 +103,36 @@ enum PencilPoseTransform {
         return min(pose.altitude, .pi / 2)
     }
 
+    static func roll(for pose: PencilHoverPoseData) -> CGFloat {
+        // Pencil 1 USB-C and Pencil 2 do not expose Pro barrel roll. Their
+        // neutral value is zero; Pro supplies the actual angle on iOS 17.5+.
+        guard pose.roll.isFinite else { return 0 }
+        return pose.roll
+    }
+
     // Apply the same node transforms as PencilModelView.Coordinator to an FBX
-    // vertex. The barrel's fixed z rotation and non-uniform scale are included;
-    // roll is deliberately not part of the pose or its shadow.
+    // vertex. The asset is already uniformly scaled to millimeters. Roll is
+    // around its long (local z) axis, before the fixed flat-side rotation.
+    // The shadow uses this exact function through the same mesh nodes, so tilt
+    // and roll cannot diverge.
     static func modelPoint(_ vertex: SCNVector3, for pose: PencilHoverPoseData) -> SCNVector3 {
         let altitude = Float(altitude(for: pose))
         let azimuth = Float(pose.azimuth)
-
-        // flatSideNode: scale x/y, then rotate z by pi/2.
-        let flat = SCNVector3(
-            x: -vertex.y * barrelScale,
-            y: vertex.x * barrelScale,
+        let roll = Float(roll(for: pose))
+        let rollCos = cos(roll)
+        let rollSin = sin(roll)
+        let rolled = SCNVector3(
+            x: vertex.x * rollCos - vertex.y * rollSin,
+            y: vertex.x * rollSin + vertex.y * rollCos,
             z: vertex.z
+        )
+
+        // flatSideNode: rotate z by pi/2. The converted FBX asset already
+        // contains the uniform meter-to-millimeter scale.
+        let flat = SCNVector3(
+            x: -rolled.y,
+            y: rolled.x,
+            z: rolled.z
         )
 
         // Vertical tilt is intentionally reversed relative to the old
@@ -178,9 +195,9 @@ enum PencilPoseTransform {
         }
     }
 
-    // A convex hull is a compact silhouette of the actual FBX mesh. It avoids
-    // drawing 1,788 translucent triangles on top of one another while retaining
-    // the pencil's tip, barrel and end-cap outline rather than an ellipse.
+    // Utility for projected-bounds tests and diagnostics. The rendered shadow
+    // uses the SceneKit mesh nodes directly; this hull is not a replacement
+    // model and is not used as the shadow's rendering path.
     static func convexHull(_ points: [CGPoint]) -> [CGPoint] {
         guard points.count >= 3 else { return points }
         let sorted = points.sorted {
@@ -229,9 +246,15 @@ enum PencilPoseTransform {
 
 struct PencilModelView: UIViewRepresentable {
     let pose: PencilHoverPoseData
+    let isShadow: Bool
+
+    init(pose: PencilHoverPoseData, isShadow: Bool = false) {
+        self.pose = pose
+        self.isShadow = isShadow
+    }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator()
+        Coordinator(isShadow: isShadow)
     }
 
     func makeUIView(context: Context) -> SCNView {
@@ -244,13 +267,16 @@ struct PencilModelView: UIViewRepresentable {
 
     final class Coordinator: NSObject {
         let view = SCNView()
+        let isShadow: Bool
         private let scene = SCNScene()
         private let poseNode = SCNNode()
         private let tiltNode = SCNNode()
         private let flatSideNode = SCNNode()
+        private let rollNode = SCNNode()
         private let cameraNode = SCNNode()
 
-        override init() {
+        init(isShadow: Bool) {
+            self.isShadow = isShadow
             super.init()
             view.backgroundColor = .clear
             view.isUserInteractionEnabled = false
@@ -274,12 +300,15 @@ struct PencilModelView: UIViewRepresentable {
 
             poseNode.addChildNode(tiltNode)
             tiltNode.addChildNode(flatSideNode)
-            // This fixed barrel rotation puts the model's flat side up. The
-            // Pencil roll value is deliberately not used for the shadow.
+            flatSideNode.addChildNode(rollNode)
+            // This fixed barrel rotation puts the model's flat side up. Roll
+            // is a child transform around the FBX long axis, before this fixed
+            // rotation, and is shared by model and shadow. The converted asset
+            // already contains the uniform scale, so no additional node scale
+            // is applied here.
             flatSideNode.eulerAngles = SCNVector3(x: 0, y: 0, z: .pi / 2)
-            flatSideNode.scale = SCNVector3(x: 2.2, y: 2.2, z: 1)
-            flatSideNode.addChildNode(makeNode(mesh: PencilModelGeometry.tip(), color: .darkGray))
-            flatSideNode.addChildNode(makeNode(mesh: PencilModelGeometry.shaft(), color: .lightGray))
+            rollNode.addChildNode(makeNode(mesh: PencilModelGeometry.tip()))
+            rollNode.addChildNode(makeNode(mesh: PencilModelGeometry.shaft()))
             scene.rootNode.addChildNode(poseNode)
             addLighting()
             view.scene = scene
@@ -293,24 +322,52 @@ struct PencilModelView: UIViewRepresentable {
                 y: 0,
                 z: 0
             )
+            rollNode.eulerAngles = SCNVector3(
+                x: 0,
+                y: 0,
+                z: Float(PencilPoseTransform.roll(for: pose))
+            )
             let midpoint = PencilPoseTransform.midpoint(inScene: pose)
             cameraNode.position = SCNVector3(x: midpoint.x, y: midpoint.y, z: 250)
             cameraNode.look(at: SCNVector3(x: midpoint.x, y: midpoint.y, z: 0))
             view.setNeedsDisplay()
         }
 
-        private func makeNode(mesh: PencilMesh, color: UIColor) -> SCNNode {
+        private func makeNode(mesh: PencilMesh) -> SCNNode {
             let geometry = mesh.makeGeometry()
             let material = SCNMaterial()
-            material.diffuse.contents = color
-            material.specular.contents = UIColor.white
-            material.shininess = 35
-            material.lightingModel = .physicallyBased
+            if isShadow {
+                // A shadow is a silhouette, never a textured copy of the logo.
+                material.diffuse.contents = UIColor.black
+                material.lightingModel = .constant
+                material.specular.contents = nil
+            } else {
+                if let texture = mesh.texture {
+                    material.diffuse.contents = texture
+                } else {
+                    // The FBX material color is the honest fallback if an
+                    // image resource is unavailable; no texture is invented.
+                    material.diffuse.contents = uiColor(mesh.material.diffuseColor)
+                }
+                material.specular.contents = uiColor(mesh.material.specularColor)
+                material.specular.intensity = mesh.material.specularIntensity
+                material.shininess = mesh.material.shininess
+                material.lightingModel = .physicallyBased
+            }
             material.isDoubleSided = true
             geometry.materials = [material]
             let node = SCNNode(geometry: geometry)
-            node.opacity = 0.62
+            node.opacity = isShadow ? 1 : 0.62
             return node
+        }
+
+        private func uiColor(_ color: SCNVector3) -> UIColor {
+            UIColor(
+                red: CGFloat(color.x),
+                green: CGFloat(color.y),
+                blue: CGFloat(color.z),
+                alpha: 1
+            )
         }
 
         private func addLighting() {
@@ -336,34 +393,24 @@ struct PencilShadow: View {
     let pose: PencilHoverPoseData
 
     var body: some View {
-        let hull = PencilPoseTransform.convexHull(
-            PencilPoseTransform.projectedMeshPoints(for: pose)
-        )
         let hoverDistance = min(max(pose.hoverDistance, 0), 1)
         let opacity = 0.08 + ((1 - hoverDistance) * 0.12)
         let blurRadius = 3 + (hoverDistance * 8)
-        let center = CGPoint(
-            x: PencilPoseTransform.viewSize.width / 2,
-            y: PencilPoseTransform.viewSize.height / 2
-        )
 
-        return Canvas { context, _ in
-            guard hull.count >= 3 else { return }
-            var path = Path()
-            path.move(to: CGPoint(x: center.x + hull[0].x, y: center.y + hull[0].y))
-            for point in hull.dropFirst() {
-                path.addLine(to: CGPoint(x: center.x + point.x, y: center.y + point.y))
-            }
-            path.closeSubpath()
-            context.fill(path, with: .color(Color.black.opacity(opacity)))
-        }
-        .frame(
-            width: PencilPoseTransform.viewSize.width,
-            height: PencilPoseTransform.viewSize.height
-        )
-        .blur(radius: blurRadius)
-        .offset(PencilPoseTransform.shadowOffset(for: pose))
-        .allowsHitTesting(false)
+        // Render the supplied FBX meshes through the same SceneKit hierarchy
+        // as the pencil itself, rather than drawing a separate hull or a
+        // self-modelled replacement. The shadow receives the same center
+        // offset as the model, then only the physical hover offset is added.
+        return PencilModelView(pose: pose, isShadow: true)
+            .frame(
+                width: PencilPoseTransform.viewSize.width,
+                height: PencilPoseTransform.viewSize.height
+            )
+            .opacity(opacity)
+            .blur(radius: blurRadius)
+            .offset(PencilPoseTransform.overlayCenterOffset(for: pose))
+            .offset(PencilPoseTransform.shadowOffset(for: pose))
+            .allowsHitTesting(false)
     }
 }
 

@@ -6,6 +6,12 @@ on:
     tags:
       - "v*"
 
+# Verhindert, dass mehrere IPA-Builds für denselben Ref gleichzeitig
+# Runner und Release-Zugriff blockieren.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 # Nur für versionierte Releases wird Schreibzugriff benötigt.
 permissions:
   contents: write
@@ -13,8 +19,9 @@ permissions:
 jobs:
   build-ipa:
     name: Ad-hoc-signierte Beta-IPA für Sideloadly
-    # macOS 26 stellt Xcode 26 bereit und umgeht den blockierten macOS-15-Intel-Pool.
-    runs-on: macos-26
+    # Xcode 26 is available on the Intel pool. The arm64 pool currently
+    # reports capacity constraints and leaves IPA jobs queued before startup.
+    runs-on: macos-15-intel
     timeout-minutes: 45
     env:
       APPLE_BUNDLE_ID: ${{ vars.APPLE_BUNDLE_ID || 'com.merta-studios.Meandune' }}
