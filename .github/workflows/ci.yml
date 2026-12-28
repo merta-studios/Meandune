@@ -19,9 +19,9 @@ permissions:
 jobs:
   xcode-build:
     name: Xcode-Build für den iOS-Simulator
-    # Use the same pool as the IPA workflow. The Intel pool repeatedly left
-    # simulator jobs queued or cancelled them before Xcode started.
-    runs-on: macos-26
+    # Xcode 26 is available on the Intel pool. The arm64 pool currently
+    # reports capacity constraints and leaves jobs queued before startup.
+    runs-on: macos-15-intel
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v4
