@@ -32,7 +32,11 @@ enum PencilReflectionModel {
         }
 
         mutating func readFloat() -> Float {
-            let bits = UInt32(readUInt16()) | (UInt32(readUInt16()) << 16)
+            // Read each half separately. Two mutating reads in one expression
+            // must not depend on operand evaluation order.
+            let low = readUInt16()
+            let high = readUInt16()
+            let bits = UInt32(low) | (UInt32(high) << 16)
             return Float(bitPattern: bits)
         }
 
@@ -233,25 +237,25 @@ enum PencilReflectionTransform {
         )
         let origin = center - (modelScale * sphereCenterZ) * axis
         var matrix = simd_float4x4()
-        matrix.columns[0] = SIMD4<Float>(
+        matrix.columns.0 = SIMD4<Float>(
             x: modelScale * x.x,
             y: modelScale * x.y,
             z: modelScale * x.z,
             w: 0
         )
-        matrix.columns[1] = SIMD4<Float>(
+        matrix.columns.1 = SIMD4<Float>(
             x: modelScale * y.x,
             y: modelScale * y.y,
             z: modelScale * y.z,
             w: 0
         )
-        matrix.columns[2] = SIMD4<Float>(
+        matrix.columns.2 = SIMD4<Float>(
             x: modelScale * axis.x,
             y: modelScale * axis.y,
             z: modelScale * axis.z,
             w: 0
         )
-        matrix.columns[3] = SIMD4<Float>(
+        matrix.columns.3 = SIMD4<Float>(
             x: origin.x,
             y: origin.y,
             z: origin.z,
@@ -277,15 +281,15 @@ enum PencilReflectionTransform {
         let shiftY = (2 / eye.z) * eye.y / sy
         let depth = (1 + 300 / eye.z) / 320
         var matrix = simd_float4x4()
-        matrix.columns[0] = SIMD4<Float>(x: 2 / sx, y: 0, z: 0, w: 0)
-        matrix.columns[1] = SIMD4<Float>(x: 0, y: 2 / sy, z: 0, w: 0)
-        matrix.columns[2] = SIMD4<Float>(
+        matrix.columns.0 = SIMD4<Float>(x: 2 / sx, y: 0, z: 0, w: 0)
+        matrix.columns.1 = SIMD4<Float>(x: 0, y: 2 / sy, z: 0, w: 0)
+        matrix.columns.2 = SIMD4<Float>(
             x: shiftX,
             y: shiftY,
             z: depth,
             w: 1 / eye.z
         )
-        matrix.columns[3] = SIMD4<Float>(x: 0, y: 0, z: 20 * depth, w: 1)
+        matrix.columns.3 = SIMD4<Float>(x: 0, y: 0, z: 20 * depth, w: 1)
         return matrix
     }
 
@@ -314,8 +318,8 @@ enum PencilReflectionTransform {
         viewSize: CGSize
     ) -> CGPoint {
         guard abs(clip.w) > 0.000001 else { return .zero }
-        let ndcX = clip.x / clip.w
-        let ndcY = clip.y / clip.w
+        let ndcX = CGFloat(clip.x / clip.w)
+        let ndcY = CGFloat(clip.y / clip.w)
         return CGPoint(
             x: (ndcX * 0.5 + 0.5) * viewSize.width,
             y: (0.5 - ndcY * 0.5) * viewSize.height
@@ -519,7 +523,7 @@ final class PencilReflectionView: UIView {
     }
 
     var isTouching: Bool = false {
-        didSet { softness = 0.001 * (isTouching ? 0.15 : 1) }
+        didSet { softness = Float(isTouching ? 0.15 : 1) * 0.001 }
     }
 
     private var displayedPose: PencilHoverPoseData?
