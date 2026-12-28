@@ -180,10 +180,36 @@ final class MeanduneGeometryTests: XCTestCase {
         assertPoint(leading.2, CGPoint(x: 19, y: 38))
 
         for points in [bottom, top, trailing, leading] {
-            let firstLeg = hypot(points.1.x - points.0.x, points.1.y - points.0.y)
-            let secondLeg = hypot(points.1.x - points.2.x, points.1.y - points.2.y)
+            let firstDx = points.1.x - points.0.x
+            let firstDy = points.1.y - points.0.y
+            let secondDx = points.1.x - points.2.x
+            let secondDy = points.1.y - points.2.y
+            let firstLeg = sqrt((firstDx * firstDx) + (firstDy * firstDy))
+            let secondLeg = sqrt((secondDx * secondDx) + (secondDy * secondDy))
             XCTAssertEqual(firstLeg, secondLeg, accuracy: 0.001)
         }
+    }
+
+    func testFloatingWindowTailHitAreaFollowsTriangle() {
+        let bubble = CGRect(x: 0, y: 0, width: 100, height: 50)
+        let anchor = CGRect(x: 40, y: 100, width: 20, height: 20)
+        let direction = FloatingWindowGeometry.tailDirection(
+            for: bubble,
+            anchor: anchor
+        )
+        XCTAssertEqual(direction, .bottom)
+        XCTAssertTrue(FloatingWindowTailGeometry.contains(
+            CGPoint(x: 50, y: 55),
+            for: bubble,
+            anchor: anchor,
+            direction: direction
+        ))
+        XCTAssertFalse(FloatingWindowTailGeometry.contains(
+            CGPoint(x: 42, y: 58),
+            for: bubble,
+            anchor: anchor,
+            direction: direction
+        ))
     }
 
     func testPencilMeshesHaveCompleteValidGeometry() {

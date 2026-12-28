@@ -22,8 +22,8 @@ struct PencilMesh {
     let material: PencilMeshMaterial
 
     var texture: UIImage? {
-        guard let textureName,
-              let url = Bundle.main.url(forResource: textureName, withExtension: "png") else {
+        guard let name = material.textureName,
+              let url = Bundle.main.url(forResource: name, withExtension: "png") else {
             return nil
         }
         return UIImage(contentsOfFile: url.path)
@@ -119,11 +119,19 @@ enum PencilModelGeometry {
         }
 
         mutating func readVector3() -> SCNVector3 {
-            SCNVector3(x: readFloat(), y: readFloat(), z: readFloat())
+            // Read in asset order explicitly. Swift does not guarantee the
+            // evaluation order of function arguments, and these reads mutate
+            // the reader offset.
+            let x = readFloat()
+            let y = readFloat()
+            let z = readFloat()
+            return SCNVector3(x: x, y: y, z: z)
         }
 
         mutating func readTextureCoordinate() -> CGPoint {
-            CGPoint(x: CGFloat(readFloat()), y: CGFloat(readFloat()))
+            let u = readFloat()
+            let v = readFloat()
+            return CGPoint(x: CGFloat(u), y: CGFloat(v))
         }
 
         mutating func readMagic() -> Bool {

@@ -23,6 +23,7 @@ enum FloatingWindowTailGeometry {
     // sloping legs have equal length and run at exactly 45 degrees.
     static let baseLength: CGFloat = 18
     static let attachmentCoverThickness: CGFloat = 1.5
+    private static let edgeMargin: CGFloat = 8
 
     static func size(for direction: FloatingWindowTailDirection) -> CGSize {
         switch direction {
@@ -31,6 +32,79 @@ enum FloatingWindowTailGeometry {
         case .leading, .trailing:
             return CGSize(width: baseLength / 2, height: baseLength)
         }
+    }
+
+    static func origin(
+        for frame: CGRect,
+        anchor: CGRect,
+        direction: FloatingWindowTailDirection
+    ) -> CGSize {
+        let tailSize = size(for: direction)
+        let anchorX = anchor.midX - frame.minX
+        let anchorY = anchor.midY - frame.minY
+        switch direction {
+        case .top, .bottom:
+            let x = clamp(
+                anchorX - tailSize.width / 2,
+                lower: edgeMargin,
+                upper: max(edgeMargin, frame.width - tailSize.width - edgeMargin)
+            )
+            // The base lies exactly on the bubble edge. The tip points outward
+            // by the triangle height, with no old two-point overlap offset.
+            return CGSize(
+                width: x,
+                height: direction == .top ? -tailSize.height : frame.height
+            )
+        case .leading, .trailing:
+            let y = clamp(
+                anchorY - tailSize.height / 2,
+                lower: edgeMargin,
+                upper: max(edgeMargin, frame.height - tailSize.height - edgeMargin)
+            )
+            return CGSize(
+                width: direction == .leading ? -tailSize.width : frame.width,
+                height: y
+            )
+        }
+    }
+
+    static func contains(
+        _ point: CGPoint,
+        for frame: CGRect,
+        anchor: CGRect,
+        direction: FloatingWindowTailDirection
+    ) -> Bool {
+        let offset = origin(for: frame, anchor: anchor, direction: direction)
+        let rect = CGRect(
+            origin: CGPoint(
+                x: frame.minX + offset.width,
+                y: frame.minY + offset.height
+            ),
+            size: size(for: direction)
+        )
+        let points = floatingTailPoints(direction: direction, in: rect)
+        return pointInTriangle(point, points)
+    }
+
+    private static func pointInTriangle(
+        _ point: CGPoint,
+        _ points: (CGPoint, CGPoint, CGPoint)
+    ) -> Bool {
+        func cross(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint) -> CGFloat {
+            (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+        }
+
+        guard abs(cross(points.0, points.1, points.2)) > 0.001 else { return false }
+        let first = cross(points.0, points.1, point)
+        let second = cross(points.1, points.2, point)
+        let third = cross(points.2, points.0, point)
+        let hasNegative = first < 0 || second < 0 || third < 0
+        let hasPositive = first > 0 || second > 0 || third > 0
+        return !(hasNegative && hasPositive)
+    }
+
+    private static func clamp(_ value: CGFloat, lower: CGFloat, upper: CGFloat) -> CGFloat {
+        min(max(value, lower), upper)
     }
 }
 
@@ -237,12 +311,26 @@ final class FloatingWindowManager: ObservableObject {
         )
     }
 
+    private func bubbleOrTailContains(_ point: CGPoint) -> Bool {
+        let frame = currentFrame()
+        let anchor = localAnchor()
+        let direction = FloatingWindowGeometry.tailDirection(
+            for: frame,
+            anchor: anchor
+        )
+        return frame.contains(point) || FloatingWindowTailGeometry.contains(
+            point,
+            for: frame,
+            anchor: anchor,
+            direction: direction
+        )
+    }
+
     @discardableResult
     func handleTouch(at point: CGPoint, in window: UIWindow) -> Bool {
         guard configuration != nil, !isDismissing, self.window === window else { return false }
         let point = localPoint(point)
-        let frame = currentFrame()
-        if frame.contains(point) { return true }
+        if bubbleOrTailContains(point) { return true }
 
         // Do not dismiss on the began event when the user is about to toggle
         // the window through its own toolbar button. The button action performs
@@ -256,7 +344,7 @@ final class FloatingWindowManager: ObservableObject {
 
     func contains(_ point: CGPoint, in window: UIWindow) -> Bool {
         guard configuration != nil, !isDismissing, self.window === window else { return false }
-        return currentFrame().contains(localPoint(point))
+        return bubbleOrTailContains(localPoint(point))
     }
 }
 
@@ -516,33 +604,11 @@ struct FloatingWindow: View {
     }
 
     private var tailOrigin: CGSize {
-        let anchorX = anchorFrame.midX - frame.minX
-        let anchorY = anchorFrame.midY - frame.minY
-        let margin: CGFloat = 8
-        switch tailDirection {
-        case .top, .bottom:
-            let x = clamp(
-                anchorX - tailSize.width / 2,
-                lower: margin,
-                upper: max(margin, frame.width - tailSize.width - margin)
-            )
-            // The base lies exactly on the bubble edge. The tip points outward
-            // by the triangle height, with no old two-point overlap offset.
-            return CGSize(
-                width: x,
-                height: tailDirection == .top ? -tailSize.height : frame.height
-            )
-        case .leading, .trailing:
-            let y = clamp(
-                anchorY - tailSize.height / 2,
-                lower: margin,
-                upper: max(margin, frame.height - tailSize.height - margin)
-            )
-            return CGSize(
-                width: tailDirection == .leading ? -tailSize.width : frame.width,
-                height: y
-            )
-        }
+        FloatingWindowTailGeometry.origin(
+            for: frame,
+            anchor: anchorFrame,
+            direction: tailDirection
+        )
     }
 
     private var tailAttachmentSize: CGSize {
