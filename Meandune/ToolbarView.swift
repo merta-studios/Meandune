@@ -161,14 +161,14 @@ enum ToolbarLayout {
     static let gripperGap: CGFloat = 8
     static let gripperPadding: CGFloat = 4
     // The backdrop is positioned in the gripper's own coordinate system. It
-    // reaches the bar's left, top and bottom rim, while the right side stops
-    // at the existing gap before the history buttons. The six dots and their
-    // hit target remain in the 40×96 gripper frame; only the decorative
+    // reaches the bar's inset left, top and bottom rim, while the right side
+    // stops at the existing gap before the history buttons. The six dots and
+    // their hit target remain in the 40×96 gripper frame; only the decorative
     // backdrop extends beyond that frame.
-    static let gripperBackdropLeftExtension: CGFloat = outerPadding + gripperPadding
-    static let gripperBackdropTopExtension: CGFloat = outerPadding
+    static let gripperBackdropLeftExtension: CGFloat = outerPadding + gripperPadding - borderInset
+    static let gripperBackdropTopExtension: CGFloat = outerPadding - borderInset
     static let gripperBackdropRightExtension: CGFloat = 8
-    static let gripperBackdropBottomExtension: CGFloat = outerPadding
+    static let gripperBackdropBottomExtension: CGFloat = outerPadding - borderInset
     static var gripperBackdropSize: CGSize {
         CGSize(
             width: gripperWidth + gripperBackdropLeftExtension + gripperBackdropRightExtension,
