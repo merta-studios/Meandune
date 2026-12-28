@@ -19,9 +19,9 @@ permissions:
 jobs:
   xcode-build:
     name: Xcode-Build für den iOS-Simulator
-    # Xcode 26 is available on the Intel pool. The arm64 pool currently
-    # reports capacity constraints and leaves jobs queued before startup.
-    runs-on: macos-15-intel
+    # Xcode 26 is available on the Intel pool. Use the macOS 26 Intel image
+    # because the macOS 15 Intel queue has been capacity-constrained.
+    runs-on: macos-26-intel
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v4
