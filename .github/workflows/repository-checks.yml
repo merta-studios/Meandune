@@ -2,8 +2,16 @@ name: Repository prüfen
 
 on:
   pull_request:
+  # Avoid a second, redundant run for every push to a PR branch. Release tags
+  # are intentionally handled only by the dedicated IPA workflow.
   push:
+    branches:
+      - main
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

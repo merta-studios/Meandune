@@ -6,6 +6,12 @@ on:
     tags:
       - "v*"
 
+# Verhindert, dass mehrere IPA-Builds für denselben Ref gleichzeitig
+# Runner und Release-Zugriff blockieren.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 # Nur für versionierte Releases wird Schreibzugriff benötigt.
 permissions:
   contents: write
