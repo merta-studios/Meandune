@@ -40,7 +40,21 @@ jobs:
           fi
           sudo xcode-select --switch "$xcode_app"
           xcodebuild -version
-          sudo xcodebuild -downloadComponent MetalToolchain
+          xcodebuild -downloadComponent MetalToolchain
+          xcrun --kill-cache || true
+          metal_ready=false
+          for _ in {1..6}; do
+            if xcrun -sdk iphoneos metal --version; then
+              metal_ready=true
+              break
+            fi
+            xcrun --kill-cache || true
+            sleep 10
+          done
+          if [[ "$metal_ready" != true ]]; then
+            xcodebuild -showComponent MetalToolchain
+            exit 1
+          fi
 
       - name: 🌟 Beta-Version für diese IPA festlegen
         shell: bash
