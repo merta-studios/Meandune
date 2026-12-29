@@ -2,8 +2,9 @@
 
 ## Status
 
-- Implementation commit for the IPA check: `83f28ef` on `arena/cd91f49c-meandune`.
-- IPA run for that commit: `52538723833` (`v0.0.0.11-sideloadly-cd91-1`). Its result is not assumed here.
+- Implementation commit for the successful IPA check: `3adff25` on `arena/cd91f49c-meandune` (tag `v0.0.0.11-sideloadly-cd91-2`).
+- IPA run `52541576876` completed successfully. Its release asset is `Meandune-0.0.0.11-Sideloadly.ipa` (872,730 bytes), and workflow artifact `Meandune-Sideloadly-Beta-0.0.0.11` is also present.
+- The earlier run `52538723833` exposed four `Int`/`CGFloat` multiplication errors and two invalid `renderingMode` chains. Commit `3adff25` fixes those errors; the successful run validates the resulting archive and IPA package.
 - The rejected `0f06295`/PR #15 reflection-only port is not restored. The visible high-resolution Pencil Pro mesh remains in use.
 - Physical Pencil haptics, hover, orientation, shadow appearance, visual corner comparison and iPad installation remain hardware checks.
 
@@ -61,13 +62,14 @@ Completed locally:
 - `python3 scripts/check_repository.py` — passed.
 - `python3 scripts/version.py check` — passed at the IPA metadata version `0.0.0.11`/build 11.
 - `python3 scripts/test_version.py` — 5 tests passed.
-- `git diff --check` — passed before the intermediate commit.
+- `git diff --check` — passed before the final source and documentation commits.
 - A lexical Swift delimiter audit (`/tmp/meandune_swift_lint.py`) — passed for app and test sources; this is not a Swift compiler.
+- The remote Xcode 26 Release archive and all IPA packaging checks passed in run `52541576876`; this is a remote build result, not a local XCTest run.
 - Textmarker source/assets were compared with the fetched upstream files.
 
 Not completed locally:
 
-- No `swift`, `swiftc`, `xcodebuild` or iPad simulator is available in this Linux workspace. XCTest and the app archive require macOS/Xcode.
-- IPA result, XCTest result, visual validation and physical Pencil/iPad validation are not claimed until their actual results are available.
+- No `swift`, `swiftc`, `xcodebuild` or iPad simulator is available in this Linux workspace. Local XCTest execution and a local app archive require macOS/Xcode; the successful remote archive does not substitute for XCTest.
+- XCTest, visual validation and physical Pencil/iPad validation remain unperformed and are not claimed.
 
-The branch metadata was synchronized to the declared `main` version `0.0.0.11` for this IPA check. After a successful IPA, the required single regular-pass increment to `0.0.0.12` and the final PR/merge checks remain.
+The branch metadata was synchronized to `0.0.0.11`/build 11 for the successful IPA check. The required single regular-pass increment to `0.0.0.12`/build 12 is applied with this final documentation/version commit. Final PR/merge checks remain explicit; no visual or hardware validation is inferred from the IPA.
