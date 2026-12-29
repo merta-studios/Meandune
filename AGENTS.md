@@ -37,8 +37,7 @@ Meandune bleibt **Beta**, bis der Eigentümer ausdrücklich anordnet, dass sich 
 - Die initiale Einrichtung startet mit **`0.0.0.1`**. `N` ist eine positive Ganzzahl ohne führende Nullen.
 - Nach jedem folgenden regulären abgeschlossenen Durchgang wird **genau einmal** die letzte Zahl um eins erhöht: `0.0.0.1` wird zu `0.0.0.2`, `0.0.0.299` zu `0.0.0.300`. Es gibt keine künstliche Obergrenze für `N`.
 - Niemals wird während der Beta eine Zahl vor der letzten erhöht. Auch bei großen Versionszahlen bleiben die ersten drei Positionen `0.0.0`.
-- Etwaige für den Durchgang gewünschten IPAs werden mit der aktuellen Version gebaut. Eine automatische Erhöhung mit `python3 scripts/version.py bump` erfolgt nur, wenn der Eigentümer sie nicht ausdrücklich ausschließt.
-- Eine ausdrückliche Anweisung, die aktuelle Version unverändert zu lassen, hebt die automatische Erhöhung für diesen Durchgang auf. Insbesondere bleibt `0.0.0.10` bei einem entsprechenden Releaseauftrag unverändert.
+- Zuerst werden etwaige für den Durchgang gewünschten IPAs mit der aktuellen Version gebaut. Danach wird mit `python3 scripts/version.py bump` genau eine Erhöhung durchgeführt. Diese Versionserhöhung ist Bestandteil des finalen Pull Requests und Merges.
 - `VERSION`, `MARKETING_VERSION` und `CURRENT_PROJECT_VERSION` in Debug und Release müssen synchron bleiben. Verwende dafür das Versionsskript und prüfe mit `python3 scripts/version.py check`.
 
 ## Exakte Wiederherstellung einer alten Version
