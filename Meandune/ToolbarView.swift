@@ -773,9 +773,12 @@ struct ToolbarView: View {
         let canScrollLongAxis = visibleSize.width < ToolbarLayout.naturalWidth - 0.5
         let canScrollShortAxis = !verticalDock
             && visibleSize.height < ToolbarLayout.naturalHeight - 0.5
-        var scrollAxes: Axis.Set = []
-        if canScrollLongAxis { scrollAxes.insert(.horizontal) }
-        if canScrollShortAxis { scrollAxes.insert(.vertical) }
+        let scrollAxes: Axis.Set = switch (canScrollLongAxis, canScrollShortAxis) {
+        case (true, true): [.horizontal, .vertical]
+        case (true, false): [.horizontal]
+        case (false, true): [.vertical]
+        case (false, false): []
+        }
         let canScroll = !scrollAxes.isEmpty
         let rotation = ToolbarDockGeometry.rotation(for: dock, in: containerSize)
         ZStack {
