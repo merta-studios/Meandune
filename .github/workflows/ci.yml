@@ -19,9 +19,9 @@ permissions:
 jobs:
   xcode-build:
     name: Xcode-Build für den iOS-Simulator
-    # Xcode 26 is available on the Intel pool. Use the macOS 26 Intel image
-    # because the macOS 15 Intel queue has been capacity-constrained.
-    runs-on: macos-26-intel
+    # Xcode 26 is available on the Intel pool. The arm64 pool currently
+    # reports capacity constraints and leaves jobs queued before startup.
+    runs-on: macos-15-intel
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v4
@@ -82,9 +82,7 @@ jobs:
           set -euo pipefail
           simulator_id_file="$RUNNER_TEMP/meandune-simulator-id"
           simulator_error_file="$RUNNER_TEMP/meandune-simulator-error"
-          # A fresh simulator avoids stale CoreSimulator processes that can
-          # leave bootstatus waiting indefinitely on the macOS 26 image.
-          if ! python3 scripts/ci_simulator.py --create > "$simulator_id_file" 2> "$simulator_error_file"; then
+          if ! python3 scripts/ci_simulator.py > "$simulator_id_file" 2> "$simulator_error_file"; then
             cat "$simulator_id_file"
             cat "$simulator_error_file"
             while IFS= read -r line; do

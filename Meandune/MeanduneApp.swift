@@ -285,14 +285,6 @@ final class SingleInputWindow: UIWindow {
             return
         }
 
-        // Pencil touches do not produce UIHoverGestureRecognizer events while
-        // they are down. Feed admitted pencil samples to the same reflection
-        // state before UIKit routes the event to controls.
-        for touch in touches
-        where touch.type == .pencil && SingleInputGate.shared.isAdmitted(touch) {
-            PencilHoverOverlayState.shared.updateTouch(touch, in: self)
-        }
-
         // Start the close path on the began event, not on release. The manager
         // preserves its anchor so a second tap on the same button can reverse
         // or toggle the window without a stale pending presentation.

@@ -26,52 +26,31 @@ struct AppTopBarShape: Shape {
         let radius = min(cornerRadius, rect.width / 2, rect.height / 2)
         guard radius > 0 else { return Path(rect) }
 
-        // The lower corners bow toward the inside of the bar. Keeping the
-        // controls inside the rect avoids the clipped/outward flares produced
-        // by a conventional rounded rectangle and works on every iOS version.
+        // Square at the system-bar edge. The lower corners deliberately flare
+        // outward/downward instead of using RoundedRectangle's inward cutouts.
+        // Quadratic controls make a negative/inverted corner appearance without
+        // requiring the iOS 26 negative-radius rectangle API.
+        let controlOutset = radius * 0.65
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - radius))
         path.addQuadCurve(
             to: CGPoint(x: rect.maxX - radius, y: rect.maxY),
-            control: CGPoint(x: rect.maxX - radius, y: rect.maxY - radius)
+            control: CGPoint(
+                x: rect.maxX + controlOutset,
+                y: rect.maxY + controlOutset
+            )
         )
         path.addLine(to: CGPoint(x: rect.minX + radius, y: rect.maxY))
         path.addQuadCurve(
             to: CGPoint(x: rect.minX, y: rect.maxY - radius),
-            control: CGPoint(x: rect.minX + radius, y: rect.maxY - radius)
+            control: CGPoint(
+                x: rect.minX - controlOutset,
+                y: rect.maxY + controlOutset
+            )
         )
         path.closeSubpath()
-        return path
-    }
-}
-
-/// Open outline used instead of stroking the complete top-bar shape. It has no
-/// top edge and no vertical side edges, only the two concave corners and the
-/// bottom edge requested by the design.
-struct AppTopBarBottomOutlineShape: Shape {
-    let cornerRadius: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        let radius = min(cornerRadius, rect.width / 2, rect.height / 2)
-        guard radius > 0 else {
-            var line = Path()
-            line.move(to: CGPoint(x: rect.minX, y: rect.maxY))
-            line.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-            return line
-        }
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX, y: rect.maxY - radius))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.minX + radius, y: rect.maxY),
-            control: CGPoint(x: rect.minX + radius, y: rect.maxY - radius)
-        )
-        path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.maxY))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.maxX, y: rect.maxY - radius),
-            control: CGPoint(x: rect.maxX - radius, y: rect.maxY - radius)
-        )
         return path
     }
 }
@@ -83,7 +62,7 @@ struct AppTopBar: View {
         ZStack {
             AppTopBarShape(cornerRadius: AppTopBarLayout.bottomCornerRadius)
                 .fill(ToolbarColors.background(for: colorScheme))
-            AppTopBarBottomOutlineShape(cornerRadius: AppTopBarLayout.bottomCornerRadius)
+            AppTopBarShape(cornerRadius: AppTopBarLayout.bottomCornerRadius)
                 .stroke(ToolbarColors.border(for: colorScheme), lineWidth: 1.25)
                 .padding(ToolbarLayout.borderInset)
         }

@@ -109,8 +109,7 @@ enum FloatingWindowTailGeometry {
 }
 
 enum FloatingWindowAnimation {
-    static let duration: TimeInterval = 0.14
-    static let openingScale: CGFloat = 0.72
+    static let duration: TimeInterval = 0.22
 }
 
 struct FloatingWindowConfiguration {
@@ -496,45 +495,6 @@ struct FloatingWindowHost: View {
     }
 }
 
-struct LiquidGlassCloseButton: View {
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        Button {
-            FloatingWindowManager.shared.dismiss()
-        } label: {
-            Image("platzhalter")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 22, height: 22)
-        }
-        .buttonStyle(.plain)
-        .frame(width: 40, height: 40)
-        .contentShape(Circle())
-        .accessibilityLabel("Fenster schließen")
-        .glassCloseButtonBackground(for: colorScheme)
-    }
-}
-
-private extension View {
-    func glassCloseButtonBackground(for colorScheme: ColorScheme?) -> some View {
-        if #available(iOS 26.0, *) {
-            // A single circular shape gets the real interactive Liquid Glass
-            // material on iOS 26, including refraction and touch response.
-            return self.glassEffect(.regular.interactive(), in: Circle())
-        } else {
-            // Keep the same round hit target and own placeholder icon on older
-            // systems; no SF Symbol or Apple-provided icon is substituted.
-            return self.background(
-                Circle()
-                    .fill(colorScheme == .dark
-                        ? Color.white.opacity(0.16)
-                        : Color.gray.opacity(0.16))
-            )
-        }
-    }
-}
-
 struct FloatingWindow: View {
     let configuration: FloatingWindowConfiguration
     let frame: CGRect
@@ -595,10 +555,9 @@ struct FloatingWindow: View {
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 Text(configuration.title)
-                    .font(AppTypography.floatingWindowTitleFont(size: 16, emphasized: false))
+                    .font(AppTypography.floatingWindowTitleFont(size: 16, emphasized: true))
                     .foregroundStyle(ToolbarColors.icon(for: colorScheme))
                     .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.horizontal, 52)
                     .padding(.top, 18)
                 if let content = configuration.content {
                     content
@@ -611,22 +570,17 @@ struct FloatingWindow: View {
             .frame(width: frame.width, height: frame.height)
             .padding(.bottom, 8)
         }
-        .overlay(alignment: .topTrailing) {
-            LiquidGlassCloseButton()
-                .padding(.top, 10)
-                .padding(.trailing, 10)
-        }
-        .scaleEffect(appeared ? 1 : FloatingWindowAnimation.openingScale, anchor: animationAnchor)
+        .scaleEffect(appeared ? 1 : 0.88, anchor: animationAnchor)
         .opacity(appeared ? 1 : 0)
         .onAppear {
-            withAnimation(.easeOut(duration: FloatingWindowAnimation.duration)) {
+            withAnimation(.easeInOut(duration: FloatingWindowAnimation.duration)) {
                 appeared = !dismissing
             }
         }
         .onChange(of: dismissing) { dismissing in
             // Every manager dismissal keeps this view alive until this reverse
             // animation has completed; no close path removes it immediately.
-            withAnimation(.easeOut(duration: FloatingWindowAnimation.duration)) {
+            withAnimation(.easeInOut(duration: FloatingWindowAnimation.duration)) {
                 appeared = !dismissing
             }
         }
