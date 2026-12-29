@@ -35,9 +35,9 @@ vertex PencilVertexOut pencilVertexShader(
     constant float4x4 &worldFromModel [[buffer(1)]],
     constant float4x4 &projection [[buffer(2)]]
 ) {
-    PencilVertexIn vertex = vertices[vertexID];
-    float3 modelPosition = float3(vertex.px, vertex.py, vertex.pz);
-    float3 modelNormal = float3(vertex.nx, vertex.ny, vertex.nz);
+    PencilVertexIn vertexData = vertices[vertexID];
+    float3 modelPosition = float3(vertexData.px, vertexData.py, vertexData.pz);
+    float3 modelNormal = float3(vertexData.nx, vertexData.ny, vertexData.nz);
     float4 worldPosition = worldFromModel * float4(modelPosition, 1.0);
 
     PencilVertexOut output;
