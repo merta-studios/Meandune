@@ -9,7 +9,7 @@ Meandune ist eine **iPad-Notizen-App**. Derzeit ist nur das technische Grundger�
 - Den zugewiesenen Branch verwenden und nicht ohne ausdrückliche Anweisung zu einem anderen Branch wechseln.
 - Vor dem Arbeiten die relevanten Projektdateien vollständig lesen, einschließlich Build-, Test- und Release-Konfiguration.
 - Keine Geheimnisse, Zertifikate, Provisioning-Profile oder generierten IPA-Dateien ins Repository committen.
-- Die Installation erfolgt mit **Sideloadly unter Windows**. Der IPA-Build benötigt keine Apple-Developer-Zertifikate oder Provisioning-Profile; Apple-Zugangsdaten gehören nicht ins Repository oder in den CI-Build.
+- Lokale Builds erfolgen mit Xcode. Eine optionale Installation erfolgt manuell mit **Sideloadly unter Windows**; Apple-Zugangsdaten gehören nicht ins Repository. Als einziger automatisierter Workflow bleibt `.github/workflows/00-ipa.yml` erhalten; Code- und Repository-Workflows werden nicht wiederhergestellt.
 - Ergebnisse ehrlich ausweisen: Was wurde ausgeführt, was nicht und warum?
 
 ## Icons
@@ -26,7 +26,7 @@ Jeder solche Auftrag wird vollständig durcharbeitet. Ein früher Abbruch nach d
 3. **Code-Belege erstellen:** Für jeden Punkt die verantwortliche Stelle mit Datei, Zeile oder Symbol, kurzem Codeausschnitt und einer nachvollziehbaren Erklärung festhalten. Bei Bugs zusätzlich Ist-Verhalten, Soll-Verhalten und Reproduktionsweg oder Logs dokumentieren, sofern verfügbar.
 4. **Erst dann ändern:** Erst wenn alle Punkte und ihre verantwortlichen Stellen gefunden und mit Code-Belegen analysiert sind, werden die Änderungen umgesetzt. Keine spekulativen oder nur oberflächlich geprüften Änderungen.
 5. **Gründlich statt hetzen:** So viel Zeit wie nötig einplanen. Nicht nach dem ersten möglichen Fix aufhören und nicht durchhetzen. Wechselwirkungen, Randfälle und bereits vorhandene Muster prüfen.
-6. **Änderungen absichern:** Relevante Tests, Builds und Workflows ausführen. Tests bei Bedarf ergänzen oder anpassen. Nicht ausführbare Prüfungen ausdrücklich als solche kennzeichnen.
+6. **Änderungen absichern:** Relevante Tests und lokale Builds ausführen. Tests bei Bedarf ergänzen oder anpassen. Nicht ausführbare Prüfungen ausdrücklich als solche kennzeichnen. Für einen Release kann der einzige verbleibende IPA-Workflow verwendet werden.
 7. **Abschlusskontrolle:** Alle ursprünglichen Punkte erneut gegen die Code-Belege prüfen und sicherstellen, dass keine Punktliste offen bleibt.
 
 ## Beta-Version und zwingende Erhöhung
@@ -37,7 +37,8 @@ Meandune bleibt **Beta**, bis der Eigentümer ausdrücklich anordnet, dass sich 
 - Die initiale Einrichtung startet mit **`0.0.0.1`**. `N` ist eine positive Ganzzahl ohne führende Nullen.
 - Nach jedem folgenden regulären abgeschlossenen Durchgang wird **genau einmal** die letzte Zahl um eins erhöht: `0.0.0.1` wird zu `0.0.0.2`, `0.0.0.299` zu `0.0.0.300`. Es gibt keine künstliche Obergrenze für `N`.
 - Niemals wird während der Beta eine Zahl vor der letzten erhöht. Auch bei großen Versionszahlen bleiben die ersten drei Positionen `0.0.0`.
-- Zuerst werden etwaige für den Durchgang gewünschten IPAs mit der aktuellen Version gebaut. Danach wird mit `python3 scripts/version.py bump` genau eine Erhöhung durchgeführt. Diese Versionserhöhung ist Bestandteil des finalen Pull Requests und Merges.
+- Etwaige für den Durchgang gewünschten IPAs werden mit der aktuellen Version gebaut. Eine automatische Erhöhung mit `python3 scripts/version.py bump` erfolgt nur, wenn der Eigentümer sie nicht ausdrücklich ausschließt.
+- Eine ausdrückliche Anweisung, die aktuelle Version unverändert zu lassen, hebt die automatische Erhöhung für diesen Durchgang auf. Insbesondere bleibt `0.0.0.10` bei einem entsprechenden Releaseauftrag unverändert.
 - `VERSION`, `MARKETING_VERSION` und `CURRENT_PROJECT_VERSION` in Debug und Release müssen synchron bleiben. Verwende dafür das Versionsskript und prüfe mit `python3 scripts/version.py check`.
 
 ## Exakte Wiederherstellung einer alten Version
@@ -50,6 +51,6 @@ Eine Wiederherstellung erfolgt nur auf ausdrücklichen Befehl des Eigentümers u
 
 ## Pull Request und Merge
 
-Nach erfolgreichem Abschluss eines Änderungsauftrags ist **zwingend ein Pull Request gegen `main` und anschließend das Mergen** durchzuführen. Vor dem Merge müssen die relevanten Checks erfolgreich sein; ungetestete oder rote Änderungen werden nicht gemergt. Eine ausdrückliche andere Anweisung des Eigentümers hat Vorrang.
+Nach erfolgreichem Abschluss eines Änderungsauftrags ist **zwingend ein Pull Request gegen `main` und anschließend das Mergen** durchzuführen, sofern der Eigentümer nicht ausdrücklich etwas anderes anordnet. Vor dem Merge müssen die relevanten lokalen Checks erfolgreich sein; ungetestete oder rote Änderungen werden nicht gemergt. Der IPA-Workflow wird separat für das Release ausgeführt.
 
 Die Pull-Request-Beschreibung enthält die Checkliste der Auftragspunkte, die Code-Belege, die Versionsnummer und die ausgeführten Prüfungen.
