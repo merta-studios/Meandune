@@ -1956,7 +1956,7 @@ struct ToolbarButton<Content: View>: View {
         guard interactionTarget.isTouching else { return }
         if let feedbackView = interactionTarget.feedbackView {
             let location = SingleInputGate.shared.currentTouch?.location(in: feedbackView)
-                ?? CGPoint(x: size.width / 2, y: size.height / 2)
+                ?? CGPoint(x: size / 2, y: size / 2)
             interactionTarget.end(view: feedbackView, location: location)
         } else {
             interactionTarget.end()

@@ -287,7 +287,7 @@ final class PencilReflectionMetalRenderer {
 
     init?(device: MTLDevice) {
         guard let queue = device.makeCommandQueue(),
-              let library = device.newDefaultLibrary(),
+              let library = device.makeDefaultLibrary(),
               let vertexFunction = library.makeFunction(name: "pencilVertexShader"),
               let fragmentFunction = library.makeFunction(name: "pencilFragmentShader"),
               let shaft = Self.makeMesh(device: device, mesh: PencilReflectionModel.shaft),
@@ -311,7 +311,7 @@ final class PencilReflectionMetalRenderer {
         pipelineDescriptor.rasterSampleCount = Self.sampleCount
         pipelineDescriptor.depthAttachmentPixelFormat = .depth32Float
         pipelineDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-        pipelineDescriptor.colorAttachments[0].blendingEnabled = true
+        pipelineDescriptor.colorAttachments[0].isBlendingEnabled = true
         pipelineDescriptor.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
         pipelineDescriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
         pipelineDescriptor.colorAttachments[0].sourceAlphaBlendFactor = .one
@@ -323,7 +323,7 @@ final class PencilReflectionMetalRenderer {
         let depthDescriptor = MTLDepthStencilDescriptor()
         depthDescriptor.depthCompareFunction = .less
         depthDescriptor.isDepthWriteEnabled = true
-        guard let depthStencilState = try? device.makeDepthStencilState(descriptor: depthDescriptor) else {
+        guard let depthStencilState = device.makeDepthStencilState(descriptor: depthDescriptor) else {
             return nil
         }
 
@@ -372,7 +372,7 @@ final class PencilReflectionMetalRenderer {
 
     private func copy<T>(_ value: T, into buffer: MTLBuffer) {
         withUnsafeBytes(of: value) { rawBuffer in
-            buffer.contents().copyMemory(from: rawBuffer.baseAddress!, count: rawBuffer.count)
+            buffer.contents().copyMemory(from: rawBuffer.baseAddress!, byteCount: rawBuffer.count)
         }
     }
 
