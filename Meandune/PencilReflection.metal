@@ -64,25 +64,34 @@ fragment float4 pencilFragmentShader(
     );
     float3 baseColor;
     if (input.modelPosition.z < -74.48) {
-        baseColor = float3(0.8796, 0.8879, 0.9131);
+        // The tip is only slightly darker than the warm off-white shaft.
+        baseColor = float3(0.81, 0.80, 0.77);
     } else {
-        baseColor = float3(0.9131, 0.9216, 0.9387);
+        baseColor = float3(0.86, 0.85, 0.82);
     }
 
-    // Neutral omnidirectional studio light: no cast shadow, light-source
-    // blob or specular highlight, but enough normal variation to keep the
-    // Pencil's texture readable instead of flattening it to white.
+    // Weak, slightly warm ambient room light. There is no directional
+    // self-shadow, light-source blob or specular highlight; normal variation
+    // keeps the surface texture visible without flattening it to white.
     float facing = saturate(dot(normal, viewDirection));
     float hemisphere = saturate(normal.y * 0.5 + 0.5);
-    float light = 0.50 + 0.30 * facing + 0.20 * hemisphere;
-    float3 color = baseColor * light;
+    float3 warmLight = float3(1.0, 0.97, 0.91);
+    float light = 0.72 + 0.18 * facing + 0.10 * hemisphere;
+    float3 color = baseColor * warmLight * light;
+
+    // A narrow material seam between tip and shaft, not per-fragment fog.
+    float slotDistance = abs(input.modelPosition.z + 74.48);
+    float slot = 1.0 - smoothstep(0.04, 0.28, slotDistance);
+    color *= 1.0 - 0.62 * slot;
 
     // The scene pass writes unpremultiplied color and the coverage of the
     // nearest visible fragment. The final pass applies this coverage to the
     // completed image, so internal surfaces cannot show through the model.
     float fog = smoothstep(settings.x, settings.y, input.worldPosition.z);
     float alpha = settings.z * (1.0 - fog);
-    return float4(color, alpha);
+    // Match the CPU rasterizer's linear-light to display gamma conversion.
+    float3 displayColor = sqrt(saturate(color));
+    return float4(displayColor, alpha);
 }
 
 struct PencilPostOut {

@@ -512,7 +512,7 @@ struct FloatingWindowHost: View {
 }
 
 struct LiquidGlassCloseButton: View {
-    private static let buttonSize: CGFloat = 52
+    private static let buttonSize: CGFloat = 64
 
     @Environment(\.colorScheme) private var colorScheme
     @StateObject private var interactionTarget = ToolbarInteractionTarget(
@@ -525,7 +525,7 @@ struct LiquidGlassCloseButton: View {
 
     private var closeIcon: some View {
         Image(systemName: "xmark")
-            .font(.system(size: 17, weight: .medium))
+            .font(.system(size: 19, weight: .medium))
     }
 
     @ViewBuilder
@@ -644,7 +644,7 @@ struct FloatingWindow: View {
                     .font(AppTypography.floatingWindowTitleFont(size: 16, emphasized: false))
                     .foregroundStyle(ToolbarColors.icon(for: colorScheme))
                     .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.horizontal, 52)
+                    .padding(.horizontal, 76)
                     .padding(.top, 18)
                 if let content = configuration.content {
                     content

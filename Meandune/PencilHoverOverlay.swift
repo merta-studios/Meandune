@@ -341,13 +341,14 @@ struct PencilHoverOverlay: View {
             }
             ZStack {
                 if let pose {
-                    // UIKit's hover azimuth is opposite to the model's hover
-                    // direction. Contact input already matches the model and
-                    // must remain untouched.
+                    // Version 15 still left hover a quarter-turn too far
+                    // left. Rotate that hover-only pose one quarter-turn
+                    // clockwise; this is raw azimuth - π/2 modulo 2π.
+                    // Contact input already matches the model and stays untouched.
                     let reflectionPose = state.isTouching ? pose : PencilHoverPoseData(
                         location: pose.location,
                         altitude: pose.altitude,
-                        azimuth: pose.azimuth + .pi,
+                        azimuth: pose.azimuth - .pi / 2,
                         hoverDistance: pose.hoverDistance,
                         roll: pose.roll
                     )

@@ -267,13 +267,17 @@ struct ContentArea: View {
         GeometryReader { proxy in
             ZStack {
                 Color.clear
+                    .allowsHitTesting(false)
                 ToolbarView(systemInsets: toolbarInsets)
+                    .zIndex(2000)
                 FloatingWindowHost(contentState: state)
+                    .zIndex(3000)
                 PencilHoverOverlay(contentState: state)
                     .zIndex(4000)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
+            // The host is full-window now. Clipping is left to the root window,
+            // so floating controls can pass above a sidebar or the top bar.
             .background(
                 ContentFrameObserver { frame in
                     if state.frameInWindow != frame {
@@ -310,25 +314,39 @@ struct ContentView: View {
                 for: size.height,
                 systemInsets: insets
             )
-            // The content frame already starts below the top bar and ends
-            // above the bottom safe area. Only horizontal insets remain.
-            let contentInsets = UIEdgeInsets(
-                top: 0,
+            // The floating host uses the full window. The top inset preserves
+            // the existing content-area docking geometry while allowing the
+            // toolbar and Pencil overlay to travel over other app layers.
+            let toolbarInsets = UIEdgeInsets(
+                top: contentTop,
                 left: insets.left,
-                bottom: 0,
+                bottom: insets.bottom,
                 right: insets.right
             )
 
             ZStack(alignment: .topLeading) {
+                // A neutral base prevents a transparent bottom safe area from
+                // becoming a black or grouped-gray strip. It is behind every
+                // floating control, never an overlay above them.
+                Color(.systemBackground)
+                    .frame(width: size.width, height: size.height)
+                    .allowsHitTesting(false)
+                // Only the canvas receives the grouped background. There is no
+                // separate bottom-bar view above the floating controls.
                 Color(.systemGroupedBackground)
+                    .frame(width: size.width, height: contentHeight)
+                    .offset(y: contentTop)
+                    .allowsHitTesting(false)
+                    .zIndex(1)
                 AppTopBar()
                     .frame(
                         width: size.width,
                         height: insets.top + AppTopBarLayout.height
                     )
-                ContentArea(state: contentState, toolbarInsets: contentInsets)
-                    .frame(width: size.width, height: contentHeight)
-                    .offset(y: contentTop)
+                    .zIndex(2000)
+                ContentArea(state: contentState, toolbarInsets: toolbarInsets)
+                    .frame(width: size.width, height: size.height)
+                    .zIndex(3000)
             }
             .frame(width: size.width, height: size.height)
             .background(

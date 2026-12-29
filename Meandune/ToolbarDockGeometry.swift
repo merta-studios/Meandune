@@ -96,15 +96,19 @@ enum ToolbarDockGeometry {
     /// inside even for an extreme portrait or landscape container.
     static func triangleVertices(
         in container: CGSize,
-        side: ToolbarDockSide
+        side: ToolbarDockSide,
+        safeAreaInsets: UIEdgeInsets = .zero
     ) -> [CGPoint] {
         let width = max(0, container.width)
         let height = max(0, container.height)
-        let base = min(width, height)
-        guard width > 0, height > 0, base > 0 else { return [] }
+        let dockingTop = safeAreaInsets.top
+        let dockingBottom = max(dockingTop, height - safeAreaInsets.bottom)
+        let dockingHeight = max(0, dockingBottom - dockingTop)
+        let base = min(width, dockingHeight)
+        guard width > 0, dockingHeight > 0, base > 0 else { return [] }
         let halfBase = base / 2
         let centerX = width / 2
-        let centerY = height / 2
+        let centerY = dockingTop + dockingHeight / 2
         switch side {
         case .leading:
             return [
@@ -119,7 +123,8 @@ enum ToolbarDockGeometry {
                 CGPoint(x: width - halfBase, y: centerY)
             ]
         case .top:
-            let top = min(topBarTriangleInset, max(0, height - halfBase))
+            let contentTop = dockingTop + topBarTriangleInset
+            let top = min(contentTop, max(dockingTop, dockingBottom - halfBase))
             return [
                 CGPoint(x: centerX - halfBase, y: top),
                 CGPoint(x: centerX + halfBase, y: top),
@@ -127,9 +132,9 @@ enum ToolbarDockGeometry {
             ]
         case .bottom:
             return [
-                CGPoint(x: centerX - halfBase, y: height),
-                CGPoint(x: centerX + halfBase, y: height),
-                CGPoint(x: centerX, y: height - halfBase)
+                CGPoint(x: centerX - halfBase, y: dockingBottom),
+                CGPoint(x: centerX + halfBase, y: dockingBottom),
+                CGPoint(x: centerX, y: dockingBottom - halfBase)
             ]
         }
     }
@@ -137,13 +142,18 @@ enum ToolbarDockGeometry {
     static func triangleContains(
         _ point: CGPoint,
         in container: CGSize,
-        side: ToolbarDockSide
+        side: ToolbarDockSide,
+        safeAreaInsets: UIEdgeInsets = .zero
     ) -> Bool {
         guard container.width > 0, container.height > 0,
               point.x.isFinite, point.y.isFinite,
               point.x >= 0, point.x <= container.width,
               point.y >= 0, point.y <= container.height else { return false }
-        let vertices = triangleVertices(in: container, side: side)
+        let vertices = triangleVertices(
+            in: container,
+            side: side,
+            safeAreaInsets: safeAreaInsets
+        )
         guard vertices.count == 3 else { return false }
 
         func cross(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint) -> CGFloat {
@@ -160,13 +170,14 @@ enum ToolbarDockGeometry {
     static func distanceToEdge(
         _ point: CGPoint,
         side: ToolbarDockSide,
-        in container: CGSize
+        in container: CGSize,
+        safeAreaInsets: UIEdgeInsets = .zero
     ) -> CGFloat {
         switch side {
         case .leading: return max(0, point.x)
         case .trailing: return max(0, container.width - point.x)
-        case .top: return max(0, point.y - topBarTriangleInset)
-        case .bottom: return max(0, container.height - point.y)
+        case .top: return max(0, point.y - safeAreaInsets.top - topBarTriangleInset)
+        case .bottom: return max(0, container.height - safeAreaInsets.bottom - point.y)
         }
     }
 
@@ -175,21 +186,23 @@ enum ToolbarDockGeometry {
     static func dockSide(
         for point: CGPoint,
         in container: CGSize,
-        preferredSide: ToolbarDockSide? = nil
+        preferredSide: ToolbarDockSide? = nil,
+        safeAreaInsets: UIEdgeInsets = .zero
     ) -> ToolbarDockSide {
         guard container.width > 0, container.height > 0,
               point.x.isFinite, point.y.isFinite else {
             return preferredSide ?? .top
         }
         let containing = ToolbarDockSide.allCases.filter {
-            triangleContains(point, in: container, side: $0)
+            triangleContains(point, in: container, side: $0, safeAreaInsets: safeAreaInsets)
         }
         let candidates = containing.isEmpty ? ToolbarDockSide.allCases : containing
         return bestSide(
             among: candidates,
             for: point,
             in: container,
-            preferredSide: preferredSide
+            preferredSide: preferredSide,
+            safeAreaInsets: safeAreaInsets
         ) ?? preferredSide ?? .top
     }
 
@@ -197,12 +210,17 @@ enum ToolbarDockGeometry {
         among sides: [ToolbarDockSide],
         for point: CGPoint,
         in container: CGSize,
-        preferredSide: ToolbarDockSide?
+        preferredSide: ToolbarDockSide?,
+        safeAreaInsets: UIEdgeInsets
     ) -> ToolbarDockSide? {
         guard !sides.isEmpty else { return nil }
         return sides.min { first, second in
-            let firstDistance = distanceToEdge(point, side: first, in: container)
-            let secondDistance = distanceToEdge(point, side: second, in: container)
+            let firstDistance = distanceToEdge(
+                point, side: first, in: container, safeAreaInsets: safeAreaInsets
+            )
+            let secondDistance = distanceToEdge(
+                point, side: second, in: container, safeAreaInsets: safeAreaInsets
+            )
             if abs(firstDistance - secondDistance) > 0.001 {
                 return firstDistance < secondDistance
             }
@@ -223,10 +241,22 @@ enum ToolbarDockGeometry {
         dock: ToolbarDockSide?,
         in container: CGSize
     ) -> CGSize {
+        // The scrollable content has the same end padding as the ScrollView
+        // content in ToolbarView. Include it here so the pure geometry and the
+        // UIKit-probed gripper position agree at both scroll ends.
+        let horizontalPadding = visibleSize.width < ToolbarLayout.naturalWidth - 0.5
+            ? ToolbarLayout.edgeMargin
+            : 0
+        let verticalPadding = visibleSize.height < ToolbarLayout.naturalHeight - 0.5
+            ? ToolbarLayout.edgeMargin
+            : 0
         let localX = ToolbarLayout.outerPadding
             + ToolbarLayout.gripperPadding
             + ToolbarLayout.gripperWidth / 2
-        let localY = ToolbarLayout.outerPadding + ToolbarLayout.sectionHeight / 2
+            + horizontalPadding
+        let localY = ToolbarLayout.outerPadding
+            + ToolbarLayout.sectionHeight / 2
+            + verticalPadding
         let offset = CGSize(
             width: localX - visibleSize.width / 2,
             height: localY - visibleSize.height / 2
@@ -319,7 +349,8 @@ enum ToolbarDockGeometry {
     static func dockSide(
         forGripperPoints points: [CGPoint],
         in container: CGSize,
-        preferredSide: ToolbarDockSide? = nil
+        preferredSide: ToolbarDockSide? = nil,
+        safeAreaInsets: UIEdgeInsets = .zero
     ) -> ToolbarDockSide {
         guard !points.isEmpty, container.width > 0, container.height > 0 else {
             return preferredSide ?? .top
@@ -334,9 +365,13 @@ enum ToolbarDockGeometry {
         var best: (side: ToolbarDockSide, count: Int, distance: CGFloat)?
         for side in ToolbarDockSide.allCases {
             let count = finitePoints.filter {
-                triangleContains($0, in: container, side: side)
+                triangleContains(
+                    $0, in: container, side: side, safeAreaInsets: safeAreaInsets
+                )
             }.count
-            let distance = distanceToEdge(centroid, side: side, in: container)
+            let distance = distanceToEdge(
+                centroid, side: side, in: container, safeAreaInsets: safeAreaInsets
+            )
             let candidate = (side: side, count: count, distance: distance)
             if best == nil {
                 best = candidate
@@ -358,7 +393,12 @@ enum ToolbarDockGeometry {
             if better { best = candidate }
         }
         if let best, best.count > 0 { return best.side }
-        return dockSide(for: centroid, in: container, preferredSide: preferredSide)
+        return dockSide(
+            for: centroid,
+            in: container,
+            preferredSide: preferredSide,
+            safeAreaInsets: safeAreaInsets
+        )
     }
 
     private static func horizontalRange(

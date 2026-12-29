@@ -36,7 +36,12 @@ final class MeanduneSceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
         let window = SingleInputWindow(windowScene: windowScene)
         window.isMultipleTouchEnabled = false
-        window.rootViewController = UIHostingController(rootView: ContentView())
+        // Do not let the window's grouped-background default paint a gray
+        // strip over the floating controls at the bottom safe area.
+        window.backgroundColor = .clear
+        let hostingController = UIHostingController(rootView: ContentView())
+        hostingController.view.backgroundColor = .clear
+        window.rootViewController = hostingController
         let hoverController = PencilHoverController(state: .shared)
         hoverController.attach(to: window)
         pencilHoverController = hoverController

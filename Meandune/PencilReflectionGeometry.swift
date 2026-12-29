@@ -208,17 +208,26 @@ enum PencilReflectionTransform {
     }
 
     /// Build a stable orthonormal basis without searching for a heading. The
-    /// model's flat side is local -x; project screen-up onto the plane normal
-    /// to the pencil and negate it for local +x. This keeps -x toward screen-up
-    /// without the quadrant-dependent 180-degree flips of a heading search.
+    /// model's flat side is local -x. Project screen-up onto the plane normal
+    /// to the pencil and negate it for local +x, keeping -x toward screen-up.
+    /// If that normal points away from the camera, tilt it toward the eye so
+    /// the flat face remains visible instead of showing only the round back.
     private static func modelXAxis(for axis: SIMD3<Float>) -> SIMD3<Float> {
         let screenUp = SIMD3<Float>(x: 0, y: 1, z: 0)
+        let towardEye = SIMD3<Float>(x: 0, y: 0, z: -1)
         var flatUp = screenUp - simd_dot(screenUp, axis) * axis
+        let eyeFlat = towardEye - simd_dot(towardEye, axis) * axis
         if simd_length(flatUp) < 0.0001 {
-            // The pencil axis itself is screen-vertical. Use the viewing
-            // direction as a deterministic fallback instead of flipping basis.
-            let viewUp = SIMD3<Float>(x: 0, y: 0, z: 1)
-            flatUp = viewUp - simd_dot(viewUp, axis) * axis
+            // A screen-vertical pencil has no screen-up projection. Face the
+            // flat side toward the eye deterministically in this singular case.
+            flatUp = eyeFlat
+        }
+        if flatUp.z > 0.0001, simd_length(eyeFlat) > 0.0001 {
+            let blended = normalized(flatUp + normalized(eyeFlat))
+            flatUp = blended.z <= 0 ? blended : normalized(eyeFlat)
+        }
+        guard simd_length(flatUp) > 0.0001 else {
+            return SIMD3<Float>(x: -1, y: 0, z: 0)
         }
         return normalized(-flatUp)
     }
@@ -333,10 +342,12 @@ enum PencilReflectionTransform {
     }
 
     private static func baseColor(for modelPosition: SIMD3<Float>, isTip: Bool) -> SIMD3<Float> {
+        // The tip is only about six percent darker than the shaft. Both start
+        // from a warm off-white rather than a flat, cool white.
         if isTip || modelPosition.z < -74.48 {
-            return SIMD3<Float>(x: 0.8796, y: 0.8879, z: 0.9131)
+            return SIMD3<Float>(x: 0.81, y: 0.80, z: 0.77)
         }
-        return SIMD3<Float>(x: 0.9131, y: 0.9216, z: 0.9387)
+        return SIMD3<Float>(x: 0.86, y: 0.85, z: 0.82)
     }
 
     /// Linear-light shader calculation from section 7 of the guide. The text
@@ -365,10 +376,16 @@ enum PencilReflectionTransform {
         let viewDirection = normalized(eye - worldPosition)
         let facing = clamp(simd_dot(worldNormal, viewDirection), lower: 0, upper: 1)
         let hemisphere = clamp(worldNormal.y * 0.5 + 0.5, lower: 0, upper: 1)
-        // Match the Metal shader's neutral, shadow-free studio lighting. The
-        // normal variation preserves the model's texture without a light blob.
-        let light = 0.50 + 0.30 * facing + 0.20 * hemisphere
-        return baseColor(for: modelPosition, isTip: isTip) * light
+        // A weak, slightly warm room-light approximation. Normal variation
+        // keeps the texture readable without a directional shadow or a light
+        // source blob. The narrow seam is material shading, not distance fog.
+        let warmLight = SIMD3<Float>(x: 1.0, y: 0.97, z: 0.91)
+        let light = 0.72 + 0.18 * facing + 0.10 * hemisphere
+        var color = baseColor(for: modelPosition, isTip: isTip) * warmLight * light
+        let slotDistance = abs(modelPosition.z + 74.48)
+        let slot = 1 - smoothstep(0.04, 0.28, slotDistance)
+        color *= 1 - 0.62 * slot
+        return color
     }
 }
 
@@ -432,38 +449,51 @@ struct PencilReflectionSmoothingState {
     mutating func step(
         to pose: PencilHoverPoseData,
         dt: Float,
-        softness: Float
+        softness: Float,
+        isTouching: Bool = false
     ) -> PencilHoverPoseData {
+        // Hover gets a shorter sensor/filter delay. The touching branch keeps
+        // the previously approved contact response values verbatim.
+        let locationPatience: Float = isTouching ? 0.015 : 0.004
+        let heightPatience: Float = isTouching ? 0.08 : 0.025
+        let leanPatience: Float = isTouching ? 0.08 : 0.025
+        let rollPatience: Float = isTouching ? 0.08 : 0.025
         let x = locationX.step(
             to: Float(pose.location.x), dt: dt, calm: 0.2, slack: 0.7,
-            patience: 0.015, softness: softness
+            patience: locationPatience, softness: softness
         )
         let y = locationY.step(
             to: Float(pose.location.y), dt: dt, calm: 0.2, slack: 0.7,
-            patience: 0.015, softness: softness
+            patience: locationPatience, softness: softness
         )
         let h = height.step(
             to: Float(pose.hoverDistance) * 20, dt: dt, calm: 0.15, slack: 1.2,
-            patience: 0.08, softness: softness
+            patience: heightPatience, softness: softness
         )
         let oldLeanLength = sqrt(leanX.value * leanX.value + leanY.value * leanY.value)
         let targetLeanLength = cos(Float(pose.altitude))
         let nearPerpendicular = oldLeanLength < sin(7 * Float.pi / 180)
         let movingTowardPerpendicular = targetLeanLength < oldLeanLength
-        let leanRate: Float = nearPerpendicular && movingTowardPerpendicular ? 0.06 : 3
+        let leanRate: Float
+        if nearPerpendicular && movingTowardPerpendicular {
+            leanRate = 0.06
+        } else {
+            leanRate = isTouching ? 3 : 12
+        }
         let lx = leanX.step(
             to: cos(Float(pose.altitude)) * cos(Float(pose.azimuth)), dt: dt,
-            calm: 0.15, slack: 0.032, patience: 0.08,
+            calm: 0.15, slack: 0.032, patience: leanPatience,
             softness: softness, maximumRate: leanRate
         )
         let ly = leanY.step(
             to: -cos(Float(pose.altitude)) * sin(Float(pose.azimuth)), dt: dt,
-            calm: 0.15, slack: 0.032, patience: 0.08,
+            calm: 0.15, slack: 0.032, patience: leanPatience,
             softness: softness, maximumRate: leanRate
         )
         let smoothedRoll = roll.step(
             to: Float(pose.roll), dt: dt, calm: 0.15, slack: 0.08,
-            patience: 0.08, softness: softness, maximumRate: 12
+            patience: rollPatience, softness: softness,
+            maximumRate: isTouching ? 12 : 24
         )
         let leanLength = min(sqrt(lx * lx + ly * ly), 0.999)
         let altitude = atan2(sqrt(max(0, 1 - leanLength * leanLength)), leanLength)
@@ -490,7 +520,7 @@ final class PencilReflectionView: UIView {
         didSet {
             // Hover follows quick movements a little more closely; contact
             // keeps its existing, already correct response.
-            softness = Float(isTouching ? 0.15 : 0.75) * 0.001
+            softness = Float(isTouching ? 0.15 : 0.25) * 0.001
             guard oldValue != isTouching, let pose else { return }
             // Restart the filter at the hover/contact boundary so the contact
             // pose starts cleanly without carrying an old session through a click.
@@ -508,7 +538,7 @@ final class PencilReflectionView: UIView {
     private var metalView: MTKView?
     private var metalRenderer: PencilReflectionMetalRenderer?
     private var previousTimestamp: CFTimeInterval = 0
-    private var softness: Float = 0.001
+    private var softness: Float = 0.00025
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -654,7 +684,12 @@ final class PencilReflectionView: UIView {
             smoothing = PencilReflectionSmoothingState(targetPose)
         }
         if var state = smoothing {
-            displayedPose = state.step(to: targetPose, dt: deltaTime, softness: softness)
+            displayedPose = state.step(
+                to: targetPose,
+                dt: deltaTime,
+                softness: softness,
+                isTouching: isTouching
+            )
             smoothing = state
         }
         requestRender()
