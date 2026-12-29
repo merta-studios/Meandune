@@ -21,7 +21,7 @@ jobs:
     name: Ad-hoc-signierte Beta-IPA für Sideloadly
     # Xcode 26 is available on the Intel pool. The arm64 pool currently
     # reports capacity constraints and leaves IPA jobs queued before startup.
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 45
     env:
       APPLE_BUNDLE_ID: ${{ vars.APPLE_BUNDLE_ID || 'com.merta-studios.Meandune' }}
@@ -64,6 +64,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          set +e
           xcodebuild archive \
             -project Meandune.xcodeproj \
             -scheme Meandune \
@@ -77,7 +78,24 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
             PROVISIONING_PROFILE_SPECIFIER="" \
-            PRODUCT_BUNDLE_IDENTIFIER="$APPLE_BUNDLE_ID"
+            PRODUCT_BUNDLE_IDENTIFIER="$APPLE_BUNDLE_ID" > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+          status=$?
+          set -e
+          if (( status != 0 )); then
+            python3 - "$RUNNER_TEMP/xcodebuild.log" <<'PYDIAG'
+          import sys
+          from pathlib import Path
+          lines = Path(sys.argv[1]).read_text(errors="replace").splitlines()
+          selected = [line for line in lines if "error:" in line]
+          if not selected:
+              selected = lines[-30:]
+          for line in selected[:45]:
+              line = line.replace("%", "%25").replace("\r", "%0D")
+              print(f"::error title=Xcode archive::{line}")
+          PYDIAG
+            tail -n 80 "$RUNNER_TEMP/xcodebuild.log"
+            exit "$status"
+          fi
 
       - name: Ad-hoc signieren und IPA für Sideloadly packen
         shell: bash
