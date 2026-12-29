@@ -1699,7 +1699,7 @@ struct ToolbarInteractionProbe: UIViewRepresentable {
 
 struct ToolbarButton<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.toolbarContentRotation) private var contentRotation
+    @Environment(\.toolbarContentRotation) private var contentRotation: Angle
 
     let content: Content
     let accessibilityLabel: String
@@ -2128,7 +2128,7 @@ struct GripperView: View {
     let onHoverChanged: (Bool) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.toolbarContentRotation) private var contentRotation
+    @Environment(\.toolbarContentRotation) private var contentRotation: Angle
 
     var body: some View {
         let dotColor = ToolbarColors.icon(for: colorScheme)

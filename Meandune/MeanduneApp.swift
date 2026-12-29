@@ -282,6 +282,15 @@ final class SingleInputWindow: UIWindow {
         }
 
         if rejectEvent {
+            // A mixed event can contain the end of the admitted Pencil touch
+            // alongside a blocked second touch. Clear its pose even though the
+            // complete event is not delivered to UIKit.
+            for touch in touches
+            where touch.type == .pencil
+                && (touch.phase == .ended || touch.phase == .cancelled)
+                && SingleInputGate.shared.isAdmitted(touch) {
+                PencilHoverOverlayState.shared.updateTouch(touch, in: self)
+            }
             // Ended/cancelled touches still need local cleanup even though the
             // event itself was not delivered to UIKit.
             finishEndedTouches(touches)
