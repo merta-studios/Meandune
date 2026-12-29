@@ -1,6 +1,5 @@
 import XCTest
 import UIKit
-import SceneKit
 import simd
 @testable import Meandune
 
@@ -79,7 +78,6 @@ final class MeanduneGeometryTests: XCTestCase {
         XCTAssertEqual(ToolbarLayout.gripperDotCount, 6)
         XCTAssertEqual(ToolbarLayout.gripperWidth, 40)
         XCTAssertEqual(ToolbarLayout.sectionHeight, 96)
-        XCTAssertGreaterThan(ToolbarLayout.gripperDotHorizontalOffset, 0)
 
         let sectionOrigin = CGPoint(
             x: ToolbarLayout.outerPadding + ToolbarLayout.gripperPadding,
@@ -215,131 +213,6 @@ final class MeanduneGeometryTests: XCTestCase {
         ))
     }
 
-    func testPencilMeshesHaveCompleteValidGeometry() {
-        let tip = PencilModelGeometry.tip()
-        let shaft = PencilModelGeometry.shaft()
-        XCTAssertEqual(tip.vertices.count, 7_520)
-        XCTAssertEqual(tip.normals.count, 7_520)
-        XCTAssertEqual(tip.textureCoordinates.count, 7_520)
-        XCTAssertEqual(tip.indices.count, 42_714)
-        XCTAssertEqual(shaft.vertices.count, 28_495)
-        XCTAssertEqual(shaft.normals.count, 28_495)
-        XCTAssertEqual(shaft.textureCoordinates.count, 28_495)
-        XCTAssertEqual(shaft.indices.count, 167_514)
-        XCTAssertEqual(PencilModelGeometry.allVertices.count, 36_015)
-
-        for mesh in [tip, shaft] {
-            XCTAssertEqual(mesh.vertices.count, mesh.normals.count)
-            XCTAssertEqual(mesh.vertices.count, mesh.textureCoordinates.count)
-            XCTAssertEqual(mesh.indices.count % 3, 0)
-            XCTAssertTrue(mesh.indices.allSatisfy { $0 < mesh.vertices.count })
-            for normal in mesh.normals {
-                let length = sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z)
-                XCTAssertEqual(length, 1, accuracy: 0.0001)
-            }
-            for point in mesh.textureCoordinates {
-                XCTAssertTrue(point.x.isFinite && point.y.isFinite)
-                XCTAssertGreaterThanOrEqual(point.x, 0)
-                XCTAssertLessThanOrEqual(point.x, 1)
-                XCTAssertGreaterThanOrEqual(point.y, 0)
-                XCTAssertLessThanOrEqual(point.y, 1)
-            }
-        }
-        XCTAssertEqual(tip.indices.count / 3 + shaft.indices.count / 3, 70_076)
-        XCTAssertNil(tip.material.textureName)
-        XCTAssertEqual(shaft.material.textureName, "apple_pencil_pro_albedo")
-        XCTAssertNotNil(shaft.texture)
-    }
-
-    func testPencilAssetUsesMillimeterScaleAndSceneKitUVOrigin() {
-        let vertices = PencilModelGeometry.allVertices
-        XCTAssertEqual(vertices.count, 36_015)
-        let maximumZ = vertices.map { $0.z }.max() ?? 0
-        XCTAssertEqual(maximumZ, 165.997997, accuracy: 0.01)
-        XCTAssertTrue(vertices.allSatisfy {
-            abs($0.x) <= 4.46 && abs($0.y) <= 4.46 && $0.z >= 0 && $0.z <= 166.01
-        })
-
-        // FBX UVs start at the bottom left. The conversion stores SceneKit's
-        // top-left coordinates, so the tip's original V=0.5 becomes V=0.5 and
-        // its original V=0 becomes V=1.
-        let tipUVs = PencilModelGeometry.tip().textureCoordinates
-        XCTAssertTrue(tipUVs.contains { abs($0.y - 1) < 0.0001 })
-        XCTAssertTrue(tipUVs.contains { abs($0.y - 0.5) < 0.0001 })
-    }
-
-    func testPencilPoseProjectionAndConvexHull() {
-        let flat = PencilHoverPoseData(
-            location: .zero,
-            altitude: 0,
-            azimuth: 0,
-            hoverDistance: 0.5,
-            roll: 1
-        )
-        let end = PencilPoseTransform.modelPoint(
-            SCNVector3(x: 0, y: 0, z: Float(PencilPoseTransform.modelLength)),
-            for: flat
-        )
-        XCTAssertEqual(end.x, 0, accuracy: 0.001)
-        XCTAssertEqual(end.y, 166, accuracy: 0.01)
-        let direction = PencilPoseTransform.shaftVector(for: flat)
-        XCTAssertEqual(direction.dx, 0, accuracy: 0.001)
-        XCTAssertEqual(direction.dy, -1, accuracy: 0.001)
-
-        let perpendicular = PencilHoverPoseData(
-            location: .zero,
-            altitude: .pi / 2,
-            azimuth: 0,
-            hoverDistance: 0,
-            roll: 0
-        )
-        let perpendicularEnd = PencilPoseTransform.modelPoint(
-            SCNVector3(x: 0, y: 0, z: 166),
-            for: perpendicular
-        )
-        XCTAssertEqual(perpendicularEnd.z, 166, accuracy: 0.01)
-
-        let hull = PencilPoseTransform.convexHull([
-            CGPoint(x: 0, y: 0),
-            CGPoint(x: 10, y: 0),
-            CGPoint(x: 10, y: 10),
-            CGPoint(x: 0, y: 10),
-            CGPoint(x: 5, y: 5)
-        ])
-        XCTAssertEqual(hull.count, 4)
-    }
-
-    func testSceneKitOrthographicProjectionMatchesDeclaredScale() {
-        let view = SCNView(frame: CGRect(
-            x: 0,
-            y: 0,
-            width: PencilPoseTransform.viewSize.width,
-            height: PencilPoseTransform.viewSize.height
-        ))
-        let scene = SCNScene()
-        let camera = SCNCamera()
-        camera.usesOrthographicProjection = true
-        camera.orthographicScale = Double(PencilPoseTransform.orthographicSize / 2)
-        let cameraNode = SCNNode()
-        cameraNode.camera = camera
-        cameraNode.position = SCNVector3(x: 0, y: 0, z: 250)
-        scene.rootNode.addChildNode(cameraNode)
-        cameraNode.look(at: SCNVector3(x: 0, y: 0, z: 0))
-        view.scene = scene
-        view.pointOfView = cameraNode
-
-        let origin = view.projectPoint(SCNVector3(x: 0, y: 0, z: 0))
-        let unit = view.projectPoint(SCNVector3(x: 1, y: 0, z: 0))
-        let dx = unit.x - origin.x
-        let dy = unit.y - origin.y
-        let projectedUnitLength = CGFloat(sqrt(dx * dx + dy * dy))
-        XCTAssertEqual(
-            projectedUnitLength,
-            PencilPoseTransform.pixelsPerUnit,
-            accuracy: 0.05
-        )
-    }
-
     func testMagneticHoverLimitsAndTopBarContentHeight() {
         let size = CGSize(width: 40, height: 40)
         XCTAssertEqual(
@@ -450,6 +323,28 @@ final class MeanduneGeometryTests: XCTestCase {
         )
     }
 
+    func testDockOrientationIsStableAcrossPortraitResize() {
+        let portrait = CGSize(width: 600, height: 1000)
+        XCTAssertTrue(ToolbarDockGeometry.shouldRotate(for: .leading, in: portrait))
+        XCTAssertEqual(
+            ToolbarDockGeometry.dockSide(for: CGPoint(x: 40, y: 500), in: portrait),
+            .leading
+        )
+        let landscape = CGSize(width: 1000, height: 600)
+        XCTAssertTrue(ToolbarDockGeometry.shouldRotate(for: .leading, in: landscape))
+        XCTAssertFalse(ToolbarDockGeometry.shouldRotate(for: .top, in: portrait))
+
+        let points = ToolbarDockGeometry.gripperPoints(
+            center: CGPoint(x: 50, y: 300),
+            rotated: false
+        )
+        XCTAssertEqual(points.count, 6)
+        XCTAssertEqual(
+            ToolbarDockGeometry.dockSide(forGripperPoints: points, in: landscape),
+            .leading
+        )
+    }
+
     func testFloatingWindowAnimationStartsSmallerAndFinishesFaster() {
         XCTAssertLessThan(FloatingWindowAnimation.duration, 0.22)
         XCTAssertLessThan(FloatingWindowAnimation.openingScale, 0.88)
@@ -467,6 +362,14 @@ final class MeanduneGeometryTests: XCTestCase {
         XCTAssertEqual(shaft.indices.count / 3, 1_456)
         XCTAssertEqual(tip.vertices.map { $0.position.z }.min() ?? 0, -83, accuracy: 0.001)
         XCTAssertEqual(shaft.vertices.map { $0.position.z }.max() ?? 0, 83, accuracy: 0.001)
+        for vertex in tip.vertices + shaft.vertices {
+            XCTAssertTrue(vertex.textureCoordinate.x.isFinite)
+            XCTAssertTrue(vertex.textureCoordinate.y.isFinite)
+            XCTAssertGreaterThanOrEqual(vertex.textureCoordinate.x, 0)
+            XCTAssertLessThanOrEqual(vertex.textureCoordinate.x, 1)
+            XCTAssertGreaterThanOrEqual(vertex.textureCoordinate.y, 0)
+            XCTAssertLessThanOrEqual(vertex.textureCoordinate.y, 1)
+        }
     }
 
     func testPencilReflectionGlassInvariantAndRollIndependence() {

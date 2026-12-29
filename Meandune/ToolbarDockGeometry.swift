@@ -15,10 +15,19 @@ struct ToolbarContentRotationKey: EnvironmentKey {
     static let defaultValue = Angle.zero
 }
 
+struct ToolbarDockSideKey: EnvironmentKey {
+    static let defaultValue: ToolbarDockSide? = nil
+}
+
 extension EnvironmentValues {
     var toolbarContentRotation: Angle {
         get { self[ToolbarContentRotationKey.self] }
         set { self[ToolbarContentRotationKey.self] = newValue }
+    }
+
+    var toolbarDockSide: ToolbarDockSide? {
+        get { self[ToolbarDockSideKey.self] }
+        set { self[ToolbarDockSideKey.self] = newValue }
     }
 }
 
@@ -35,7 +44,11 @@ enum ToolbarDockGeometry {
         for side: ToolbarDockSide?,
         in container: CGSize
     ) -> Bool {
-        guard let side, isLandscape(container) else { return false }
+        // Dock side, not the current aspect ratio, determines orientation.
+        // In particular, a portrait resize must not turn a left/right docked
+        // bar back into a horizontal bar.
+        guard let side else { return false }
+        _ = container
         return side == .leading || side == .trailing
     }
 
@@ -57,7 +70,18 @@ enum ToolbarDockGeometry {
         let layoutContainer = rotated
             ? CGSize(width: container.height, height: container.width)
             : container
-        return ToolbarLayout.visibleSize(for: layoutContainer)
+        var visible = ToolbarLayout.visibleSize(for: layoutContainer)
+        if rotated {
+            // The gripper and its two history buttons need a little more
+            // cross-section when they are placed side by side on screen.
+            let requiredHeight = ToolbarLayout.gripperSectionWidth
+                + (2 * ToolbarLayout.outerPadding)
+            visible.height = min(
+                layoutContainer.height,
+                max(visible.height, requiredHeight)
+            )
+        }
+        return visible
     }
 
     static func boundsSize(
@@ -122,14 +146,9 @@ enum ToolbarDockGeometry {
         guard container.width > 0, container.height > 0,
               point.x.isFinite, point.y.isFinite else { return .top }
 
-        // In landscape the leading/trailing triangles are the ones that request
-        // a quarter-turn. In portrait the horizontal triangles provide the
-        // corresponding top/bottom behavior. Other edges remain reachable via
-        // the nearest-edge fallback.
-        let triangleSides: [ToolbarDockSide] = isLandscape(container)
-            ? [.leading, .trailing]
-            : [.top, .bottom]
-        let containing = triangleSides.filter {
+        // All four triangles are candidates in every orientation. This keeps
+        // the same dock side stable when the app is resized or rotated.
+        let containing = ToolbarDockSide.allCases.filter {
             triangleContains(point, in: container, side: $0)
         }
         if let side = containing.min(by: {
@@ -143,6 +162,91 @@ enum ToolbarDockGeometry {
             distanceToEdge(point, side: $0, in: container)
                 < distanceToEdge(point, side: $1, in: container)
         }) ?? .top
+    }
+
+    /// Offset from the toolbar's visible-frame center to the center of the
+    /// six-dot gripper. The rotated layout uses a VStack so the history pair
+    /// can remain horizontal on screen; its gripper is centered in that VStack.
+    static func gripperOffset(
+        for visibleSize: CGSize,
+        dock: ToolbarDockSide?,
+        in container: CGSize
+    ) -> CGSize {
+        let rotated = shouldRotate(for: dock, in: container)
+        let localX = rotated
+            ? ToolbarLayout.outerPadding + ToolbarLayout.gripperSectionWidth / 2
+            : ToolbarLayout.outerPadding + ToolbarLayout.gripperPadding
+                + ToolbarLayout.gripperWidth / 2
+        let localY = ToolbarLayout.outerPadding + ToolbarLayout.sectionHeight / 2
+        let offset = CGSize(
+            width: localX - visibleSize.width / 2,
+            height: localY - visibleSize.height / 2
+        )
+        guard rotated else { return offset }
+        // SwiftUI's positive quarter-turn in a top-left coordinate system.
+        return CGSize(width: -offset.height, height: offset.width)
+    }
+
+    static func gripperCenter(
+        forToolbarCenter center: CGPoint,
+        visibleSize: CGSize,
+        dock: ToolbarDockSide?,
+        in container: CGSize
+    ) -> CGPoint {
+        let offset = gripperOffset(for: visibleSize, dock: dock, in: container)
+        return CGPoint(x: center.x + offset.width, y: center.y + offset.height)
+    }
+
+    /// The six actual dot centers, used instead of the toolbar center when a
+    /// drag crosses a docking triangle. A 2×3 grid is symmetric under a
+    /// half-turn, so either quarter-turn direction gives the same point set.
+    static func gripperPoints(
+        center: CGPoint,
+        rotated: Bool
+    ) -> [CGPoint] {
+        let columnOffset = (ToolbarLayout.gripperDotSize + 4) / 2
+        let rowOffset = ToolbarLayout.gripperDotSize + 4
+        var points: [CGPoint] = []
+        points.reserveCapacity(ToolbarLayout.gripperDotCount)
+        for row in -1...1 {
+            for column in [-1, 1] {
+                let x = CGFloat(column) * columnOffset
+                let y = CGFloat(row) * rowOffset
+                let rotatedPoint = rotated
+                    ? CGPoint(x: -y, y: x)
+                    : CGPoint(x: x, y: y)
+                points.append(CGPoint(
+                    x: center.x + rotatedPoint.x,
+                    y: center.y + rotatedPoint.y
+                ))
+            }
+        }
+        return points
+    }
+
+    /// Chooses a dock from the dot positions. If several triangles contain
+    /// dots, the side containing most dots wins; distance breaks the tie.
+    static func dockSide(
+        forGripperPoints points: [CGPoint],
+        in container: CGSize
+    ) -> ToolbarDockSide {
+        guard !points.isEmpty, container.width > 0, container.height > 0 else {
+            return .top
+        }
+        let centroid = CGPoint(
+            x: points.reduce(0) { $0 + $1.x } / CGFloat(points.count),
+            y: points.reduce(0) { $0 + $1.y } / CGFloat(points.count)
+        )
+        let scored = ToolbarDockSide.allCases.map { side -> (side: ToolbarDockSide, count: Int, distance: CGFloat) in
+            let count = points.filter { triangleContains($0, in: container, side: side) }.count
+            return (side, count, distanceToEdge(centroid, side: side, in: container))
+        }
+        let best = scored.min { first, second in
+            if first.count != second.count { return first.count > second.count }
+            return first.distance < second.distance
+        }
+        if let best, best.count > 0 { return best.side }
+        return dockSide(for: centroid, in: container)
     }
 
     private static func margins(

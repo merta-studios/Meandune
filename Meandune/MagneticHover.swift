@@ -99,6 +99,7 @@ struct MagneticHoverModifier: ViewModifier {
                 }
             )
             .offset(offset)
+            .animation(.easeOut(duration: 0.08), value: offset)
             .toolbarContinuousHover { phase in
                 guard isEnabled else {
                     if location != nil { onHoverChanged?(false) }

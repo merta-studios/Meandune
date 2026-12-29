@@ -26,21 +26,22 @@ struct AppTopBarShape: Shape {
         let radius = min(cornerRadius, rect.width / 2, rect.height / 2)
         guard radius > 0 else { return Path(rect) }
 
-        // The lower corners bow toward the inside of the bar. Keeping the
-        // controls inside the rect avoids the clipped/outward flares produced
-        // by a conventional rounded rectangle and works on every iOS version.
+        // Inverted bottom corners: the center of the bottom edge sits above
+        // the side edges, and each quadratic curve bows down into its side.
+        // This is the concave "Hohlkehle" from the design reference, not a
+        // conventional convex pill/capsule corner.
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - radius))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
         path.addQuadCurve(
-            to: CGPoint(x: rect.maxX - radius, y: rect.maxY),
-            control: CGPoint(x: rect.maxX - radius, y: rect.maxY - radius)
+            to: CGPoint(x: rect.maxX - radius, y: rect.maxY - radius),
+            control: CGPoint(x: rect.maxX, y: rect.maxY)
         )
-        path.addLine(to: CGPoint(x: rect.minX + radius, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX + radius, y: rect.maxY - radius))
         path.addQuadCurve(
-            to: CGPoint(x: rect.minX, y: rect.maxY - radius),
-            control: CGPoint(x: rect.minX + radius, y: rect.maxY - radius)
+            to: CGPoint(x: rect.minX, y: rect.maxY),
+            control: CGPoint(x: rect.minX, y: rect.maxY)
         )
         path.closeSubpath()
         return path
@@ -62,15 +63,15 @@ struct AppTopBarBottomOutlineShape: Shape {
             return line
         }
         var path = Path()
-        path.move(to: CGPoint(x: rect.minX, y: rect.maxY - radius))
+        path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
         path.addQuadCurve(
-            to: CGPoint(x: rect.minX + radius, y: rect.maxY),
-            control: CGPoint(x: rect.minX + radius, y: rect.maxY - radius)
+            to: CGPoint(x: rect.minX + radius, y: rect.maxY - radius),
+            control: CGPoint(x: rect.minX, y: rect.maxY)
         )
-        path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.maxY - radius))
         path.addQuadCurve(
-            to: CGPoint(x: rect.maxX, y: rect.maxY - radius),
-            control: CGPoint(x: rect.maxX - radius, y: rect.maxY - radius)
+            to: CGPoint(x: rect.maxX, y: rect.maxY),
+            control: CGPoint(x: rect.maxX, y: rect.maxY)
         )
         return path
     }
@@ -292,13 +293,31 @@ struct ContentView: View {
                 systemInsets: insets
             )
 
-            VStack(spacing: 0) {
-                Color.clear.frame(width: size.width, height: insets.top)
-                AppTopBar()
-                    .frame(width: size.width, height: AppTopBarLayout.height)
-                ContentArea(state: contentState)
-                    .frame(width: size.width, height: contentHeight)
-                Color.clear.frame(width: size.width, height: insets.bottom)
+            ZStack(alignment: .topLeading) {
+                VStack(spacing: 0) {
+                    Color.clear.frame(width: size.width, height: insets.top)
+                    AppTopBar()
+                        .frame(width: size.width, height: AppTopBarLayout.height)
+                    Color(.systemGroupedBackground)
+                        .frame(width: size.width, height: contentHeight)
+                    Color.clear.frame(width: size.width, height: insets.bottom)
+                }
+                .frame(width: size.width, height: size.height)
+                .zIndex(1000)
+
+                // The toolbar uses the complete window as its drag container,
+                // so it can pass above the top bar instead of being clipped to
+                // the content area below it.
+                ToolbarView()
+                    .frame(width: size.width, height: size.height)
+                    .zIndex(2000)
+
+                FloatingWindowHost(contentState: contentState)
+                    .frame(width: size.width, height: size.height)
+                    .zIndex(3000)
+                PencilHoverOverlay(contentState: contentState)
+                    .frame(width: size.width, height: size.height)
+                    .zIndex(4000)
             }
             .frame(width: size.width, height: size.height)
             .background(

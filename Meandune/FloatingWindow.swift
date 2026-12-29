@@ -432,8 +432,19 @@ enum FloatingWindowGeometry {
         guard case .generous = requested else { return requested }
         let above = anchor.minY - gap - margin
         let below = container.height - anchor.maxY - gap - margin
+        let left = anchor.minX - gap - margin
+        let right = container.width - anchor.maxX - gap - margin
+        // Prefer a vertical opening when it fits, but use the generous horizontal
+        // space beside a left/right docked toolbar instead of forcing top/bottom.
         if below >= size.height || below >= above { return .bottom }
-        return .top
+        if above >= size.height { return .top }
+        if right >= size.width || right >= left { return .trailing }
+        if left >= size.width { return .leading }
+        let vertical = below >= above ? FloatingWindowDirection.bottom : .top
+        let horizontal = right >= left ? FloatingWindowDirection.trailing : .leading
+        let verticalSpace = max(above, below)
+        let horizontalSpace = max(left, right)
+        return horizontalSpace > verticalSpace ? horizontal : vertical
     }
 
     private static func clamp(_ value: CGFloat, lower: CGFloat, upper: CGFloat) -> CGFloat {
@@ -496,6 +507,25 @@ struct FloatingWindowHost: View {
     }
 }
 
+struct LiquidGlassCloseIcon: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        // A custom cross, not an Apple/SF Symbol or the rounded placeholder.
+        Path { path in
+            path.move(to: CGPoint(x: 4, y: 4))
+            path.addLine(to: CGPoint(x: 14, y: 14))
+            path.move(to: CGPoint(x: 14, y: 4))
+            path.addLine(to: CGPoint(x: 4, y: 14))
+        }
+        .stroke(
+            ToolbarColors.icon(for: colorScheme),
+            style: StrokeStyle(lineWidth: 2, lineCap: .round)
+        )
+        .frame(width: 18, height: 18)
+    }
+}
+
 struct LiquidGlassCloseButton: View {
     @Environment(\.colorScheme) private var colorScheme
 
@@ -503,15 +533,13 @@ struct LiquidGlassCloseButton: View {
         Button {
             FloatingWindowManager.shared.dismiss()
         } label: {
-            Image("platzhalter")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 22, height: 22)
+            LiquidGlassCloseIcon()
         }
         .buttonStyle(.plain)
         .frame(width: 40, height: 40)
         .contentShape(Circle())
         .accessibilityLabel("Fenster schließen")
+        .magneticHover(maximumOffset: 4, isEnabled: true)
         .glassCloseButtonBackground(for: colorScheme)
     }
 }

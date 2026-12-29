@@ -26,7 +26,8 @@ def main() -> None:
         "Meandune/Assets.xcassets/Contents.json",
         "Meandune/Icons/Source/PlatzhalterIcon.PNG",
         "Meandune/Info.plist",
-        "Meandune/PencilPro/PencilProGeometry.bin",
+        "Meandune/PencilPro/PencilReflectionTip.bin",
+        "Meandune/PencilPro/PencilReflectionShaft.bin",
         "Meandune/PencilPro/apple_pencil_pro_albedo.png",
         "Meandune.xcodeproj/project.pbxproj",
         "Meandune.xcodeproj/xcshareddata/xcschemes/Meandune.xcscheme",
@@ -54,12 +55,17 @@ def main() -> None:
     for filename in ("MeanduneApp.swift", "ContentView.swift", "ToolbarView.swift"):
         require(f"path = {filename};" in project, f"{filename} ist nicht im Xcode-Projekt referenziert.")
     require("path = Assets.xcassets;" in project, "Der Asset-Katalog ist nicht im Xcode-Projekt referenziert.")
-    for filename in ("PencilProGeometry.bin", "apple_pencil_pro_albedo.png"):
+    for filename in (
+        "PencilReflectionTip.bin",
+        "PencilReflectionShaft.bin",
+        "apple_pencil_pro_albedo.png",
+    ):
         require(f"path = {filename};" in project, f"{filename} ist nicht im Xcode-Projekt referenziert.")
         require(f"{filename} in Resources" in project, f"{filename} fehlt in den App-Ressourcen.")
 
-    geometry = (ROOT / "Meandune/PencilPro/PencilProGeometry.bin").read_bytes()
-    require(geometry.startswith(b"MDPGEOM1"), "PencilProGeometry.bin hat einen ungültigen Header.")
+    for filename in ("PencilReflectionTip.bin", "PencilReflectionShaft.bin"):
+        geometry = (ROOT / "Meandune/PencilPro" / filename).read_bytes()
+        require(geometry.startswith(b"PNC3"), f"{filename} hat einen ungültigen PNC3-Header.")
     texture = (ROOT / "Meandune/PencilPro/apple_pencil_pro_albedo.png").read_bytes()
     require(texture.startswith(b"\x89PNG\r\n\x1a\n"), "Die Pencil-Albedo-Textur ist kein PNG.")
 
@@ -80,6 +86,17 @@ def main() -> None:
         encoding="utf-8"
     )
     require('BlueprintName = "Meandune"' in scheme, "Das gemeinsame Scheme ist unvollständig.")
+
+    rasterizer = (ROOT / "Meandune/PencilReflectionRasterizer.swift").read_text(encoding="utf-8")
+    require(
+        "path = PencilReflectionRasterizer.swift;" in project
+        and "PencilReflectionRasterizer.swift in Sources" in project,
+        "Der PNC3-Rasterizer fehlt im Xcode-App-Target.",
+    )
+    require(
+        "import CoreGraphics" in rasterizer or "import UIKit" in rasterizer,
+        "Der PNC3-Rasterizer benötigt Core Graphics.",
+    )
 
     print("Repository-Struktur, Info.plist und Xcode-Referenzen sind in Ordnung.")
 

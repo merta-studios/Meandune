@@ -4,13 +4,13 @@ import UIKit
 import QuartzCore
 import simd
 
-/// The original, centered millimeter model used by BESCHREIBUNG_Schatten.md.
-/// The two PNC2 resources were generated from the supplied Apple Pencil Pro
-/// FBX; unlike the high-resolution display mesh, these are the exact low-poly
-/// reflection meshes described by the document.
+/// The centered millimeter Pencil Pro model. PNC3 stores position, normal and
+/// UV per vertex; the UVs were transferred from the supplied high-resolution
+/// FBX so the single large renderer can use the original albedo texture.
 struct PencilReflectionVertex {
     let position: SIMD3<Float>
     let normal: SIMD3<Float>
+    let textureCoordinate: SIMD2<Float>
 }
 
 struct PencilReflectionMesh {
@@ -25,7 +25,7 @@ enum PencilReflectionModel {
         var offset = 0
 
         mutating func readUInt16() -> UInt16 {
-            precondition(offset + 2 <= data.count, "Truncated PNC2 asset")
+            precondition(offset + 2 <= data.count, "Truncated PNC3 asset")
             let value = UInt16(data[offset]) | (UInt16(data[offset + 1]) << 8)
             offset += 2
             return value
@@ -49,8 +49,14 @@ enum PencilReflectionModel {
             return SIMD3<Float>(x: x, y: y, z: z)
         }
 
+        mutating func readTextureCoordinate() -> SIMD2<Float> {
+            let u = readFloat()
+            let v = readFloat()
+            return SIMD2<Float>(x: u, y: v)
+        }
+
         mutating func readMagic() -> Bool {
-            let magic = Array("PNC2".utf8)
+            let magic = Array("PNC3".utf8)
             guard offset + magic.count <= data.count else { return false }
             for (index, byte) in magic.enumerated() where data[offset + index] != byte {
                 return false
@@ -63,17 +69,23 @@ enum PencilReflectionModel {
             let vertexCount = Int(readUInt16())
             let indexCount = Int(readUInt16())
             guard vertexCount > 0, indexCount > 0, indexCount % 3 == 0 else {
-                fatalError("Invalid PNC2 mesh counts")
+                fatalError("Invalid PNC3 mesh counts")
             }
-            guard vertexCount <= data.count / 24, indexCount <= data.count / 2 else {
-                fatalError("Invalid PNC2 asset size")
+            // Position (3), normal (3), and UV (2), all Float32.
+            guard vertexCount <= data.count / 32, indexCount <= data.count / 2 else {
+                fatalError("Invalid PNC3 asset size")
             }
             var vertices: [PencilReflectionVertex] = []
             vertices.reserveCapacity(vertexCount)
             for _ in 0..<vertexCount {
                 let position = readVector()
                 let normal = readVector()
-                vertices.append(PencilReflectionVertex(position: position, normal: normal))
+                let textureCoordinate = readTextureCoordinate()
+                vertices.append(PencilReflectionVertex(
+                    position: position,
+                    normal: normal,
+                    textureCoordinate: textureCoordinate
+                ))
             }
             var indices: [UInt16] = []
             indices.reserveCapacity(indexCount)
@@ -81,7 +93,7 @@ enum PencilReflectionModel {
                 indices.append(readUInt16())
             }
             guard indices.allSatisfy({ Int($0) < vertexCount }) else {
-                fatalError("PNC2 index is out of range")
+                fatalError("PNC3 index is out of range")
             }
             return PencilReflectionMesh(vertices: vertices, indices: indices, isTip: isTip)
         }
@@ -101,7 +113,7 @@ enum PencilReflectionModel {
         }
         var reader = Reader(data: data)
         guard reader.readMagic() else {
-            fatalError("Invalid \(name).bin header")
+                fatalError("Invalid \(name).bin header (expected PNC3)")
         }
         let mesh = reader.readMesh(isTip: isTip)
         guard reader.isAtEnd else {
@@ -170,7 +182,8 @@ enum PencilReflectionTransform {
         for pose: PencilHoverPoseData,
         viewSize: CGSize,
         nativeScale: CGFloat,
-        pixelSize: CGSize
+        pixelSize: CGSize,
+        touching: Bool = false
     ) -> PencilReflectionSample {
         let mmPerPoint = millimetersPerPoint(
             nativeScale: nativeScale,
@@ -181,12 +194,16 @@ enum PencilReflectionTransform {
         let centeredY = (viewSize.height / 2 - pose.location.y) * mmPerPoint
         let altitude = min(max(Float(pose.altitude), 0), Float.pi / 2)
         let azimuth = pose.azimuth.isFinite ? Float(pose.azimuth) : 0
+        // UIHoverGestureRecognizer and UITouch use different zero references
+        // for the Pro's azimuth on the supported systems. Correct hover only;
+        // contact keeps the touch convention and never receives this offset.
+        let modelAzimuth = touching ? azimuth : azimuth - Float.pi / 2
         // UIKit altitude is measured from the screen plane. lean.length is
         // sin(90° - altitude), hence cos(altitude), and is zero perpendicular.
         let leanLength = cos(altitude)
         var lean = SIMD3<Float>(
-            x: leanLength * cos(azimuth),
-            y: -leanLength * sin(azimuth),
+            x: leanLength * cos(modelAzimuth),
+            y: -leanLength * sin(modelAzimuth),
             z: 0
         )
         let leanLengthSquared = lean.x * lean.x + lean.y * lean.y
@@ -523,12 +540,26 @@ final class PencilReflectionView: UIView {
     }
 
     var isTouching: Bool = false {
-        didSet { softness = Float(isTouching ? 0.15 : 1) * 0.001 }
+        didSet {
+            softness = Float(isTouching ? 0.15 : 1) * 0.001
+            guard oldValue != isTouching else { return }
+            // Hover and contact deliberately use different azimuth conventions
+            // on iOS. Reset the filter at that boundary rather than letting a
+            // 90-degree correction leak into a clicking gesture.
+            if let pose {
+                smoothing = PencilReflectionSmoothingState(pose)
+                displayedPose = pose
+                previousTimestamp = 0
+                setNeedsDisplay()
+            }
+        }
     }
 
     private var displayedPose: PencilHoverPoseData?
     private var smoothing: PencilReflectionSmoothingState?
     private var displayLink: CADisplayLink?
+    private let rasterizer = PencilReflectionRasterizer()
+    private let texture = PencilReflectionTexture()
     private var previousTimestamp: CFTimeInterval = 0
     // The guide's default smoothing=0 maps to softness=0.001.
     private var softness: Float = 0.001
@@ -661,7 +692,8 @@ final class PencilReflectionView: UIView {
             for: pose,
             viewSize: bounds.size,
             nativeScale: screen.nativeScale,
-            pixelSize: screen.nativeBounds.size
+            pixelSize: screen.nativeBounds.size,
+            touching: isTouching
         )
         let world = PencilReflectionTransform.worldFromModel(for: sample)
         let projection = PencilReflectionTransform.projection(
@@ -674,64 +706,17 @@ final class PencilReflectionView: UIView {
         context.clear(rect)
         context.saveGState()
         context.setBlendMode(.normal)
-        context.setShouldAntialias(true)
-
-        for mesh in PencilReflectionModel.backToFrontMeshes {
-            for triangleStart in stride(from: 0, to: mesh.indices.count, by: 3) {
-                var points: [CGPoint] = []
-                points.reserveCapacity(3)
-                var color = SIMD3<Float>(x: 0, y: 0, z: 0)
-                var visibility: Float = 0
-                var valid = true
-                for corner in 0..<3 {
-                    let index = Int(mesh.indices[triangleStart + corner])
-                    let vertex = mesh.vertices[index]
-                    let worldPosition = PencilReflectionTransform.worldPoint(
-                        vertex.position,
-                        worldFromModel: world
-                    )
-                    let clip = PencilReflectionTransform.clipPoint(
-                        worldPosition,
-                        projection: projection
-                    )
-                    guard clip.w > 0.000001 else {
-                        valid = false
-                        break
-                    }
-                    points.append(PencilReflectionTransform.screenPoint(
-                        for: clip,
-                        viewSize: bounds.size
-                    ))
-                    color += PencilReflectionTransform.lightColor(
-                        normal: vertex.normal,
-                        modelPosition: vertex.position,
-                        worldPosition: worldPosition,
-                        worldFromModel: world,
-                        sample: sample,
-                        isTip: mesh.isTip
-                    )
-                    visibility += 1 - PencilReflectionTransform.hidden(
-                        for: worldPosition.z
-                    )
-                }
-                guard valid, points.count == 3 else { continue }
-                color /= 3
-                visibility /= 3
-                let display = PencilReflectionView.displayColor(color)
-                context.setFillColor(
-                    red: CGFloat(display.x),
-                    green: CGFloat(display.y),
-                    blue: CGFloat(display.z),
-                    alpha: CGFloat(min(max(visibility, 0), 1))
-                )
-                let path = CGMutablePath()
-                path.move(to: points[0])
-                path.addLine(to: points[1])
-                path.addLine(to: points[2])
-                path.closeSubpath()
-                context.addPath(path)
-                context.fillPath()
-            }
+        context.interpolationQuality = .high
+        if let image = rasterizer.render(
+            meshes: [PencilReflectionModel.tip, PencilReflectionModel.shaft],
+            worldFromModel: world,
+            projection: projection,
+            sample: sample,
+            viewSize: bounds.size,
+            pixelScale: min(max(screen.scale, 1), 2),
+            texture: texture
+        ) {
+            context.draw(image, in: rect)
         }
         context.restoreGState()
     }
