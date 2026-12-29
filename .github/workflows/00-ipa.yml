@@ -40,6 +40,7 @@ jobs:
           fi
           sudo xcode-select --switch "$xcode_app"
           xcodebuild -version
+          sudo xcodebuild -downloadComponent MetalToolchain
 
       - name: 🌟 Beta-Version für diese IPA festlegen
         shell: bash
