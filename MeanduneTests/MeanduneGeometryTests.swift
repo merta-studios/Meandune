@@ -442,6 +442,26 @@ final class MeanduneGeometryTests: XCTestCase {
         XCTAssertNotEqual(middleSettled, middle)
     }
 
+    func testOffscreenReleaseUsesTheCrossedEdge() {
+        let container = CGSize(width: 1000, height: 600)
+        XCTAssertEqual(
+            ToolbarDockGeometry.dockSide(for: CGPoint(x: -100, y: 300), in: container),
+            .leading
+        )
+        XCTAssertEqual(
+            ToolbarDockGeometry.dockSide(for: CGPoint(x: 1100, y: 300), in: container),
+            .trailing
+        )
+        XCTAssertEqual(
+            ToolbarDockGeometry.dockSide(for: CGPoint(x: 500, y: -100), in: container),
+            .top
+        )
+        XCTAssertEqual(
+            ToolbarDockGeometry.dockSide(for: CGPoint(x: 500, y: 700), in: container),
+            .bottom
+        )
+    }
+
     func testSideDockRotationAndPositionMemory() {
         let container = CGSize(width: 1000, height: 600)
         XCTAssertEqual(ToolbarDockGeometry.rotation(for: .leading, in: container).degrees, 90, accuracy: 0.001)

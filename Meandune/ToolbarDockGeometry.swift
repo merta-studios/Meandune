@@ -145,10 +145,10 @@ enum ToolbarDockGeometry {
         in container: CGSize
     ) -> CGFloat {
         switch side {
-        case .leading: return abs(point.x)
-        case .trailing: return abs(container.width - point.x)
-        case .top: return abs(point.y)
-        case .bottom: return abs(container.height - point.y)
+        case .leading: return max(0, point.x)
+        case .trailing: return max(0, container.width - point.x)
+        case .top: return max(0, point.y)
+        case .bottom: return max(0, container.height - point.y)
         }
     }
 
