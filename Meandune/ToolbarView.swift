@@ -173,7 +173,9 @@ enum ToolbarLayout {
     static let gripperBackdropLeftExtension: CGFloat = outerPadding + gripperPadding - gripperBackdropInset
     static let gripperBackdropTopExtension: CGFloat = outerPadding - gripperBackdropInset
     static let gripperBackdropRightExtension: CGFloat = 4
-    static let gripperBackdropBottomExtension: CGFloat = outerPadding - gripperBackdropInset
+    // Reach the lower inner rim without crossing the toolbar border. The
+    // dots and their hit frame remain fixed.
+    static let gripperBackdropBottomExtension: CGFloat = outerPadding + 2 - gripperBackdropInset
     static var gripperBackdropSize: CGSize {
         CGSize(
             width: gripperWidth + gripperBackdropLeftExtension + gripperBackdropRightExtension,
@@ -487,8 +489,8 @@ enum ToolbarColors {
 
     static func neutralPressed(for colorScheme: ColorScheme?) -> Color {
         colorScheme == .dark
-            ? Color.white.opacity(0.30)
-            : Color.gray.opacity(0.28)
+            ? Color.white.opacity(0.42)
+            : Color.gray.opacity(0.38)
     }
 
     static func accent(for colorScheme: ColorScheme?) -> Color {
@@ -514,10 +516,23 @@ enum ToolbarColors {
     }
 }
 
+enum ToolbarSelectionGroup {
+    case main
+    case subtool
+    case width
+}
+
 struct ToolbarView: View {
     @Environment(\.colorScheme) private var colorScheme
 
+    let systemInsets: UIEdgeInsets
+
+    init(systemInsets: UIEdgeInsets = .zero) {
+        self.systemInsets = systemInsets
+    }
+
     @State private var selectedMainTool: MainTool = .pencil
+    @State private var selectionGroup: ToolbarSelectionGroup = .main
     @State private var selectedSubtool: Subtool = .fountainPen
     @State private var selectedLineWidth: LineWidth = .veryThin
     @State private var selectedColor: ToolbarColorOption = .black
@@ -586,10 +601,10 @@ struct ToolbarView: View {
 
     private var gripperBackgroundOpacity: CGFloat {
         if isGripperPressed || isDragging {
-            return colorScheme == .dark ? 0.24 : 0.22
+            return colorScheme == .dark ? 0.36 : 0.32
         }
         if isGripperHovered {
-            return colorScheme == .dark ? 0.12 : 0.10
+            return colorScheme == .dark ? 0.20 : 0.16
         }
         return 0
     }
@@ -598,10 +613,10 @@ struct ToolbarView: View {
         GeometryReader { geometry in
             let containerSize = geometry.size
             let dock = toolbarDockSide
-            let visibleSize = ToolbarDockGeometry.visibleSize(for: containerSize, dock: dock)
+            let visibleSize = ToolbarDockGeometry.visibleSize(for: containerSize, dock: dock, safeAreaInsets: systemInsets)
             let center = hasPosition
                 ? toolbarCenter
-                : ToolbarDockGeometry.initialCenter(for: containerSize, dock: dock)
+                : ToolbarDockGeometry.initialCenter(for: containerSize, dock: dock, safeAreaInsets: systemInsets)
 
             ZStack(alignment: .topLeading) {
                 toolbarScrollContent(
@@ -619,14 +634,14 @@ struct ToolbarView: View {
                 if !hasPosition {
                     let initialCenter = ToolbarDockGeometry.initialCenter(
                         for: containerSize,
-                        dock: dock
+                        dock: dock, safeAreaInsets: systemInsets
                     )
                     toolbarCenter = initialCenter
                     positionMemory = ToolbarDockPositionMemory(
                         containerSize: containerSize,
                         center: initialCenter,
                         visibleSize: visibleSize,
-                        dock: dock
+                        dock: dock, safeAreaInsets: systemInsets
                     )
                     hasPosition = true
                 } else if positionMemory == nil {
@@ -634,12 +649,15 @@ struct ToolbarView: View {
                         containerSize: containerSize,
                         center: toolbarCenter,
                         visibleSize: visibleSize,
-                        dock: dock
+                        dock: dock, safeAreaInsets: systemInsets
                     )
                 }
             }
             .onChange(of: geometry.size) { newSize in
                 resizeContainer(to: newSize)
+            }
+            .onChange(of: systemInsets) { _ in
+                resizeContainer(to: currentContainerSize == .zero ? containerSize : currentContainerSize)
             }
             .onChange(of: geometry.frame(in: .global)) { newFrame in
                 containerOrigin = newFrame.origin
@@ -649,13 +667,14 @@ struct ToolbarView: View {
 
     private func resizeContainer(to newSize: CGSize) {
         let oldSize = previousContainerSize
+        let oldInsets = positionMemory?.safeAreaInsets ?? .zero
         previousContainerSize = newSize
         currentContainerSize = newSize
-        guard oldSize != newSize else { return }
+        guard oldSize != newSize || oldInsets != systemInsets else { return }
         guard hasPosition else {
             let initialCenter = ToolbarDockGeometry.initialCenter(
                 for: newSize,
-                dock: toolbarDockSide
+                dock: toolbarDockSide, safeAreaInsets: systemInsets
             )
             withAnimation(nil) {
                 toolbarCenter = initialCenter
@@ -663,8 +682,9 @@ struct ToolbarView: View {
             positionMemory = ToolbarDockPositionMemory(
                 containerSize: newSize,
                 center: initialCenter,
-                visibleSize: ToolbarDockGeometry.visibleSize(for: newSize, dock: toolbarDockSide),
-                dock: toolbarDockSide
+                visibleSize: ToolbarDockGeometry.visibleSize(for: newSize, dock: toolbarDockSide, safeAreaInsets: systemInsets),
+                dock: toolbarDockSide,
+                safeAreaInsets: systemInsets
             )
             hasPosition = true
             return
@@ -679,15 +699,19 @@ struct ToolbarView: View {
         }
         withAnimation(nil) {
             let dock = positionMemory?.dock ?? toolbarDockSide
-            let newCenter = positionMemory?.center(for: newSize)
-                ?? ToolbarDockGeometry.initialCenter(for: newSize, dock: dock)
+            let newCenter = positionMemory?.center(
+                for: newSize,
+                safeAreaInsets: systemInsets
+            )
+                ?? ToolbarDockGeometry.initialCenter(for: newSize, dock: dock, safeAreaInsets: systemInsets)
             toolbarDockSide = dock
             toolbarCenter = newCenter
             positionMemory = ToolbarDockPositionMemory(
                 containerSize: newSize,
                 center: newCenter,
-                visibleSize: ToolbarDockGeometry.visibleSize(for: newSize, dock: dock),
-                dock: dock
+                visibleSize: ToolbarDockGeometry.visibleSize(for: newSize, dock: dock, safeAreaInsets: systemInsets),
+                dock: dock,
+                safeAreaInsets: systemInsets
             )
         }
     }
@@ -859,7 +883,7 @@ struct ToolbarView: View {
                 )
             }
         }
-        let visible = ToolbarDockGeometry.visibleSize(for: size, dock: toolbarDockSide)
+        let visible = ToolbarDockGeometry.visibleSize(for: size, dock: toolbarDockSide, safeAreaInsets: systemInsets)
         return ToolbarDockGeometry.gripperCenter(
             forToolbarCenter: toolbarCenter,
             visibleSize: visible,
@@ -883,7 +907,7 @@ struct ToolbarView: View {
         size: CGSize,
         dock: ToolbarDockSide
     ) -> CGPoint {
-        let visible = ToolbarDockGeometry.visibleSize(for: size, dock: dock)
+        let visible = ToolbarDockGeometry.visibleSize(for: size, dock: dock, safeAreaInsets: systemInsets)
         let offset = ToolbarDockGeometry.gripperOffset(
             for: visible,
             dock: dock,
@@ -970,7 +994,7 @@ struct ToolbarView: View {
                         preferredSide: toolbarDockSide
                     )
                     : toolbarDockSide
-                let visible = ToolbarDockGeometry.visibleSize(for: size, dock: dock)
+                let visible = ToolbarDockGeometry.visibleSize(for: size, dock: dock, safeAreaInsets: systemInsets)
                 let requestedCenter = requestedToolbarCenter(
                     gripper: requestedGripper,
                     size: size,
@@ -980,13 +1004,13 @@ struct ToolbarView: View {
                     requestedCenter,
                     for: size,
                     visibleSize: visible,
-                    dock: dock
+                    dock: dock, safeAreaInsets: systemInsets
                 )
                 positionMemory = ToolbarDockPositionMemory(
                     containerSize: size,
                     center: finalCenter,
                     visibleSize: visible,
-                    dock: dock
+                    dock: dock, safeAreaInsets: systemInsets
                 )
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
                     toolbarDockSide = dock
@@ -1001,58 +1025,67 @@ struct ToolbarView: View {
                 isGripperPressed = false
             }
 
-        return HStack(spacing: ToolbarLayout.gripperGap) {
-            ZStack(alignment: .topLeading) {
-                gripperBackdrop
-                GripperView(
-                    isPressed: isGripperPressed || isDragging,
-                    isHovered: isGripperHovered,
-                    onHoverChanged: { isGripperHovered = $0 }
-                )
-                .frame(
-                    width: ToolbarLayout.gripperWidth,
-                    height: ToolbarLayout.sectionHeight
-                )
-                ToolbarInteractionProbe(
-                    target: gripperInteractionTarget,
-                    size: CGSize(
-                        width: ToolbarLayout.gripperWidth,
-                        height: ToolbarLayout.sectionHeight
-                    )
-                )
-                .frame(
-                    width: ToolbarLayout.gripperWidth,
-                    height: ToolbarLayout.sectionHeight
-                )
-                .allowsHitTesting(false)
-            }
+        let gripperControls = ZStack(alignment: .topLeading) {
+            gripperBackdrop
+            GripperView(
+                isPressed: isGripperPressed || isDragging,
+                isHovered: isGripperHovered,
+                onHoverChanged: { isGripperHovered = $0 }
+            )
             .frame(
                 width: ToolbarLayout.gripperWidth,
                 height: ToolbarLayout.sectionHeight
             )
-            .contentShape(Rectangle())
-            .highPriorityGesture(drag)
+            ToolbarInteractionProbe(
+                target: gripperInteractionTarget,
+                size: CGSize(
+                    width: ToolbarLayout.gripperWidth,
+                    height: ToolbarLayout.sectionHeight
+                )
+            )
+            .frame(
+                width: ToolbarLayout.gripperWidth,
+                height: ToolbarLayout.sectionHeight
+            )
+            .allowsHitTesting(false)
+        }
+        .frame(
+            width: ToolbarLayout.gripperWidth,
+            height: ToolbarLayout.sectionHeight
+        )
+        .contentShape(Rectangle())
+        .highPriorityGesture(drag)
 
-            HStack(spacing: ToolbarLayout.gridSpacing) {
-                historyButton(
-                    index: 0,
-                    assetName: "rueckgaengig",
-                    accessibilityLabel: "Rückgängig",
-                    isEnabled: true
-                )
-                historyButton(
-                    index: 1,
-                    assetName: "wiederholen",
-                    accessibilityLabel: "Vorgängig",
-                    isEnabled: false
-                )
-            }
+        return HStack(spacing: ToolbarLayout.gripperGap) {
+            gripperControls
+            historyControls()
         }
         .padding(.horizontal, ToolbarLayout.gripperPadding)
         .frame(
             width: ToolbarLayout.gripperSectionWidth,
             height: ToolbarLayout.sectionHeight
         )
+    }
+
+    @ViewBuilder
+    private func historyControls() -> some View {
+        // The parent quarter-turn maps this local horizontal row along the
+        // vertical toolbar. Each button counter-rotates its artwork, so Undo
+        // and Redo remain upright and retain their order along the bar.
+        HStack(spacing: ToolbarLayout.gridSpacing) {
+            historyButton(
+                index: 0,
+                assetName: "rueckgaengig",
+                accessibilityLabel: "Rückgängig",
+                isEnabled: true
+            )
+            historyButton(
+                index: 1,
+                assetName: "wiederholen",
+                accessibilityLabel: "Vorgängig",
+                isEnabled: false
+            )
+        }
     }
 
     private func historyButton(
@@ -1115,12 +1148,12 @@ struct ToolbarView: View {
             content: ToolbarAssetImage(name: tool.assetName),
             accessibilityLabel: tool.rawValue,
             isSelected: selectedMainTool == tool,
-            isSelectionHighlighted: selectedMainTool == tool,
+            isSelectionHighlighted: selectionGroup == .main && selectedMainTool == tool,
             isInteractionHighlighted: mainInteractionHighlight == tool,
             isHovered: mainHovered == tool,
             selectionStyle: .accent,
             selectionNamespace: selectionNamespace,
-            selectionID: "main-selection",
+            selectionID: "toolbar-selection",
             floatingWindowTitle: tool.rawValue,
             onHoverChanged: { hovering in
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.75)) {
@@ -1147,6 +1180,7 @@ struct ToolbarView: View {
                 mainPressed = nil
                 withAnimation(.spring(response: 0.30, dampingFraction: 0.72)) {
                     selectedMainTool = tool
+                    selectionGroup = .main
                 }
             }
         )
@@ -1174,13 +1208,13 @@ struct ToolbarView: View {
             content: ToolbarAssetImage(name: tool.assetName),
             accessibilityLabel: tool.rawValue,
             isSelected: selectedSubtool == tool,
-            isSelectionHighlighted: selectedSubtool == tool,
+            isSelectionHighlighted: selectionGroup == .subtool && selectedSubtool == tool,
             isInteractionHighlighted: subInteractionHighlight == tool,
             isHovered: subHovered == tool,
             interactionEnabled: isActive,
             selectionStyle: .accent,
             selectionNamespace: selectionNamespace,
-            selectionID: "sub-selection",
+            selectionID: "toolbar-selection",
             floatingWindowTitle: tool.rawValue,
             onHoverChanged: { hovering in
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.75)) {
@@ -1204,6 +1238,7 @@ struct ToolbarView: View {
                 subPressed = nil
                 withAnimation(.spring(response: 0.30, dampingFraction: 0.72)) {
                     selectedSubtool = tool
+                    selectionGroup = .subtool
                 }
             }
         )
@@ -1236,13 +1271,13 @@ struct ToolbarView: View {
             ),
             accessibilityLabel: width.rawValue,
             isSelected: selectedLineWidth == width,
-            isSelectionHighlighted: selectedLineWidth == width,
+            isSelectionHighlighted: selectionGroup == .width && selectedLineWidth == width,
             isInteractionHighlighted: widthInteractionHighlight == width,
             isHovered: widthHovered == width,
             interactionEnabled: isActive,
-            selectionStyle: .accent,
+            selectionStyle: .neutral,
             selectionNamespace: selectionNamespace,
-            selectionID: "width-selection",
+            selectionID: "toolbar-selection",
             floatingWindowTitle: width.rawValue,
             onHoverChanged: { hovering in
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.75)) {
@@ -1266,6 +1301,7 @@ struct ToolbarView: View {
                 widthPressed = nil
                 withAnimation(.spring(response: 0.30, dampingFraction: 0.72)) {
                     selectedLineWidth = width
+                    selectionGroup = .width
                 }
             }
         )
@@ -1372,8 +1408,7 @@ enum ToolbarSelectionStyle {
 
     var hapticStyle: ToolbarHapticStyle {
         switch self {
-        case .history: return .impact
-        case .accent, .neutral: return .selection
+        case .history, .accent, .neutral: return .impact
         }
     }
 }
@@ -1700,6 +1735,7 @@ struct ToolbarInteractionProbe: UIViewRepresentable {
 struct ToolbarButton<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.toolbarContentRotation) private var contentRotation: Angle
+    @Environment(\.toolbarDockSide) private var toolbarDockSide: ToolbarDockSide?
 
     let content: Content
     let accessibilityLabel: String
@@ -1724,6 +1760,8 @@ struct ToolbarButton<Content: View>: View {
     let action: () -> Void
 
     @StateObject private var interactionTarget: ToolbarInteractionTarget
+    @State private var selectionPulseGeneration = 0
+    @State private var selectionPulseScale: CGFloat = 1
 
     init(
         content: Content,
@@ -1782,12 +1820,28 @@ struct ToolbarButton<Content: View>: View {
         self.action = action
     }
 
+    private func retriggerSelectionPulseIfNeeded() {
+        guard isSelected, isSelectionHighlighted else { return }
+        selectionPulseGeneration += 1
+        let generation = selectionPulseGeneration
+        withAnimation(.spring(response: 0.16, dampingFraction: 0.45)) {
+            selectionPulseScale = 0.86
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            guard generation == selectionPulseGeneration else { return }
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.55)) {
+                selectionPulseScale = 1
+            }
+        }
+    }
+
     var body: some View {
         ZStack {
             Button {
                 // The disabled history item remains visually pressable, but its
                 // action is suppressed. No undo/redo behavior is introduced.
                 guard isEnabled else { return }
+                retriggerSelectionPulseIfNeeded()
                 let window = interactionTarget.window
                 let anchorFrame = interactionTarget.frame(in: window)
                 // A first tap commits a new selection. Only re-clicking the
@@ -1800,7 +1854,8 @@ struct ToolbarButton<Content: View>: View {
                             identifier: accessibilityLabel,
                             title: title,
                             size: floatingWindowSize,
-                            direction: floatingWindowDirection
+                            direction: floatingWindowDirection,
+                            dockSide: toolbarDockSide
                         ),
                         anchorFrame: anchorFrame,
                         in: window
@@ -1823,6 +1878,7 @@ struct ToolbarButton<Content: View>: View {
                     selectionStyle: selectionStyle,
                     selectionNamespace: selectionNamespace,
                     selectionID: selectionID,
+                    selectionPulseScale: selectionPulseScale,
                     interactionEnabled: interactionEnabled && (isEnabled || feedbackWhenDisabled),
                     magneticHoverEnabled: magneticHoverEnabled,
                     contentRotation: contentRotation,
@@ -1873,6 +1929,7 @@ struct ToolbarButtonStyle: ButtonStyle {
     let selectionStyle: ToolbarSelectionStyle
     let selectionNamespace: Namespace.ID?
     let selectionID: String?
+    let selectionPulseScale: CGFloat
     let interactionEnabled: Bool
     let magneticHoverEnabled: Bool
     let contentRotation: Angle
@@ -1901,7 +1958,7 @@ struct ToolbarButtonStyle: ButtonStyle {
             // button is pressed. The global interactionHighlight is only a
             // fallback for neutral controls; it must not hide this hover.
             interactionVisible = !selected && (pressed || hovered)
-            foreground = selected
+            foreground = selectionHighlighted
                 ? ToolbarColors.accentForeground(for: colorScheme)
                 : ToolbarColors.icon(for: colorScheme)
             selectionScale = selected ? 1.03 : 1
@@ -1932,10 +1989,13 @@ struct ToolbarButtonStyle: ButtonStyle {
                 : ToolbarColors.hovered(for: colorScheme)
         }
 
-        let circlePressScale: CGFloat = pressed ? 1.18 : 1
+        let circlePressScale: CGFloat = pressed ? 1.24 : 1
         return ZStack {
             ZStack {
-                selectionBackground(for: selectionColor)
+                selectionBackground(
+                    for: selectionColor,
+                    pulseScale: selectionPulseScale
+                )
                 interactionBackground(
                     for: interactionColor,
                     visible: interactionVisible,
@@ -1951,7 +2011,7 @@ struct ToolbarButtonStyle: ButtonStyle {
                 .frame(width: size, height: size)
                 .foregroundStyle(foreground)
                 .opacity(enabled ? 1 : 0.38)
-                .scaleEffect((pressed ? 0.90 : selectionScale) * contentScale)
+                .scaleEffect((pressed ? 0.84 : selectionScale) * contentScale)
                 .rotationEffect(contentRotation)
                 // Only color controls opt into magnetic displacement. Other
                 // controls retain hover tracking with a stationary glyph.
@@ -1969,20 +2029,23 @@ struct ToolbarButtonStyle: ButtonStyle {
         // Only the persistent selection highlight uses the spring. The gray
         // press layer is already gone when Button's release action selects it.
         .animation(.spring(response: 0.30, dampingFraction: 0.72), value: selectionHighlighted)
+        .animation(.spring(response: 0.16, dampingFraction: 0.45), value: selectionPulseScale)
     }
 
     @ViewBuilder
-    private func selectionBackground(for color: Color) -> some View {
+    private func selectionBackground(for color: Color, pulseScale: CGFloat) -> some View {
         if selectionHighlighted {
             if let namespace = selectionNamespace, let id = selectionID {
                 Circle()
                     .fill(color)
                     .frame(width: size, height: size)
+                    .scaleEffect(pulseScale)
                     .matchedGeometryEffect(id: id, in: namespace)
             } else {
                 Circle()
                     .fill(color)
                     .frame(width: size, height: size)
+                    .scaleEffect(pulseScale)
             }
         }
     }

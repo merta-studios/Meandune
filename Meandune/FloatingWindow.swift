@@ -121,6 +121,9 @@ struct FloatingWindowConfiguration {
     let title: String
     let size: CGSize
     let direction: FloatingWindowDirection
+    // The toolbar supplies its current dock so a generous popup opens into
+    // the canvas rather than back toward a left/right screen edge.
+    let dockSide: ToolbarDockSide?
     let content: AnyView?
 
     static let standardWidth: CGFloat = 320
@@ -131,12 +134,14 @@ struct FloatingWindowConfiguration {
         title: String,
         size: CGSize = defaultSize,
         direction: FloatingWindowDirection = .generous,
+        dockSide: ToolbarDockSide? = nil,
         content: AnyView? = nil
     ) {
         self.identifier = identifier ?? title
         self.title = title
         self.size = size
         self.direction = direction
+        self.dockSide = dockSide
         self.content = content
     }
 }
@@ -368,6 +373,7 @@ enum FloatingWindowGeometry {
         )
         let direction = resolvedDirection(
             configuration.direction,
+            dockSide: configuration.dockSide,
             anchor: anchor,
             size: size,
             container: container
@@ -425,11 +431,20 @@ enum FloatingWindowGeometry {
 
     private static func resolvedDirection(
         _ requested: FloatingWindowDirection,
+        dockSide: ToolbarDockSide?,
         anchor: CGRect,
         size: CGSize,
         container: CGSize
     ) -> FloatingWindowDirection {
         guard case .generous = requested else { return requested }
+        // A vertical toolbar has its usable space beside it, not above/below.
+        // Choose the inward horizontal direction; this also gives the tail the
+        // correct left/right orientation through the resulting frame.
+        switch dockSide {
+        case .some(.leading): return .trailing
+        case .some(.trailing): return .leading
+        case .some(.top), .some(.bottom), nil: break
+        }
         let above = anchor.minY - gap - margin
         let below = container.height - anchor.maxY - gap - margin
         if below >= size.height || below >= above { return .bottom }
@@ -498,7 +513,6 @@ struct FloatingWindowHost: View {
 
 struct LiquidGlassCloseButton: View {
     @Environment(\.colorScheme) private var colorScheme
-    @State private var isPressed = false
     @StateObject private var interactionTarget = ToolbarInteractionTarget(
         hapticStyle: .impact,
         impactIntensity: 0.35,
@@ -507,27 +521,52 @@ struct LiquidGlassCloseButton: View {
         cancelsOnMove: false
     )
 
-    var body: some View {
-        interactionTarget.onBegan = { isPressed = true }
-        interactionTarget.onEnded = { isPressed = false }
-        return ZStack {
+    private var closeIcon: some View {
+        Image("platzhalter")
+            .renderingMode(.original)
+            .resizable()
+            .scaledToFit()
+            .frame(width: 22, height: 22)
+    }
+
+    @ViewBuilder
+    private var nativeButton: some View {
+        if #available(iOS 26.0, *) {
             Button {
                 FloatingWindowManager.shared.dismiss()
             } label: {
-                Image("platzhalter")
-                    .renderingMode(.original)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 22, height: 22)
+                closeIcon
+            }
+            // Apple owns the hover, magnetic response and press animation.
+            .buttonStyle(.glass)
+            .frame(width: 40, height: 40)
+            .contentShape(Circle())
+            .glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            Button {
+                FloatingWindowManager.shared.dismiss()
+            } label: {
+                closeIcon
             }
             .buttonStyle(.plain)
             .frame(width: 40, height: 40)
             .contentShape(Circle())
-            .scaleEffect(isPressed ? 0.90 : 1)
-            .animation(.spring(response: 0.18, dampingFraction: 0.45), value: isPressed)
-            .accessibilityLabel("Fenster schließen")
-            .glassCloseButtonBackground(for: colorScheme)
+            .background(
+                Circle()
+                    .fill(colorScheme == .dark
+                        ? Color.white.opacity(0.16)
+                        : Color.gray.opacity(0.16))
+            )
+        }
+    }
 
+    var body: some View {
+        ZStack {
+            nativeButton
+                .accessibilityLabel("Fenster schließen")
+
+            // This transparent probe only supplies input geometry and haptics.
+            // It does not implement a second visual or magnetic animation.
             ToolbarInteractionProbe(
                 target: interactionTarget,
                 size: CGSize(width: 40, height: 40)
@@ -538,21 +577,6 @@ struct LiquidGlassCloseButton: View {
         .frame(width: 40, height: 40)
         .onDisappear {
             interactionTarget.end()
-        }
-    }
-}
-
-private extension View {
-    func glassCloseButtonBackground(for colorScheme: ColorScheme?) -> some View {
-        if #available(iOS 26.0, *) {
-            return self.glassEffect(.regular.interactive(), in: Circle())
-        } else {
-            return self.background(
-                Circle()
-                    .fill(colorScheme == .dark
-                        ? Color.white.opacity(0.16)
-                        : Color.gray.opacity(0.16))
-            )
         }
     }
 }

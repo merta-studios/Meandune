@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The four screen edges on which the toolbar can settle.
 enum ToolbarDockSide: String, CaseIterable, Equatable {
@@ -46,19 +47,18 @@ enum ToolbarDockGeometry {
     /// Size in the toolbar's local, unrotated coordinate system.
     static func visibleSize(
         for container: CGSize,
-        dock: ToolbarDockSide?
+        dock: ToolbarDockSide?,
+        safeAreaInsets: UIEdgeInsets = .zero
     ) -> CGSize {
+        let available = CGSize(
+            width: max(0, container.width - safeAreaInsets.left - safeAreaInsets.right),
+            height: max(0, container.height - safeAreaInsets.top - safeAreaInsets.bottom)
+        )
         let layoutContainer: CGSize
         if shouldRotate(for: dock, in: container) {
-            layoutContainer = CGSize(
-                width: max(0, container.height),
-                height: max(0, container.width)
-            )
+            layoutContainer = CGSize(width: available.height, height: available.width)
         } else {
-            layoutContainer = CGSize(
-                width: max(0, container.width),
-                height: max(0, container.height)
-            )
+            layoutContainer = available
         }
         return ToolbarLayout.visibleSize(for: layoutContainer)
     }
@@ -228,12 +228,9 @@ enum ToolbarDockGeometry {
     }
 
     /// Screen-space centers of the six upright dot glyphs. The glyph is
-    /// counter-rotated with the controls, so its 2×3 arrangement stays upright.
-    static func gripperPoints(
-        center: CGPoint,
-        rotated: Bool = false
-    ) -> [CGPoint] {
-        _ = rotated
+    /// counter-rotated with the controls, so its 2×3 arrangement stays upright
+    /// even though the gripper's hit frame rotates with the toolbar.
+    static func gripperPoints(center: CGPoint) -> [CGPoint] {
         let columnOffset = (ToolbarLayout.gripperDotSize + ToolbarLayout.gridSpacing) / 2
         let rowOffset = ToolbarLayout.gripperDotSize + ToolbarLayout.gridSpacing
         var points: [CGPoint] = []
@@ -299,29 +296,45 @@ enum ToolbarDockGeometry {
 
     private static func horizontalRange(
         for bounds: CGSize,
-        in container: CGSize
+        in container: CGSize,
+        safeAreaInsets: UIEdgeInsets = .zero
     ) -> ClosedRange<CGFloat> {
-        guard bounds.width < container.width else {
-            let center = container.width / 2
+        let availableWidth = max(
+            0,
+            container.width - safeAreaInsets.left - safeAreaInsets.right
+        )
+        guard bounds.width < availableWidth else {
+            let center = safeAreaInsets.left + availableWidth / 2
             return center...center
         }
-        let margin = min(ToolbarLayout.edgeMargin, (container.width - bounds.width) / 2)
-        let lower = margin + bounds.width / 2
-        let upper = container.width - margin - bounds.width / 2
+        let margin = min(
+            ToolbarLayout.edgeMargin,
+            max(0, (availableWidth - bounds.width) / 2)
+        )
+        let lower = safeAreaInsets.left + margin + bounds.width / 2
+        let upper = container.width - safeAreaInsets.right - margin - bounds.width / 2
         return lower...max(lower, upper)
     }
 
     private static func verticalRange(
         for bounds: CGSize,
-        in container: CGSize
+        in container: CGSize,
+        safeAreaInsets: UIEdgeInsets = .zero
     ) -> ClosedRange<CGFloat> {
-        guard bounds.height < container.height else {
-            let center = container.height / 2
+        let availableHeight = max(
+            0,
+            container.height - safeAreaInsets.top - safeAreaInsets.bottom
+        )
+        guard bounds.height < availableHeight else {
+            let center = safeAreaInsets.top + availableHeight / 2
             return center...center
         }
-        let margin = min(ToolbarLayout.edgeMargin, (container.height - bounds.height) / 2)
-        let lower = margin + bounds.height / 2
-        let upper = container.height - margin - bounds.height / 2
+        let margin = min(
+            ToolbarLayout.edgeMargin,
+            max(0, (availableHeight - bounds.height) / 2)
+        )
+        let lower = safeAreaInsets.top + margin + bounds.height / 2
+        let upper = container.height - safeAreaInsets.bottom - margin - bounds.height / 2
         return lower...max(lower, upper)
     }
 
@@ -335,15 +348,24 @@ enum ToolbarDockGeometry {
         _ requested: CGPoint,
         for container: CGSize,
         visibleSize: CGSize,
-        dock: ToolbarDockSide
+        dock: ToolbarDockSide,
+        safeAreaInsets: UIEdgeInsets = .zero
     ) -> CGPoint {
         guard container.width > 0, container.height > 0 else { return .zero }
         let safeRequest = requested.x.isFinite && requested.y.isFinite
             ? requested
             : CGPoint(x: container.width / 2, y: container.height / 2)
         let bounds = boundsSize(for: visibleSize, dock: dock, in: container)
-        let xRange = horizontalRange(for: bounds, in: container)
-        let yRange = verticalRange(for: bounds, in: container)
+        let xRange = horizontalRange(
+            for: bounds,
+            in: container,
+            safeAreaInsets: safeAreaInsets
+        )
+        let yRange = verticalRange(
+            for: bounds,
+            in: container,
+            safeAreaInsets: safeAreaInsets
+        )
         var center = CGPoint(
             x: clamp(safeRequest.x, in: xRange),
             y: clamp(safeRequest.y, in: yRange)
@@ -372,17 +394,26 @@ enum ToolbarDockGeometry {
         for center: CGPoint,
         in container: CGSize,
         visibleSize: CGSize,
-        dock: ToolbarDockSide
+        dock: ToolbarDockSide,
+        safeAreaInsets: UIEdgeInsets = .zero
     ) -> CGFloat {
         let bounds = boundsSize(for: visibleSize, dock: dock, in: container)
         let range: ClosedRange<CGFloat>
         let value: CGFloat
         switch dock {
         case .leading, .trailing:
-            range = verticalRange(for: bounds, in: container)
+            range = verticalRange(
+                for: bounds,
+                in: container,
+                safeAreaInsets: safeAreaInsets
+            )
             value = center.y
         case .top, .bottom:
-            range = horizontalRange(for: bounds, in: container)
+            range = horizontalRange(
+                for: bounds,
+                in: container,
+                safeAreaInsets: safeAreaInsets
+            )
             value = center.x
         }
         let distance = range.upperBound - range.lowerBound
@@ -394,7 +425,8 @@ enum ToolbarDockGeometry {
         forTravelRatio ratio: CGFloat,
         dock: ToolbarDockSide,
         in container: CGSize,
-        visibleSize: CGSize
+        visibleSize: CGSize,
+        safeAreaInsets: UIEdgeInsets = .zero
     ) -> CGPoint {
         guard container.width > 0, container.height > 0 else { return .zero }
         let bounds = boundsSize(for: visibleSize, dock: dock, in: container)
@@ -402,16 +434,25 @@ enum ToolbarDockGeometry {
             CGPoint(x: container.width / 2, y: container.height / 2),
             for: container,
             visibleSize: visibleSize,
-            dock: dock
+            dock: dock,
+            safeAreaInsets: safeAreaInsets
         )
         let boundedRatio = min(max(ratio, 0), 1)
         switch dock {
         case .leading, .trailing:
-            let range = verticalRange(for: bounds, in: container)
+            let range = verticalRange(
+                for: bounds,
+                in: container,
+                safeAreaInsets: safeAreaInsets
+            )
             center.y = range.lowerBound
                 + boundedRatio * (range.upperBound - range.lowerBound)
         case .top, .bottom:
-            let range = horizontalRange(for: bounds, in: container)
+            let range = horizontalRange(
+                for: bounds,
+                in: container,
+                safeAreaInsets: safeAreaInsets
+            )
             center.x = range.lowerBound
                 + boundedRatio * (range.upperBound - range.lowerBound)
         }
@@ -420,14 +461,35 @@ enum ToolbarDockGeometry {
 
     static func initialCenter(
         for container: CGSize,
-        dock: ToolbarDockSide = .top
+        dock: ToolbarDockSide = .top,
+        safeAreaInsets: UIEdgeInsets = .zero
     ) -> CGPoint {
-        let visible = visibleSize(for: container, dock: dock)
-        let centered = CGPoint(x: container.width / 2, y: container.height / 2)
-        if dock == .top || dock == .bottom {
-            return settledCenter(centered, for: container, visibleSize: visible, dock: dock)
-        }
-        return settledCenter(centered, for: container, visibleSize: visible, dock: dock)
+        let visible = visibleSize(
+            for: container,
+            dock: dock,
+            safeAreaInsets: safeAreaInsets
+        )
+        // Center within the usable window, not within the full frame. This
+        // matters when the left/right or top/bottom insets are asymmetric.
+        let availableWidth = max(
+            0,
+            container.width - safeAreaInsets.left - safeAreaInsets.right
+        )
+        let availableHeight = max(
+            0,
+            container.height - safeAreaInsets.top - safeAreaInsets.bottom
+        )
+        let centered = CGPoint(
+            x: safeAreaInsets.left + availableWidth / 2,
+            y: safeAreaInsets.top + availableHeight / 2
+        )
+        return settledCenter(
+            centered,
+            for: container,
+            visibleSize: visible,
+            dock: dock,
+            safeAreaInsets: safeAreaInsets
+        )
     }
 }
 
@@ -436,37 +498,51 @@ enum ToolbarDockGeometry {
 struct ToolbarDockPositionMemory {
     let containerSize: CGSize
     let dock: ToolbarDockSide
+    let safeAreaInsets: UIEdgeInsets
     private let travelRatio: CGFloat
 
     init(
         containerSize: CGSize,
         center: CGPoint,
         visibleSize: CGSize,
-        dock: ToolbarDockSide
+        dock: ToolbarDockSide,
+        safeAreaInsets: UIEdgeInsets = .zero
     ) {
         self.containerSize = containerSize
         self.dock = dock
+        self.safeAreaInsets = safeAreaInsets
         let settled = ToolbarDockGeometry.settledCenter(
             center,
             for: containerSize,
             visibleSize: visibleSize,
-            dock: dock
+            dock: dock,
+            safeAreaInsets: safeAreaInsets
         )
         self.travelRatio = ToolbarDockGeometry.travelRatio(
             for: settled,
             in: containerSize,
             visibleSize: visibleSize,
-            dock: dock
+            dock: dock,
+            safeAreaInsets: safeAreaInsets
         )
     }
 
-    func center(for newContainer: CGSize) -> CGPoint {
-        let visible = ToolbarDockGeometry.visibleSize(for: newContainer, dock: dock)
+    func center(
+        for newContainer: CGSize,
+        safeAreaInsets requestedInsets: UIEdgeInsets? = nil
+    ) -> CGPoint {
+        let insets = requestedInsets ?? safeAreaInsets
+        let visible = ToolbarDockGeometry.visibleSize(
+            for: newContainer,
+            dock: dock,
+            safeAreaInsets: insets
+        )
         return ToolbarDockGeometry.center(
             forTravelRatio: travelRatio,
             dock: dock,
             in: newContainer,
-            visibleSize: visible
+            visibleSize: visible,
+            safeAreaInsets: insets
         )
     }
 }

@@ -26,8 +26,11 @@ def main() -> None:
         "Meandune/Assets.xcassets/Contents.json",
         "Meandune/Icons/Source/PlatzhalterIcon.PNG",
         "Meandune/Info.plist",
-        "Meandune/PencilPro/PencilProGeometry.bin",
-        "Meandune/PencilPro/apple_pencil_pro_albedo.png",
+        "Meandune/PencilPro/PencilReflectionShaft.bin",
+        "Meandune/PencilPro/PencilReflectionTip.bin",
+        "Meandune/PencilPro/Apple_Pencil_Pro.original.fbx",
+        "Meandune/PencilReflectionGeometry.swift",
+        "Meandune/PencilReflectionRasterizer.swift",
         "Meandune.xcodeproj/project.pbxproj",
         "Meandune.xcodeproj/xcshareddata/xcschemes/Meandune.xcscheme",
         # Only the IPA workflow is part of the project. The removed code and
@@ -58,18 +61,27 @@ def main() -> None:
         "ToolbarDockGeometry.swift",
         "FloatingWindow.swift",
         "PencilHoverOverlay.swift",
+        "PencilReflectionGeometry.swift",
+        "PencilReflectionRasterizer.swift",
     ):
         require(f"path = {filename};" in project, f"{filename} ist nicht im Xcode-Projekt referenziert.")
         require(f"{filename} in Sources" in project, f"{filename} fehlt im App-Sources-Phase.")
     require("path = Assets.xcassets;" in project, "Der Asset-Katalog ist nicht im Xcode-Projekt referenziert.")
-    for filename in ("PencilProGeometry.bin", "apple_pencil_pro_albedo.png"):
+    for filename in ("PencilReflectionShaft.bin", "PencilReflectionTip.bin"):
         require(f"path = {filename};" in project, f"{filename} ist nicht im Xcode-Projekt referenziert.")
         require(f"{filename} in Resources" in project, f"{filename} fehlt in den App-Ressourcen.")
+        data = (ROOT / "Meandune/PencilPro" / filename).read_bytes()
+        require(data.startswith(b"PNC2"), f"{filename} hat einen ungültigen PNC2-Header.")
+        require(len(data) >= 8, f"{filename} ist zu klein.")
+        vertex_count = int.from_bytes(data[4:6], "little")
+        index_count = int.from_bytes(data[6:8], "little")
+        require(vertex_count > 0 and index_count > 0 and index_count % 3 == 0,
+                f"{filename} enthält ungültige Mesh-Anzahlen.")
+        require(len(data) == 8 + vertex_count * 24 + index_count * 2,
+                f"{filename} hat eine inkonsistente Dateilänge.")
 
-    geometry = (ROOT / "Meandune/PencilPro/PencilProGeometry.bin").read_bytes()
-    require(geometry.startswith(b"MDPGEOM1"), "PencilProGeometry.bin hat einen ungültigen Header.")
-    texture = (ROOT / "Meandune/PencilPro/apple_pencil_pro_albedo.png").read_bytes()
-    require(texture.startswith(b"\x89PNG\r\n\x1a\n"), "Die Pencil-Albedo-Textur ist kein PNG.")
+    require((ROOT / "Meandune/PencilPro/Apple_Pencil_Pro.original.fbx").read_bytes()
+            .startswith(b"Kaydara FBX Binary"), "Die Original-FBX-Quelle ist beschädigt.")
 
     for swift_file in (ROOT / "Meandune").glob("*.swift"):
         require(

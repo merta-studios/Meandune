@@ -5,7 +5,9 @@ import UIKit
 // place makes the content area below it the single source of truth for every
 // floating control and overlay.
 enum AppTopBarLayout {
-    static let height: CGFloat = 48
+    // The top bar grows downward beneath the iPadOS status bar. The existing
+    // concave lower contour remains unchanged and controls stay side by side.
+    static let height: CGFloat = 76
     static let bottomCornerRadius: CGFloat = 20
 
     static func contentHeight(
@@ -246,7 +248,7 @@ struct ContentArea: View {
         GeometryReader { proxy in
             ZStack {
                 Color.clear
-                ToolbarView()
+                ToolbarView(systemInsets: state.systemInsets ?? .zero)
                 FloatingWindowHost(contentState: state)
                 PencilHoverOverlay(contentState: state)
                     .zIndex(4000)
