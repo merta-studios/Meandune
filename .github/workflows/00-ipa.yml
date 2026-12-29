@@ -19,9 +19,9 @@ permissions:
 jobs:
   build-ipa:
     name: Ad-hoc-signierte Beta-IPA für Sideloadly
-    # Xcode 26 is available on the Intel pool. The arm64 pool currently
-    # reports capacity constraints and leaves IPA jobs queued before startup.
-    runs-on: macos-15-intel
+    # Xcode 26 is available on this Intel image. The previously used pool
+    # left IPA jobs queued before startup.
+    runs-on: macos-26-intel
     timeout-minutes: 45
     env:
       APPLE_BUNDLE_ID: ${{ vars.APPLE_BUNDLE_ID || 'com.merta-studios.Meandune' }}
