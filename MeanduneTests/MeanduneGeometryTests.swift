@@ -367,6 +367,32 @@ final class MeanduneGeometryTests: XCTestCase {
         XCTAssertEqual(AppTopBarLayout.contentHeight(for: 100, systemInsets: insets), 0)
     }
 
+    func testTopBarBorderIsOpenWithTwoCubicCorners() {
+        let rect = CGRect(x: 0, y: 0, width: 400, height: 48)
+        let border = AppTopBarBorderShape(cornerRadius: 20).path(in: rect)
+        var cubicCorners = 0
+        for element in border.elements {
+            switch element {
+            case .curve(_, _, _):
+                cubicCorners += 1
+            case .closeSubpath:
+                XCTFail("The top-bar border must not close across the top or sides")
+            default:
+                break
+            }
+        }
+        XCTAssertEqual(cubicCorners, 2)
+
+        let fill = AppTopBarShape(cornerRadius: 20).path(in: rect)
+        var fillClosed = false
+        for element in fill.elements {
+            if case .closeSubpath = element {
+                fillClosed = true
+            }
+        }
+        XCTAssertTrue(fillClosed)
+    }
+
     func testDockTrianglesAreRightIsoscelesAndInsideContainer() {
         func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
             sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y))
