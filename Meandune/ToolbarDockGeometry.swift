@@ -1,0 +1,472 @@
+import SwiftUI
+
+/// The four screen edges on which the toolbar can settle.
+enum ToolbarDockSide: String, CaseIterable, Equatable {
+    case leading
+    case trailing
+    case top
+    case bottom
+}
+
+struct ToolbarContentRotationKey: EnvironmentKey {
+    static let defaultValue = Angle.zero
+}
+
+struct ToolbarDockSideKey: EnvironmentKey {
+    static let defaultValue: ToolbarDockSide? = nil
+}
+
+extension EnvironmentValues {
+    /// Rotation applied by the parent toolbar. Controls counter-rotate it.
+    var toolbarContentRotation: Angle {
+        get { self[ToolbarContentRotationKey.self] }
+        set { self[ToolbarContentRotationKey.self] = newValue }
+    }
+
+    var toolbarDockSide: ToolbarDockSide? {
+        get { self[ToolbarDockSideKey.self] }
+        set { self[ToolbarDockSideKey.self] = newValue }
+    }
+}
+
+/// Pure geometry for unrestricted dragging, invisible docking triangles and
+/// settled bounds. The triangles are hit regions only; no view is drawn.
+enum ToolbarDockGeometry {
+    static func shouldRotate(for side: ToolbarDockSide?, in container: CGSize) -> Bool {
+        _ = container
+        guard let side else { return false }
+        // The dock side, not a transient aspect-ratio test, owns orientation.
+        return side == .leading || side == .trailing
+    }
+
+    static func rotation(for side: ToolbarDockSide?, in container: CGSize) -> Angle {
+        shouldRotate(for: side, in: container) ? .degrees(90) : .zero
+    }
+
+    /// Size in the toolbar's local, unrotated coordinate system.
+    static func visibleSize(
+        for container: CGSize,
+        dock: ToolbarDockSide?
+    ) -> CGSize {
+        let layoutContainer: CGSize
+        if shouldRotate(for: dock, in: container) {
+            layoutContainer = CGSize(
+                width: max(0, container.height),
+                height: max(0, container.width)
+            )
+        } else {
+            layoutContainer = CGSize(
+                width: max(0, container.width),
+                height: max(0, container.height)
+            )
+        }
+        return ToolbarLayout.visibleSize(for: layoutContainer)
+    }
+
+    /// Size after the quarter-turn, in screen coordinates.
+    static func boundsSize(
+        for visibleSize: CGSize,
+        dock: ToolbarDockSide?,
+        in container: CGSize
+    ) -> CGSize {
+        shouldRotate(for: dock, in: container)
+            ? CGSize(width: max(0, visibleSize.height), height: max(0, visibleSize.width))
+            : CGSize(width: max(0, visibleSize.width), height: max(0, visibleSize.height))
+    }
+
+    /// A right-isosceles triangle whose hypotenuse is centered on an edge.
+    /// The hypotenuse is the shorter screen dimension, so the triangle stays
+    /// inside even for an extreme portrait or landscape container.
+    static func triangleVertices(
+        in container: CGSize,
+        side: ToolbarDockSide
+    ) -> [CGPoint] {
+        let width = max(0, container.width)
+        let height = max(0, container.height)
+        let base = min(width, height)
+        guard width > 0, height > 0, base > 0 else { return [] }
+        let halfBase = base / 2
+        let centerX = width / 2
+        let centerY = height / 2
+        switch side {
+        case .leading:
+            return [
+                CGPoint(x: 0, y: centerY - halfBase),
+                CGPoint(x: 0, y: centerY + halfBase),
+                CGPoint(x: halfBase, y: centerY)
+            ]
+        case .trailing:
+            return [
+                CGPoint(x: width, y: centerY - halfBase),
+                CGPoint(x: width, y: centerY + halfBase),
+                CGPoint(x: width - halfBase, y: centerY)
+            ]
+        case .top:
+            return [
+                CGPoint(x: centerX - halfBase, y: 0),
+                CGPoint(x: centerX + halfBase, y: 0),
+                CGPoint(x: centerX, y: halfBase)
+            ]
+        case .bottom:
+            return [
+                CGPoint(x: centerX - halfBase, y: height),
+                CGPoint(x: centerX + halfBase, y: height),
+                CGPoint(x: centerX, y: height - halfBase)
+            ]
+        }
+    }
+
+    static func triangleContains(
+        _ point: CGPoint,
+        in container: CGSize,
+        side: ToolbarDockSide
+    ) -> Bool {
+        guard container.width > 0, container.height > 0,
+              point.x.isFinite, point.y.isFinite,
+              point.x >= 0, point.x <= container.width,
+              point.y >= 0, point.y <= container.height else { return false }
+        let vertices = triangleVertices(in: container, side: side)
+        guard vertices.count == 3 else { return false }
+
+        func cross(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint) -> CGFloat {
+            (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+        }
+        let first = cross(vertices[0], vertices[1], point)
+        let second = cross(vertices[1], vertices[2], point)
+        let third = cross(vertices[2], vertices[0], point)
+        let hasNegative = first < -0.001 || second < -0.001 || third < -0.001
+        let hasPositive = first > 0.001 || second > 0.001 || third > 0.001
+        return !(hasNegative && hasPositive)
+    }
+
+    static func distanceToEdge(
+        _ point: CGPoint,
+        side: ToolbarDockSide,
+        in container: CGSize
+    ) -> CGFloat {
+        switch side {
+        case .leading: return abs(point.x)
+        case .trailing: return abs(container.width - point.x)
+        case .top: return abs(point.y)
+        case .bottom: return abs(container.height - point.y)
+        }
+    }
+
+    /// Prefer a containing triangle. A middle or off-screen release falls back
+    /// to the nearest edge, so it can never remain in the middle of the app.
+    static func dockSide(
+        for point: CGPoint,
+        in container: CGSize,
+        preferredSide: ToolbarDockSide? = nil
+    ) -> ToolbarDockSide {
+        guard container.width > 0, container.height > 0,
+              point.x.isFinite, point.y.isFinite else {
+            return preferredSide ?? .top
+        }
+        let containing = ToolbarDockSide.allCases.filter {
+            triangleContains(point, in: container, side: $0)
+        }
+        let candidates = containing.isEmpty ? ToolbarDockSide.allCases : containing
+        return bestSide(
+            among: candidates,
+            for: point,
+            in: container,
+            preferredSide: preferredSide
+        ) ?? preferredSide ?? .top
+    }
+
+    private static func bestSide(
+        among sides: [ToolbarDockSide],
+        for point: CGPoint,
+        in container: CGSize,
+        preferredSide: ToolbarDockSide?
+    ) -> ToolbarDockSide? {
+        guard !sides.isEmpty else { return nil }
+        return sides.min { first, second in
+            let firstDistance = distanceToEdge(point, side: first, in: container)
+            let secondDistance = distanceToEdge(point, side: second, in: container)
+            if abs(firstDistance - secondDistance) > 0.001 {
+                return firstDistance < secondDistance
+            }
+            if let preferredSide, first == preferredSide, second != preferredSide {
+                return true
+            }
+            if let preferredSide, second == preferredSide, first != preferredSide {
+                return false
+            }
+            return first.rawValue < second.rawValue
+        }
+    }
+
+    /// Offset from the visible bar center to the gripper's local hit frame.
+    /// Positive quarter-turn maps local `(x, y)` to screen `(-y, x)`.
+    static func gripperOffset(
+        for visibleSize: CGSize,
+        dock: ToolbarDockSide?,
+        in container: CGSize
+    ) -> CGSize {
+        let localX = ToolbarLayout.outerPadding
+            + ToolbarLayout.gripperPadding
+            + ToolbarLayout.gripperWidth / 2
+        let localY = ToolbarLayout.outerPadding + ToolbarLayout.sectionHeight / 2
+        let offset = CGSize(
+            width: localX - visibleSize.width / 2,
+            height: localY - visibleSize.height / 2
+        )
+        guard shouldRotate(for: dock, in: container) else { return offset }
+        return CGSize(width: -offset.height, height: offset.width)
+    }
+
+    static func gripperCenter(
+        forToolbarCenter center: CGPoint,
+        visibleSize: CGSize,
+        dock: ToolbarDockSide?,
+        in container: CGSize
+    ) -> CGPoint {
+        let offset = gripperOffset(for: visibleSize, dock: dock, in: container)
+        return CGPoint(x: center.x + offset.width, y: center.y + offset.height)
+    }
+
+    /// Screen-space centers of the six upright dot glyphs. The glyph is
+    /// counter-rotated with the controls, so its 2×3 arrangement stays upright.
+    static func gripperPoints(
+        center: CGPoint,
+        rotated: Bool = false
+    ) -> [CGPoint] {
+        _ = rotated
+        let columnOffset = (ToolbarLayout.gripperDotSize + ToolbarLayout.gridSpacing) / 2
+        let rowOffset = ToolbarLayout.gripperDotSize + ToolbarLayout.gridSpacing
+        var points: [CGPoint] = []
+        points.reserveCapacity(ToolbarLayout.gripperDotCount)
+        for row in -1...1 {
+            for column in [-1, 1] {
+                points.append(CGPoint(
+                    x: center.x + ToolbarLayout.gripperDotHorizontalOffset
+                        + CGFloat(column) * columnOffset,
+                    y: center.y + CGFloat(row) * rowOffset
+                ))
+            }
+        }
+        return points
+    }
+
+    /// Choose the side containing the most gripper dots. Distance and the
+    /// previous side break ties; if none is inside, use the centroid fallback.
+    static func dockSide(
+        forGripperPoints points: [CGPoint],
+        in container: CGSize,
+        preferredSide: ToolbarDockSide? = nil
+    ) -> ToolbarDockSide {
+        guard !points.isEmpty, container.width > 0, container.height > 0 else {
+            return preferredSide ?? .top
+        }
+        let finitePoints = points.filter { $0.x.isFinite && $0.y.isFinite }
+        guard !finitePoints.isEmpty else { return preferredSide ?? .top }
+        let centroid = CGPoint(
+            x: finitePoints.reduce(CGFloat(0)) { $0 + $1.x } / CGFloat(finitePoints.count),
+            y: finitePoints.reduce(CGFloat(0)) { $0 + $1.y } / CGFloat(finitePoints.count)
+        )
+
+        var best: (side: ToolbarDockSide, count: Int, distance: CGFloat)?
+        for side in ToolbarDockSide.allCases {
+            let count = finitePoints.filter {
+                triangleContains($0, in: container, side: side)
+            }.count
+            let distance = distanceToEdge(centroid, side: side, in: container)
+            let candidate = (side: side, count: count, distance: distance)
+            if best == nil {
+                best = candidate
+                continue
+            }
+            let current = best!
+            let better: Bool
+            if count != current.count {
+                better = count > current.count
+            } else if abs(distance - current.distance) > 0.001 {
+                better = distance < current.distance
+            } else if let preferredSide, side == preferredSide, current.side != preferredSide {
+                better = true
+            } else if best?.side == preferredSide, side != preferredSide {
+                better = false
+            } else {
+                better = side.rawValue < current.side.rawValue
+            }
+            if better { best = candidate }
+        }
+        if let best, best.count > 0 { return best.side }
+        return dockSide(for: centroid, in: container, preferredSide: preferredSide)
+    }
+
+    private static func horizontalRange(
+        for bounds: CGSize,
+        in container: CGSize
+    ) -> ClosedRange<CGFloat> {
+        guard bounds.width < container.width else {
+            let center = container.width / 2
+            return center...center
+        }
+        let margin = min(ToolbarLayout.edgeMargin, (container.width - bounds.width) / 2)
+        let lower = margin + bounds.width / 2
+        let upper = container.width - margin - bounds.width / 2
+        return lower...max(lower, upper)
+    }
+
+    private static func verticalRange(
+        for bounds: CGSize,
+        in container: CGSize
+    ) -> ClosedRange<CGFloat> {
+        guard bounds.height < container.height else {
+            let center = container.height / 2
+            return center...center
+        }
+        let margin = min(ToolbarLayout.edgeMargin, (container.height - bounds.height) / 2)
+        let lower = margin + bounds.height / 2
+        let upper = container.height - margin - bounds.height / 2
+        return lower...max(lower, upper)
+    }
+
+    private static func clamp(_ value: CGFloat, in range: ClosedRange<CGFloat>) -> CGFloat {
+        min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    /// Always returns an edge-docked center. The axis parallel to the edge
+    /// retains the requested position, clamped to the visible bounds.
+    static func settledCenter(
+        _ requested: CGPoint,
+        for container: CGSize,
+        visibleSize: CGSize,
+        dock: ToolbarDockSide
+    ) -> CGPoint {
+        guard container.width > 0, container.height > 0 else { return .zero }
+        let safeRequest = requested.x.isFinite && requested.y.isFinite
+            ? requested
+            : CGPoint(x: container.width / 2, y: container.height / 2)
+        let bounds = boundsSize(for: visibleSize, dock: dock, in: container)
+        let xRange = horizontalRange(for: bounds, in: container)
+        let yRange = verticalRange(for: bounds, in: container)
+        var center = CGPoint(
+            x: clamp(safeRequest.x, in: xRange),
+            y: clamp(safeRequest.y, in: yRange)
+        )
+        switch dock {
+        case .leading: center.x = xRange.lowerBound
+        case .trailing: center.x = xRange.upperBound
+        case .top: center.y = yRange.lowerBound
+        case .bottom: center.y = yRange.upperBound
+        }
+        return center
+    }
+
+    /// Active dragging deliberately has no bounds clamp.
+    static func dragCenter(
+        _ requested: CGPoint,
+        for container: CGSize
+    ) -> CGPoint {
+        guard requested.x.isFinite, requested.y.isFinite else {
+            return CGPoint(x: container.width / 2, y: container.height / 2)
+        }
+        return requested
+    }
+
+    static func travelRatio(
+        for center: CGPoint,
+        in container: CGSize,
+        visibleSize: CGSize,
+        dock: ToolbarDockSide
+    ) -> CGFloat {
+        let bounds = boundsSize(for: visibleSize, dock: dock, in: container)
+        let range: ClosedRange<CGFloat>
+        let value: CGFloat
+        switch dock {
+        case .leading, .trailing:
+            range = verticalRange(for: bounds, in: container)
+            value = center.y
+        case .top, .bottom:
+            range = horizontalRange(for: bounds, in: container)
+            value = center.x
+        }
+        let distance = range.upperBound - range.lowerBound
+        guard distance > 0.5 else { return 0.5 }
+        return min(max((value - range.lowerBound) / distance, 0), 1)
+    }
+
+    static func center(
+        forTravelRatio ratio: CGFloat,
+        dock: ToolbarDockSide,
+        in container: CGSize,
+        visibleSize: CGSize
+    ) -> CGPoint {
+        guard container.width > 0, container.height > 0 else { return .zero }
+        let bounds = boundsSize(for: visibleSize, dock: dock, in: container)
+        var center = settledCenter(
+            CGPoint(x: container.width / 2, y: container.height / 2),
+            for: container,
+            visibleSize: visibleSize,
+            dock: dock
+        )
+        let boundedRatio = min(max(ratio, 0), 1)
+        switch dock {
+        case .leading, .trailing:
+            let range = verticalRange(for: bounds, in: container)
+            center.y = range.lowerBound
+                + boundedRatio * (range.upperBound - range.lowerBound)
+        case .top, .bottom:
+            let range = horizontalRange(for: bounds, in: container)
+            center.x = range.lowerBound
+                + boundedRatio * (range.upperBound - range.lowerBound)
+        }
+        return center
+    }
+
+    static func initialCenter(
+        for container: CGSize,
+        dock: ToolbarDockSide = .top
+    ) -> CGPoint {
+        let visible = visibleSize(for: container, dock: dock)
+        let centered = CGPoint(x: container.width / 2, y: container.height / 2)
+        if dock == .top || dock == .bottom {
+            return settledCenter(centered, for: container, visibleSize: visible, dock: dock)
+        }
+        return settledCenter(centered, for: container, visibleSize: visible, dock: dock)
+    }
+}
+
+/// Position memory for a settled four-edge dock. Travel is normalized against
+/// the actual free range along that edge, not against the whole application.
+struct ToolbarDockPositionMemory {
+    let containerSize: CGSize
+    let dock: ToolbarDockSide
+    private let travelRatio: CGFloat
+
+    init(
+        containerSize: CGSize,
+        center: CGPoint,
+        visibleSize: CGSize,
+        dock: ToolbarDockSide
+    ) {
+        self.containerSize = containerSize
+        self.dock = dock
+        let settled = ToolbarDockGeometry.settledCenter(
+            center,
+            for: containerSize,
+            visibleSize: visibleSize,
+            dock: dock
+        )
+        self.travelRatio = ToolbarDockGeometry.travelRatio(
+            for: settled,
+            in: containerSize,
+            visibleSize: visibleSize,
+            dock: dock
+        )
+    }
+
+    func center(for newContainer: CGSize) -> CGPoint {
+        let visible = ToolbarDockGeometry.visibleSize(for: newContainer, dock: dock)
+        return ToolbarDockGeometry.center(
+            forTravelRatio: travelRatio,
+            dock: dock,
+            in: newContainer,
+            visibleSize: visible
+        )
+    }
+}

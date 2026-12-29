@@ -15,6 +15,48 @@ final class PencilHoverOverlayState: ObservableObject {
     @Published var pose: PencilHoverPoseData?
 
     private init() {}
+
+    /// UIKit delivers Pencil touches through the window rather than through
+    /// UIHoverGestureRecognizer. Route admitted samples through this same state
+    /// so the model and shadow follow the touching Pencil Pro directly.
+    func updateTouch(_ touch: UITouch, in view: UIView) {
+        guard touch.type == .pencil else { return }
+        if touch.phase == .ended || touch.phase == .cancelled {
+            pose = nil
+            return
+        }
+        guard touch.phase == .began || touch.phase == .moved || touch.phase == .stationary else {
+            return
+        }
+        let roll: CGFloat
+        if #available(iOS 17.5, *) {
+            roll = touch.rollAngle
+        } else {
+            // Pencil generations without Pro barrel roll retain neutral roll.
+            roll = 0
+        }
+        let altitude: CGFloat
+        let azimuth: CGFloat
+        if #available(iOS 16.4, *) {
+            altitude = touch.altitudeAngle
+            azimuth = touch.azimuthAngle(in: view)
+        } else {
+            // Keep older Pencil generations usable without tilt/azimuth data.
+            altitude = .pi / 3
+            azimuth = 0
+        }
+        pose = PencilHoverPoseData(
+            location: touch.location(in: view),
+            altitude: altitude,
+            azimuth: azimuth,
+            hoverDistance: 0,
+            roll: roll
+        )
+    }
+
+    func reset() {
+        pose = nil
+    }
 }
 
 // A single recognizer is attached to the app window. It observes hover events
@@ -354,10 +396,12 @@ struct PencilModelView: UIViewRepresentable {
                 material.shininess = mesh.material.shininess
                 material.lightingModel = .physicallyBased
             }
-            material.isDoubleSided = true
+            material.isDoubleSided = isShadow
             geometry.materials = [material]
             let node = SCNNode(geometry: geometry)
-            node.opacity = isShadow ? 1 : 0.62
+            // The visible Pro model must not look transparent or show internal
+            // triangles. The shadow remains a separate translucent/blurred view.
+            node.opacity = 1
             return node
         }
 
@@ -462,9 +506,9 @@ struct PencilHoverOverlay: View {
             .opacity(state.pose == nil ? 0 : 1)
             .animation(.easeInOut(duration: 0.18), value: state.pose != nil)
             .allowsHitTesting(false)
-            .zIndex(2000)
+            .zIndex(4000)
         }
         .allowsHitTesting(false)
-        .zIndex(2000)
+        .zIndex(4000)
     }
 }

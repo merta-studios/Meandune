@@ -23,34 +23,60 @@ struct AppTopBarShape: Shape {
     let cornerRadius: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        let radius = min(cornerRadius, rect.width / 2, rect.height / 2)
+        let radius = min(cornerRadius, min(rect.width / 2, rect.height))
         guard radius > 0 else { return Path(rect) }
+        let bottom = rect.maxY
+        let innerY = bottom - radius
+        let k = 0.5522847498
 
-        // Square at the system-bar edge. The lower corners deliberately flare
-        // outward/downward instead of using RoundedRectangle's inward cutouts.
-        // Quadratic controls make a negative/inverted corner appearance without
-        // requiring the iOS 26 negative-radius rectangle API.
-        let controlOutset = radius * 0.65
+        // Closed fill only. Its lower contour runs from the right side endpoint
+        // up to the higher inner edge and back down to the left side endpoint.
+        // The open border below uses the reverse, left-to-right segments.
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - radius))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.maxX - radius, y: rect.maxY),
-            control: CGPoint(
-                x: rect.maxX + controlOutset,
-                y: rect.maxY + controlOutset
-            )
+        path.addLine(to: CGPoint(x: rect.maxX, y: bottom))
+        path.addCurve(
+            to: CGPoint(x: rect.maxX - radius, y: innerY),
+            control1: CGPoint(x: rect.maxX, y: bottom - radius * k),
+            control2: CGPoint(x: rect.maxX - radius + radius * k, y: innerY)
         )
-        path.addLine(to: CGPoint(x: rect.minX + radius, y: rect.maxY))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.minX, y: rect.maxY - radius),
-            control: CGPoint(
-                x: rect.minX - controlOutset,
-                y: rect.maxY + controlOutset
-            )
+        path.addLine(to: CGPoint(x: rect.minX + radius, y: innerY))
+        path.addCurve(
+            to: CGPoint(x: rect.minX, y: bottom),
+            control1: CGPoint(x: rect.minX + radius - radius * k, y: innerY),
+            control2: CGPoint(x: rect.minX, y: bottom - radius * k)
         )
         path.closeSubpath()
+        return path
+    }
+}
+
+/// Only the lower edge and its two inverted corners are stroked. There is no
+/// closed rectangle stroke, so no gray rim appears on top, left or right.
+struct AppTopBarBorderShape: Shape {
+    let cornerRadius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let radius = min(cornerRadius, min(rect.width / 2, rect.height))
+        guard radius > 0 else { return Path() }
+        let bottom = rect.maxY
+        let innerY = bottom - radius
+        let k = 0.5522847498
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: bottom))
+        path.addCurve(
+            to: CGPoint(x: rect.minX + radius, y: innerY),
+            control1: CGPoint(x: rect.minX, y: bottom - radius * k),
+            control2: CGPoint(x: rect.minX + radius - radius * k, y: innerY)
+        )
+        path.addLine(to: CGPoint(x: rect.maxX - radius, y: innerY))
+        path.addCurve(
+            to: CGPoint(x: rect.maxX, y: bottom),
+            control1: CGPoint(x: rect.maxX - radius + radius * k, y: innerY),
+            control2: CGPoint(x: rect.maxX, y: bottom - radius * k)
+        )
+        // Deliberately do not closeSubpath: the side/top rims stay unstroked.
         return path
     }
 }
@@ -62,18 +88,9 @@ struct AppTopBar: View {
         ZStack {
             AppTopBarShape(cornerRadius: AppTopBarLayout.bottomCornerRadius)
                 .fill(ToolbarColors.background(for: colorScheme))
-            AppTopBarShape(cornerRadius: AppTopBarLayout.bottomCornerRadius)
+            AppTopBarBorderShape(cornerRadius: AppTopBarLayout.bottomCornerRadius)
                 .stroke(ToolbarColors.border(for: colorScheme), lineWidth: 1.25)
-                .padding(ToolbarLayout.borderInset)
         }
-        .shadow(
-            color: colorScheme == .dark
-                ? Color.black.opacity(0.28)
-                : Color.black.opacity(0.06),
-            radius: 7,
-            x: 0,
-            y: 3
-        )
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -228,10 +245,11 @@ struct ContentArea: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                Color(.systemGroupedBackground)
+                Color.clear
                 ToolbarView()
                 FloatingWindowHost(contentState: state)
                 PencilHoverOverlay(contentState: state)
+                    .zIndex(4000)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
@@ -266,18 +284,14 @@ struct ContentView: View {
         GeometryReader { root in
             let size = root.size
             let insets = systemInsets
-            let contentHeight = AppTopBarLayout.contentHeight(
-                for: size.height,
-                systemInsets: insets
-            )
 
-            VStack(spacing: 0) {
-                Color.clear.frame(width: size.width, height: insets.top)
+            ZStack(alignment: .topLeading) {
+                Color(.systemGroupedBackground)
                 AppTopBar()
                     .frame(width: size.width, height: AppTopBarLayout.height)
+                    .offset(y: insets.top)
                 ContentArea(state: contentState)
-                    .frame(width: size.width, height: contentHeight)
-                Color.clear.frame(width: size.width, height: insets.bottom)
+                    .frame(width: size.width, height: size.height)
             }
             .frame(width: size.width, height: size.height)
             .background(

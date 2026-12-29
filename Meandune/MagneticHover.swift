@@ -70,6 +70,9 @@ struct MagneticHoverTracker {
 struct MagneticHoverModifier: ViewModifier {
     let maximumOffset: CGFloat
     let isEnabled: Bool
+    /// Hover tracking remains available when motion is disabled. This lets
+    /// non-color controls show their normal hover state without moving.
+    let motionEnabled: Bool
     let onHoverChanged: ((Bool) -> Void)?
 
     @State private var tracker = MagneticHoverTracker()
@@ -77,7 +80,7 @@ struct MagneticHoverModifier: ViewModifier {
     @State private var hoverSize = CGSize.zero
 
     private var offset: CGSize {
-        guard let location else { return .zero }
+        guard motionEnabled, let location else { return .zero }
         return MagneticHover.offset(
             for: location,
             velocity: tracker.velocity,
@@ -148,12 +151,14 @@ extension View {
     func magneticHover(
         maximumOffset: CGFloat = MagneticHover.maximumOffset,
         isEnabled: Bool = true,
+        motionEnabled: Bool = true,
         onHoverChanged: ((Bool) -> Void)? = nil
     ) -> some View {
         self.modifier(
             MagneticHoverModifier(
                 maximumOffset: maximumOffset,
                 isEnabled: isEnabled,
+                motionEnabled: motionEnabled,
                 onHoverChanged: onHoverChanged
             )
         )

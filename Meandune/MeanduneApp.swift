@@ -48,6 +48,7 @@ final class MeanduneSceneDelegate: UIResponder, UIWindowSceneDelegate {
         (window as? SingleInputWindow)?.resetInput()
         pencilHoverController?.detach()
         pencilHoverController = nil
+        PencilHoverOverlayState.shared.reset()
         FloatingWindowManager.shared.dismissImmediately()
         window = nil
     }
@@ -178,7 +179,9 @@ final class SingleInputWindow: UIWindow {
     private func finishEndedTouches(_ touches: Set<UITouch>) {
         for touch in touches where touch.phase == .ended || touch.phase == .cancelled {
             if activeTargetTouch === touch {
-                activeTarget?.end()
+                let feedbackView = activeTarget?.feedbackView ?? touch.view ?? self
+                let location = touch.location(in: feedbackView)
+                activeTarget?.end(view: feedbackView, location: location)
                 activeTarget = nil
                 activeTargetTouch = nil
                 didAttemptTarget = false
@@ -285,6 +288,13 @@ final class SingleInputWindow: UIWindow {
             return
         }
 
+        // Pencil touches do not necessarily produce hover recognizer events
+        // while down. Feed admitted samples before routing the event to controls.
+        for touch in touches
+        where touch.type == .pencil && SingleInputGate.shared.isAdmitted(touch) {
+            PencilHoverOverlayState.shared.updateTouch(touch, in: self)
+        }
+
         // Start the close path on the began event, not on release. The manager
         // preserves its anchor so a second tap on the same button can reverse
         // or toggle the window without a stale pending presentation.
@@ -320,10 +330,11 @@ final class SingleInputWindow: UIWindow {
         didAttemptTarget = true
 
         let point = touch.location(in: self)
-        guard !FloatingWindowManager.shared.contains(point, in: self) else { return }
+        let insideFloatingWindow = FloatingWindowManager.shared.contains(point, in: self)
         guard let target = ToolbarInteractionRegistry.shared.target(
             at: point,
-            in: self
+            in: self,
+            floatingWindow: insideFloatingWindow
         ) else { return }
         activeTarget = target
 
@@ -352,5 +363,6 @@ final class SingleInputWindow: UIWindow {
         clearActiveTarget()
         knownTouches.removeAllObjects()
         SingleInputGate.shared.reset()
+        PencilHoverOverlayState.shared.reset()
     }
 }

@@ -366,4 +366,128 @@ final class MeanduneGeometryTests: XCTestCase {
         XCTAssertEqual(AppTopBarLayout.contentHeight(for: 800, systemInsets: insets), 698)
         XCTAssertEqual(AppTopBarLayout.contentHeight(for: 100, systemInsets: insets), 0)
     }
+
+    func testDockTrianglesAreRightIsoscelesAndInsideContainer() {
+        func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
+            sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y))
+        }
+        let containers = [
+            CGSize(width: 1000, height: 600),
+            CGSize(width: 600, height: 1000),
+            CGSize(width: 200, height: 1000),
+            CGSize(width: 1000, height: 200)
+        ]
+        for container in containers {
+            for side in ToolbarDockSide.allCases {
+                let vertices = ToolbarDockGeometry.triangleVertices(in: container, side: side)
+                XCTAssertEqual(vertices.count, 3)
+                guard vertices.count == 3 else { continue }
+                let hypotenuse = distance(vertices[0], vertices[1])
+                let firstLeg = distance(vertices[0], vertices[2])
+                let secondLeg = distance(vertices[1], vertices[2])
+                XCTAssertEqual(hypotenuse, min(container.width, container.height), accuracy: 0.01)
+                XCTAssertEqual(firstLeg, secondLeg, accuracy: 0.01)
+                XCTAssertEqual(hypotenuse, sqrt(2) * firstLeg, accuracy: 0.01)
+                let centroid = CGPoint(
+                    x: (vertices[0].x + vertices[1].x + vertices[2].x) / 3,
+                    y: (vertices[0].y + vertices[1].y + vertices[2].y) / 3
+                )
+                XCTAssertTrue(ToolbarDockGeometry.triangleContains(centroid, in: container, side: side))
+                for vertex in vertices {
+                    XCTAssertGreaterThanOrEqual(vertex.x, 0)
+                    XCTAssertLessThanOrEqual(vertex.x, container.width)
+                    XCTAssertGreaterThanOrEqual(vertex.y, 0)
+                    XCTAssertLessThanOrEqual(vertex.y, container.height)
+                }
+            }
+        }
+    }
+
+    func testUnrestrictedDragAndReleaseAlwaysSettlesOnEdge() {
+        let container = CGSize(width: 1000, height: 600)
+        let requested = CGPoint(x: -80, y: 900)
+        assertPoint(ToolbarDockGeometry.dragCenter(requested, for: container), requested)
+
+        let points = ToolbarDockGeometry.gripperPoints(center: requested)
+        let side = ToolbarDockGeometry.dockSide(forGripperPoints: points, in: container)
+        let visible = ToolbarDockGeometry.visibleSize(for: container, dock: side)
+        let settled = ToolbarDockGeometry.settledCenter(
+            requested,
+            for: container,
+            visibleSize: visible,
+            dock: side
+        )
+        let bounds = ToolbarDockGeometry.boundsSize(for: visible, dock: side, in: container)
+        switch side {
+        case .leading:
+            XCTAssertEqual(settled.x, ToolbarLayout.edgeMargin + bounds.width / 2, accuracy: 0.01)
+        case .trailing:
+            XCTAssertEqual(settled.x, container.width - ToolbarLayout.edgeMargin - bounds.width / 2, accuracy: 0.01)
+        case .top:
+            XCTAssertEqual(settled.y, ToolbarLayout.edgeMargin + bounds.height / 2, accuracy: 0.01)
+        case .bottom:
+            XCTAssertEqual(settled.y, container.height - ToolbarLayout.edgeMargin - bounds.height / 2, accuracy: 0.01)
+        }
+        XCTAssertNotEqual(settled, requested)
+
+        let middle = CGPoint(x: 500, y: 300)
+        let middleSide = ToolbarDockGeometry.dockSide(for: middle, in: container)
+        let middleVisible = ToolbarDockGeometry.visibleSize(for: container, dock: middleSide)
+        let middleSettled = ToolbarDockGeometry.settledCenter(
+            middle,
+            for: container,
+            visibleSize: middleVisible,
+            dock: middleSide
+        )
+        XCTAssertNotEqual(middleSettled, middle)
+    }
+
+    func testSideDockRotationAndPositionMemory() {
+        let container = CGSize(width: 1000, height: 600)
+        XCTAssertEqual(ToolbarDockGeometry.rotation(for: .leading, in: container).degrees, 90, accuracy: 0.001)
+        XCTAssertEqual(ToolbarDockGeometry.rotation(for: .top, in: container).degrees, 0, accuracy: 0.001)
+        let visible = ToolbarDockGeometry.visibleSize(for: container, dock: .leading)
+        let center = ToolbarDockGeometry.settledCenter(
+            CGPoint(x: 500, y: 300),
+            for: container,
+            visibleSize: visible,
+            dock: .leading
+        )
+        let bounds = ToolbarDockGeometry.boundsSize(for: visible, dock: .leading, in: container)
+        XCTAssertEqual(center.x, ToolbarLayout.edgeMargin + bounds.width / 2, accuracy: 0.01)
+        let memory = ToolbarDockPositionMemory(
+            containerSize: container,
+            center: center,
+            visibleSize: visible,
+            dock: .leading
+        )
+        let resized = CGSize(width: 800, height: 1000)
+        let resizedCenter = memory.center(for: resized)
+        let resizedBounds = ToolbarDockGeometry.boundsSize(
+            for: ToolbarDockGeometry.visibleSize(for: resized, dock: .leading),
+            dock: .leading,
+            in: resized
+        )
+        XCTAssertEqual(resizedCenter.x, ToolbarLayout.edgeMargin + resizedBounds.width / 2, accuracy: 0.01)
+    }
+
+    func testGripperPointsAreSixAndVerticallyCentered() {
+        let center = CGPoint(x: 120, y: 240)
+        let points = ToolbarDockGeometry.gripperPoints(center: center)
+        XCTAssertEqual(points.count, 6)
+        let meanX = points.reduce(CGFloat(0)) { $0 + $1.x } / CGFloat(points.count)
+        let meanY = points.reduce(CGFloat(0)) { $0 + $1.y } / CGFloat(points.count)
+        XCTAssertEqual(meanX, center.x + ToolbarLayout.gripperDotHorizontalOffset, accuracy: 0.01)
+        XCTAssertEqual(meanY, center.y, accuracy: 0.01)
+        XCTAssertEqual(ToolbarLayout.gripperGridHeight, 21.5, accuracy: 0.01)
+    }
+
+    func testVerticalScrollingAndMiniWindowAnimationConstants() {
+        let short = CGSize(width: 1000, height: 100)
+        XCTAssertTrue(ToolbarLayout.canScroll(for: short))
+        XCTAssertEqual(ToolbarLayout.visibleSize(for: short).height, 76, accuracy: 0.01)
+        XCTAssertLessThan(FloatingWindowAnimation.duration, 0.22)
+        XCTAssertLessThan(FloatingWindowAnimation.openingScale, 0.88)
+    }
+
 }

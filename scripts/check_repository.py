@@ -30,8 +30,8 @@ def main() -> None:
         "Meandune/PencilPro/apple_pencil_pro_albedo.png",
         "Meandune.xcodeproj/project.pbxproj",
         "Meandune.xcodeproj/xcshareddata/xcschemes/Meandune.xcscheme",
-        ".github/workflows/ci.yml",
-        ".github/workflows/repository-checks.yml",
+        # Only the IPA workflow is part of the project. The removed code and
+        # repository workflows must not be restored to satisfy this check.
         ".github/workflows/00-ipa.yml",
     )
     for relative_path in required_files:
@@ -51,8 +51,16 @@ def main() -> None:
         'TARGETED_DEVICE_FAMILY = "2";' in project,
         "Das App-Target ist nicht auf iPad ausgerichtet.",
     )
-    for filename in ("MeanduneApp.swift", "ContentView.swift", "ToolbarView.swift"):
+    for filename in (
+        "MeanduneApp.swift",
+        "ContentView.swift",
+        "ToolbarView.swift",
+        "ToolbarDockGeometry.swift",
+        "FloatingWindow.swift",
+        "PencilHoverOverlay.swift",
+    ):
         require(f"path = {filename};" in project, f"{filename} ist nicht im Xcode-Projekt referenziert.")
+        require(f"{filename} in Sources" in project, f"{filename} fehlt im App-Sources-Phase.")
     require("path = Assets.xcassets;" in project, "Der Asset-Katalog ist nicht im Xcode-Projekt referenziert.")
     for filename in ("PencilProGeometry.bin", "apple_pencil_pro_albedo.png"):
         require(f"path = {filename};" in project, f"{filename} ist nicht im Xcode-Projekt referenziert.")
