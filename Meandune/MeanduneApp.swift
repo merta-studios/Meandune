@@ -363,6 +363,13 @@ final class SingleInputWindow: UIWindow {
         }
     }
 
+    override func touchesEstimatedPropertiesUpdated(_ touches: Set<UITouch>) {
+        for touch in touches where touch.type == .pencil {
+            PencilHoverOverlayState.shared.updateEstimatedProperties(touch, in: self)
+        }
+        super.touchesEstimatedPropertiesUpdated(touches)
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil { resetInput() }

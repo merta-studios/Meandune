@@ -2,6 +2,8 @@ import SwiftUI
 import Foundation
 import UIKit
 import QuartzCore
+import Metal
+import MetalKit
 import simd
 
 /// FBX-derived, centered millimeter meshes for the mirror reflection.
@@ -205,32 +207,27 @@ enum PencilReflectionTransform {
         )
     }
 
-    /// Searches the 360 one-degree headings exactly as specified. Strictly
-    /// greater scores keep the first heading when two scores tie.
-    private static func bestHeading(for axis: SIMD3<Float>) -> SIMD3<Float> {
-        var bestScore = -Float.infinity
-        var bestTwist: Float = 0
-        for degree in 0..<360 {
-            let phi = Float(degree) * Float.pi / 180
-            let heading = SIMD3<Float>(x: cos(phi), y: -sin(phi), z: 0)
-            let fold = simd_dot(heading, axis) / (1 + axis.z)
-            let x = heading - fold * (axis + SIMD3<Float>(x: 0, y: 0, z: 1))
-            let score = -simd_dot(heading, axis) + 0.0001 * (-x.y)
-            if score > bestScore {
-                bestScore = score
-                bestTwist = phi
-            }
+    /// Build a stable orthonormal basis without searching for a heading. The
+    /// model's flat side is local -x; project screen-up onto the plane normal
+    /// to the pencil and negate it for local +x. This keeps -x toward screen-up
+    /// without the quadrant-dependent 180-degree flips of a heading search.
+    private static func modelXAxis(for axis: SIMD3<Float>) -> SIMD3<Float> {
+        let screenUp = SIMD3<Float>(x: 0, y: 1, z: 0)
+        var flatUp = screenUp - simd_dot(screenUp, axis) * axis
+        if simd_length(flatUp) < 0.0001 {
+            // The pencil axis itself is screen-vertical. Use the viewing
+            // direction as a deterministic fallback instead of flipping basis.
+            let viewUp = SIMD3<Float>(x: 0, y: 0, z: 1)
+            flatUp = viewUp - simd_dot(viewUp, axis) * axis
         }
-        return SIMD3<Float>(x: cos(bestTwist), y: -sin(bestTwist), z: 0)
+        return normalized(-flatUp)
     }
 
     /// Columns are (S*x, S*y, S*a, origin), with the model's original z axis
     /// running from -83 to +83 and its flat side on -x.
     static func worldFromModel(for sample: PencilReflectionSample) -> simd_float4x4 {
         let axis = normalized(sample.lean)
-        let heading = bestHeading(for: axis)
-        let fold = simd_dot(heading, axis) / (1 + axis.z)
-        let x = normalized(heading - fold * (axis + SIMD3<Float>(x: 0, y: 0, z: 1)))
+        let x = modelXAxis(for: axis)
         let y = normalized(simd_cross(axis, x))
         let center = sample.tip + SIMD3<Float>(
             x: 0,
@@ -392,13 +389,8 @@ enum PencilReflectionTransform {
         var color = baseColor(for: modelPosition, isTip: isTip) * light
         color += SIMD3<Float>(x: sheen + edge, y: sheen + edge, z: sheen + edge)
 
-        if modelPosition.z >= -74.8 && modelPosition.z <= -74.2 {
-            let xyLength = sqrt(
-                modelPosition.x * modelPosition.x + modelPosition.y * modelPosition.y
-            )
-            let depth = 2.434 + 0.2186 * (modelPosition.z + 74.799) - xyLength
-            color *= 1 - 0.85 * smoothstep(0.02, 0.12, depth)
-        }
+        // The reflection has no artificial self-shadow band. Lighting is
+        // neutral and view-dependent; distance is handled only by alpha fog.
         return color
     }
 }
@@ -526,7 +518,7 @@ final class PencilReflectionView: UIView {
             smoothing = PencilReflectionSmoothingState(pose)
             displayedPose = pose
             previousTimestamp = 0
-            setNeedsDisplay()
+            requestRender()
         }
     }
 
@@ -534,6 +526,8 @@ final class PencilReflectionView: UIView {
     private var smoothing: PencilReflectionSmoothingState?
     private var displayLink: CADisplayLink?
     private let rasterizer = PencilReflectionRasterizer()
+    private var metalView: MTKView?
+    private var metalRenderer: PencilReflectionMetalRenderer?
     private var previousTimestamp: CFTimeInterval = 0
     private var softness: Float = 0.001
 
@@ -552,6 +546,36 @@ final class PencilReflectionView: UIView {
         isOpaque = false
         isUserInteractionEnabled = false
         contentMode = .redraw
+
+        // Metal keeps the reflection smooth at native resolution. The CPU
+        // rasterizer remains a fallback for devices without a Metal device.
+        if let device = MTLCreateSystemDefaultDevice(),
+           let renderer = PencilReflectionMetalRenderer(device: device) {
+            let view = MTKView(frame: bounds, device: device)
+            view.colorPixelFormat = .bgra8Unorm
+            view.depthStencilPixelFormat = .depth32Float
+            view.sampleCount = PencilReflectionMetalRenderer.sampleCount
+            view.autoResizeDrawable = true
+            view.contentScaleFactor = UIScreen.main.scale
+            view.preferredFramesPerSecond = 60
+            view.isOpaque = false
+            view.backgroundColor = .clear
+            view.isUserInteractionEnabled = false
+            view.isAccessibilityElement = false
+            view.accessibilityElementsHidden = true
+            view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.isHidden = true
+            metalView = view
+            metalRenderer = renderer
+            addSubview(view)
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        metalView?.contentScaleFactor = window?.screen.scale ?? UIScreen.main.scale
+        metalView?.frame = bounds
+        requestRender()
     }
 
     deinit {
@@ -562,8 +586,12 @@ final class PencilReflectionView: UIView {
         super.didMoveToWindow()
         if window == nil {
             stopDisplayLink()
+            metalView?.isHidden = true
         } else {
+            metalView?.contentScaleFactor = window?.screen.scale ?? UIScreen.main.scale
+            metalView?.isHidden = pose == nil
             startDisplayLinkIfNeeded()
+            requestRender()
         }
     }
 
@@ -572,6 +600,7 @@ final class PencilReflectionView: UIView {
         smoothing = nil
         displayedPose = nil
         previousTimestamp = 0
+        metalView?.isHidden = true
     }
 
     private var millimetersPerPoint: CGFloat {
@@ -592,7 +621,8 @@ final class PencilReflectionView: UIView {
             smoothing = nil
             displayedPose = nil
             previousTimestamp = 0
-            setNeedsDisplay()
+            metalView?.isHidden = true
+            requestRender()
             return
         }
 
@@ -610,7 +640,8 @@ final class PencilReflectionView: UIView {
             displayedPose = pose
             previousTimestamp = 0
         }
-        setNeedsDisplay()
+        metalView?.isHidden = false
+        requestRender()
         startDisplayLinkIfNeeded()
     }
 
@@ -646,10 +677,42 @@ final class PencilReflectionView: UIView {
             displayedPose = state.step(to: targetPose, dt: deltaTime, softness: softness)
             smoothing = state
         }
-        setNeedsDisplay()
+        requestRender()
+    }
+
+    private func requestRender() {
+        guard let renderer = metalRenderer, let view = metalView else {
+            setNeedsDisplay()
+            return
+        }
+        guard let displayedPose, !view.isHidden,
+              bounds.width > 0, bounds.height > 0 else { return }
+        let screen = window?.screen ?? UIScreen.main
+        let sample = PencilReflectionTransform.sample(
+            for: displayedPose,
+            viewSize: bounds.size,
+            nativeScale: screen.nativeScale,
+            pixelSize: screen.nativeBounds.size
+        )
+        let world = PencilReflectionTransform.worldFromModel(for: sample)
+        let projection = PencilReflectionTransform.projection(
+            for: sample,
+            viewSize: bounds.size,
+            millimetersPerPoint: PencilReflectionTransform.millimetersPerPoint(
+                nativeScale: screen.nativeScale,
+                pixelSize: screen.nativeBounds.size
+            )
+        )
+        renderer.render(
+            in: view,
+            worldFromModel: world,
+            projection: projection,
+            sample: sample
+        )
     }
 
     override func draw(_ rect: CGRect) {
+        guard metalRenderer == nil else { return }
         guard let displayedPose, bounds.width > 0, bounds.height > 0,
               let context = UIGraphicsGetCurrentContext() else { return }
         let screen = window?.screen ?? UIScreen.main
@@ -697,8 +760,10 @@ struct PencilReflectionRepresentable: UIViewRepresentable {
     }
 
     func updateUIView(_ view: PencilReflectionView, context: Context) {
-        view.isTouching = isTouching
+        // Install the new contact pose before changing the filter mode so the
+        // reset cannot briefly smooth the old hover location.
         view.pose = pose
+        view.isTouching = isTouching
     }
 
     static func dismantleUIView(_ view: PencilReflectionView, coordinator: Coordinator) {

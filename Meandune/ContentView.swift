@@ -289,9 +289,14 @@ struct ContentView: View {
 
             ZStack(alignment: .topLeading) {
                 Color(.systemGroupedBackground)
+                // Fill the window's top inset with the bar itself. Offsetting
+                // only the 76-point shape leaves the grouped background visible
+                // as a gray strip when a window is inset from the system bar.
                 AppTopBar()
-                    .frame(width: size.width, height: AppTopBarLayout.height)
-                    .offset(y: insets.top)
+                    .frame(
+                        width: size.width,
+                        height: insets.top + AppTopBarLayout.height
+                    )
                 ContentArea(state: contentState)
                     .frame(width: size.width, height: size.height)
             }

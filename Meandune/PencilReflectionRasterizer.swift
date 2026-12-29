@@ -1,5 +1,7 @@
 import Foundation
 import UIKit
+import Metal
+import MetalKit
 import simd
 
 /// A small z-buffered software rasterizer for the FBX-derived Pencil Pro
@@ -206,16 +208,10 @@ final class PencilReflectionRasterizer {
                 depths[pixel] = worldHeight
 
                 let fog = PencilReflectionTransform.hidden(for: worldHeight)
+                // Distance changes only coverage. In particular, do not mix
+                // the model toward a dark background color as fog increases.
                 let alpha = 1 - fog
                 let linear = pa * a.color + pb * b.color + pc * c.color
-                let noise = Self.noise(x: x, y: y)
-                // The guide blends in square-root space. Mix toward the dark
-                // glass color for fog, then premultiply once for CGImage.
-                let background = SIMD3<Float>(
-                    x: 0.0035,
-                    y: 0.0040,
-                    z: 0.0050
-                )
                 func channel(_ index: Int, _ vector: SIMD3<Float>) -> Float {
                     switch index {
                     case 0: return vector.x
@@ -224,9 +220,7 @@ final class PencilReflectionRasterizer {
                     }
                 }
                 func shadedChannel(_ index: Int) -> Float {
-                    let source = sqrt(Self.clamp(channel(index, linear)))
-                    let fogColor = sqrt(Self.clamp(channel(index, background)))
-                    return Self.clamp(source * (1 - fog) + fogColor * fog + noise / 255)
+                    sqrt(Self.clamp(channel(index, linear)))
                 }
                 let display = SIMD3<Float>(
                     x: shadedChannel(0),
@@ -241,16 +235,226 @@ final class PencilReflectionRasterizer {
         }
     }
 
-    private static func noise(x: Int, y: Int) -> Float {
-        let value = sin(Float(x) * 12.9898 + Float(y) * 78.233) * 43758.5453
-        return value - floor(value) - 0.5
-    }
-
     private static func clamp(_ value: Float) -> Float {
         min(max(value, 0), 1)
     }
 
     private static func byte(_ value: Float) -> UInt8 {
         UInt8(clamp(value) * 255 + 0.5)
+    }
+}
+/// GPU renderer for the single Pencil Pro reflection. The mesh data stays in
+/// the existing PNC2 resources; the compiled Metal library is bundled by Xcode.
+final class PencilReflectionMetalRenderer {
+    static let sampleCount = 4
+    private static let baseOpacity: Float = 1
+
+    /// Scalar floats deliberately match the Metal vertex struct byte for byte.
+    private struct Vertex {
+        var px: Float
+        var py: Float
+        var pz: Float
+        var nx: Float
+        var ny: Float
+        var nz: Float
+
+        init(_ vertex: PencilReflectionVertex) {
+            px = vertex.position.x
+            py = vertex.position.y
+            pz = vertex.position.z
+            nx = vertex.normal.x
+            ny = vertex.normal.y
+            nz = vertex.normal.z
+        }
+    }
+
+    private struct Mesh {
+        let vertexBuffer: MTLBuffer
+        let indexBuffer: MTLBuffer
+        let indexCount: Int
+    }
+
+    private let commandQueue: MTLCommandQueue
+    private let pipelineState: MTLRenderPipelineState
+    private let depthStencilState: MTLDepthStencilState
+    private let shaft: Mesh
+    private let tip: Mesh
+    private let worldBuffer: MTLBuffer
+    private let projectionBuffer: MTLBuffer
+    private let eyeBuffer: MTLBuffer
+    private let axisBuffer: MTLBuffer
+    private let settingsBuffer: MTLBuffer
+
+    init?(device: MTLDevice) {
+        guard let queue = device.makeCommandQueue(),
+              let library = device.newDefaultLibrary(),
+              let vertexFunction = library.makeFunction(name: "pencilVertexShader"),
+              let fragmentFunction = library.makeFunction(name: "pencilFragmentShader"),
+              let shaft = Self.makeMesh(device: device, mesh: PencilReflectionModel.shaft),
+              let tip = Self.makeMesh(device: device, mesh: PencilReflectionModel.tip),
+              let worldBuffer = device.makeBuffer(
+                length: MemoryLayout<simd_float4x4>.stride,
+                options: .storageModeShared
+              ),
+              let projectionBuffer = device.makeBuffer(
+                length: MemoryLayout<simd_float4x4>.stride,
+                options: .storageModeShared
+              ),
+              let eyeBuffer = device.makeBuffer(length: 16, options: .storageModeShared),
+              let axisBuffer = device.makeBuffer(length: 16, options: .storageModeShared),
+              let settingsBuffer = device.makeBuffer(length: 16, options: .storageModeShared)
+        else { return nil }
+
+        let pipelineDescriptor = MTLRenderPipelineDescriptor()
+        pipelineDescriptor.vertexFunction = vertexFunction
+        pipelineDescriptor.fragmentFunction = fragmentFunction
+        pipelineDescriptor.rasterSampleCount = Self.sampleCount
+        pipelineDescriptor.depthAttachmentPixelFormat = .depth32Float
+        pipelineDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+        pipelineDescriptor.colorAttachments[0].blendingEnabled = true
+        pipelineDescriptor.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
+        pipelineDescriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+        pipelineDescriptor.colorAttachments[0].sourceAlphaBlendFactor = .one
+        pipelineDescriptor.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        guard let pipelineState = try? device.makeRenderPipelineState(descriptor: pipelineDescriptor) else {
+            return nil
+        }
+
+        let depthDescriptor = MTLDepthStencilDescriptor()
+        depthDescriptor.depthCompareFunction = .less
+        depthDescriptor.isDepthWriteEnabled = true
+        guard let depthStencilState = try? device.makeDepthStencilState(descriptor: depthDescriptor) else {
+            return nil
+        }
+
+        commandQueue = queue
+        self.pipelineState = pipelineState
+        self.depthStencilState = depthStencilState
+        self.shaft = shaft
+        self.tip = tip
+        self.worldBuffer = worldBuffer
+        self.projectionBuffer = projectionBuffer
+        self.eyeBuffer = eyeBuffer
+        self.axisBuffer = axisBuffer
+        self.settingsBuffer = settingsBuffer
+    }
+
+    private static func makeBuffer<T>(
+        device: MTLDevice,
+        values: [T]
+    ) -> MTLBuffer? {
+        guard !values.isEmpty else { return nil }
+        return values.withUnsafeBytes { rawBuffer in
+            guard let baseAddress = rawBuffer.baseAddress else { return nil }
+            return device.makeBuffer(
+                bytes: baseAddress,
+                length: rawBuffer.count,
+                options: .storageModeShared
+            )
+        }
+    }
+
+    private static func makeMesh(
+        device: MTLDevice,
+        mesh: PencilReflectionMesh
+    ) -> Mesh? {
+        let vertices = mesh.vertices.map(Vertex.init)
+        guard let vertexBuffer = makeBuffer(device: device, values: vertices),
+              let indexBuffer = makeBuffer(device: device, values: mesh.indices) else {
+            return nil
+        }
+        return Mesh(
+            vertexBuffer: vertexBuffer,
+            indexBuffer: indexBuffer,
+            indexCount: mesh.indices.count
+        )
+    }
+
+    private func copy<T>(_ value: T, into buffer: MTLBuffer) {
+        withUnsafeBytes(of: value) { rawBuffer in
+            buffer.contents().copyMemory(from: rawBuffer.baseAddress!, count: rawBuffer.count)
+        }
+    }
+
+    func render(
+        in view: MTKView,
+        worldFromModel: simd_float4x4,
+        projection: simd_float4x4,
+        sample: PencilReflectionSample
+    ) {
+        guard let drawable = view.currentDrawable,
+              let renderPass = view.currentRenderPassDescriptor else { return }
+
+        copy(worldFromModel, into: worldBuffer)
+        copy(projection, into: projectionBuffer)
+        // The projection uses the virtual eye below the glass. The fragment
+        // shader uses the same eye position for neutral view-dependent light.
+        copy(
+            SIMD4<Float>(
+                x: sample.tip.x,
+                y: sample.tip.y,
+                z: -PencilReflectionTransform.eyeHeight,
+                w: 1
+            ),
+            into: eyeBuffer
+        )
+        let axis = worldFromModel.columns.2
+        copy(SIMD4<Float>(x: axis.x, y: axis.y, z: axis.z, w: 0), into: axisBuffer)
+        copy(
+            SIMD4<Float>(
+                x: PencilReflectionTransform.fogStart,
+                y: PencilReflectionTransform.fogEnd,
+                z: Self.baseOpacity,
+                w: 0
+            ),
+            into: settingsBuffer
+        )
+
+        renderPass.colorAttachments[0].loadAction = .clear
+        renderPass.colorAttachments[0].clearColor = MTLClearColor(
+            red: 0,
+            green: 0,
+            blue: 0,
+            alpha: 0
+        )
+        renderPass.colorAttachments[0].storeAction = .multisampleResolve
+        renderPass.depthAttachment.loadAction = .clear
+        renderPass.depthAttachment.clearDepth = 1
+        renderPass.depthAttachment.storeAction = .dontCare
+
+        guard let commandBuffer = commandQueue.makeCommandBuffer(),
+              let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPass) else {
+            return
+        }
+        encoder.setRenderPipelineState(pipelineState)
+        encoder.setDepthStencilState(depthStencilState)
+        encoder.setCullMode(.none)
+        encoder.setViewport(MTLViewport(
+            originX: 0,
+            originY: 0,
+            width: Double(drawable.texture.width),
+            height: Double(drawable.texture.height),
+            znear: 0,
+            zfar: 1
+        ))
+        encoder.setVertexBuffer(worldBuffer, offset: 0, index: 1)
+        encoder.setVertexBuffer(projectionBuffer, offset: 0, index: 2)
+        encoder.setFragmentBuffer(eyeBuffer, offset: 0, index: 0)
+        encoder.setFragmentBuffer(axisBuffer, offset: 0, index: 1)
+        encoder.setFragmentBuffer(settingsBuffer, offset: 0, index: 2)
+
+        for mesh in [shaft, tip] {
+            encoder.setVertexBuffer(mesh.vertexBuffer, offset: 0, index: 0)
+            encoder.drawIndexedPrimitives(
+                type: .triangle,
+                indexCount: mesh.indexCount,
+                indexType: .uint16,
+                indexBuffer: mesh.indexBuffer,
+                indexBufferOffset: 0
+            )
+        }
+        encoder.endEncoding()
+        commandBuffer.present(drawable)
+        commandBuffer.commit()
     }
 }

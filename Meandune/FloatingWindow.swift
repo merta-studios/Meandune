@@ -537,11 +537,15 @@ struct LiquidGlassCloseButton: View {
             } label: {
                 closeIcon
             }
-            // Apple owns the hover, magnetic response and press animation.
+            .labelStyle(.iconOnly)
+            // Use the system button material and its native interactive
+            // response. Adding glassEffect on top of a glass button creates a
+            // second capsule and suppresses the expected circular behavior.
             .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
             .frame(width: 40, height: 40)
+            .clipShape(Circle())
             .contentShape(Circle())
-            .glassEffect(.regular.interactive(), in: Circle())
         } else {
             Button {
                 FloatingWindowManager.shared.dismiss()

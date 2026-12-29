@@ -1,6 +1,17 @@
 import SwiftUI
 import UIKit
 
+/// UIKit's azimuth unit vector is expressed in the receiving view's
+/// coordinates. Converting the vector once gives hover and contact exactly the
+/// same angle convention, including diagonal directions.
+private func pencilAzimuth(from vector: CGVector, fallback: CGFloat) -> CGFloat {
+    let lengthSquared = vector.dx * vector.dx + vector.dy * vector.dy
+    guard vector.dx.isFinite, vector.dy.isFinite, lengthSquared > 0.000001 else {
+        return fallback
+    }
+    return CGFloat(atan2(Double(vector.dy), Double(vector.dx)))
+}
+
 struct PencilHoverPoseData: Equatable {
     let location: CGPoint
     let altitude: CGFloat
@@ -19,6 +30,7 @@ final class PencilHoverOverlayState: ObservableObject {
     private var generation = 0
     private var sessionTransition = false
     private var pendingPose: PencilHoverPoseData?
+    private var estimatedPoses: [NSNumber: PencilHoverPoseData] = [:]
 
     private init() {}
 
@@ -74,8 +86,35 @@ final class PencilHoverOverlayState: ObservableObject {
         visibility = 1
     }
 
+    /// Contact input is continuous and must not wait for the hover session's
+    /// fade timer. The reflection's own smoothing supplies the visual easing.
+    func showTouch(
+        _ newPose: PencilHoverPoseData,
+        millimetersPerPoint: CGFloat = 1
+    ) {
+        guard newPose.location.x.isFinite, newPose.location.y.isFinite else { return }
+        isTouching = true
+        generation += 1
+        sessionTransition = false
+        pendingPose = nil
+        pose = newPose
+        fadeDuration = 0.1
+        visibility = 1
+    }
+
+    /// A hover recognizer can also receive contact touches on some systems.
+    /// Never let that secondary source overwrite an admitted contact pose.
+    func showHover(
+        _ newPose: PencilHoverPoseData,
+        millimetersPerPoint: CGFloat = 1
+    ) {
+        guard !isTouching else { return }
+        show(newPose, millimetersPerPoint: millimetersPerPoint)
+    }
+
     func hide() {
         isTouching = false
+        estimatedPoses.removeAll()
         generation += 1
         let token = generation
         sessionTransition = false
@@ -90,12 +129,46 @@ final class PencilHoverOverlayState: ObservableObject {
 
     func reset() {
         isTouching = false
+        estimatedPoses.removeAll()
         generation += 1
         sessionTransition = false
         pendingPose = nil
         pose = nil
         visibility = 0
         fadeDuration = 0.3
+    }
+
+    private func makePose(
+        for touch: UITouch,
+        in view: UIView,
+        hoverDistance: CGFloat = 0
+    ) -> PencilHoverPoseData {
+        let roll: CGFloat
+        if #available(iOS 17.5, *) {
+            roll = touch.rollAngle
+        } else {
+            roll = 0
+        }
+        let altitude: CGFloat
+        let azimuth: CGFloat
+        if #available(iOS 16.4, *) {
+            altitude = touch.altitudeAngle
+            let vector = touch.azimuthUnitVector(in: view)
+            azimuth = pencilAzimuth(
+                from: vector,
+                fallback: touch.azimuthAngle(in: view)
+            )
+        } else {
+            altitude = .pi / 3
+            azimuth = 0
+        }
+        return PencilHoverPoseData(
+            location: touch.location(in: view),
+            altitude: altitude,
+            azimuth: azimuth,
+            hoverDistance: hoverDistance,
+            roll: roll
+        )
     }
 
     /// UIKit delivers pencil touches through the window rather than through
@@ -111,33 +184,51 @@ final class PencilHoverOverlayState: ObservableObject {
         guard touch.phase == .began || touch.phase == .moved || touch.phase == .stationary else {
             return
         }
-        isTouching = true
-        let roll: CGFloat
-        if #available(iOS 17.5, *) {
-            roll = touch.rollAngle
-        } else {
-            roll = 0
+        let newPose = makePose(for: touch, in: view)
+        if let index = touch.estimationUpdateIndex {
+            let expected = touch.estimatedPropertiesExpectingUpdates
+            if expected.contains(.azimuth) || expected.contains(.altitude) {
+                estimatedPoses[index] = newPose
+            } else {
+                estimatedPoses.removeValue(forKey: index)
+            }
         }
-        let altitude: CGFloat
-        let azimuth: CGFloat
-        if #available(iOS 16.4, *) {
-            altitude = touch.altitudeAngle
-            azimuth = touch.azimuthAngle(in: view)
-        } else {
-            altitude = .pi / 3
-            azimuth = 0
-        }
-        show(
-            PencilHoverPoseData(
-                location: touch.location(in: view),
-                altitude: altitude,
-                azimuth: azimuth,
-                hoverDistance: 0,
-                roll: roll
-            ),
-            millimetersPerPoint: Self.millimetersPerPoint(for: view)
-        )
+        showTouch(newPose, millimetersPerPoint: Self.millimetersPerPoint(for: view))
     }
+
+    /// UIKit can deliver the real azimuth/altitude after the original touch
+    /// event. The later values replace the cached estimates; the index only
+    /// correlates the update with the touch that requested it.
+    func updateEstimatedProperties(_ touch: UITouch, in view: UIView) {
+        guard touch.type == .pencil,
+              let index = touch.estimationUpdateIndex,
+              let previous = estimatedPoses[index] else { return }
+        guard touch.phase != .ended, touch.phase != .cancelled,
+              SingleInputGate.shared.isAdmitted(touch) else {
+            estimatedPoses.removeValue(forKey: index)
+            return
+        }
+        let current = makePose(for: touch, in: view)
+        let expected = touch.estimatedPropertiesExpectingUpdates
+        let updated = PencilHoverPoseData(
+            location: current.location,
+            altitude: current.altitude,
+            azimuth: current.azimuth,
+            hoverDistance: previous.hoverDistance,
+            roll: current.roll
+        )
+        if expected.contains(.altitude) || expected.contains(.azimuth) {
+            estimatedPoses[index] = updated
+        } else {
+            estimatedPoses.removeValue(forKey: index)
+        }
+        if isTouching || SingleInputGate.shared.isAdmitted(touch) {
+            showTouch(updated, millimetersPerPoint: Self.millimetersPerPoint(for: view))
+        } else {
+            showHover(updated, millimetersPerPoint: Self.millimetersPerPoint(for: view))
+        }
+    }
+
 }
 
 // A single recognizer is attached to the app window. It observes hover events
@@ -154,6 +245,7 @@ final class PencilHoverController: NSObject {
         recognizer.addTarget(self, action: #selector(handleHover(_:)))
         recognizer.allowedTouchTypes = [UITouch.TouchType.pencil.rawValue as NSNumber]
         recognizer.cancelsTouchesInView = false
+        recognizer.delaysTouchesEnded = false
     }
 
     func attach(to view: UIView) {
@@ -173,11 +265,16 @@ final class PencilHoverController: NSObject {
         guard let view = attachedView else { return }
         switch sender.state {
         case .began, .changed:
+            guard !state.isTouching else { return }
             let altitude: CGFloat
             let azimuth: CGFloat
             if #available(iOS 16.4, *) {
                 altitude = sender.altitudeAngle
-                azimuth = sender.azimuthAngle(in: view)
+                let vector = sender.azimuthUnitVector(in: view)
+                azimuth = pencilAzimuth(
+                    from: vector,
+                    fallback: sender.azimuthAngle(in: view)
+                )
             } else {
                 altitude = .pi / 3
                 azimuth = 0
@@ -194,7 +291,7 @@ final class PencilHoverController: NSObject {
             } else {
                 roll = 0
             }
-            state.show(
+            state.showHover(
                 PencilHoverPoseData(
                     location: sender.location(in: view),
                     altitude: altitude,
@@ -205,7 +302,9 @@ final class PencilHoverController: NSObject {
                 millimetersPerPoint: PencilHoverOverlayState.millimetersPerPoint(for: view)
             )
         case .ended, .cancelled, .failed:
-            state.hide()
+            if !state.isTouching {
+                state.hide()
+            }
         default:
             break
         }

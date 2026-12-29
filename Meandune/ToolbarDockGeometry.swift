@@ -33,6 +33,10 @@ extension EnvironmentValues {
 /// Pure geometry for unrestricted dragging, invisible docking triangles and
 /// settled bounds. The triangles are hit regions only; no view is drawn.
 enum ToolbarDockGeometry {
+    private static func requiresTopBarClearance(_ dock: ToolbarDockSide?) -> Bool {
+        dock == .top || dock == .leading || dock == .trailing
+    }
+
     static func shouldRotate(for side: ToolbarDockSide?, in container: CGSize) -> Bool {
         _ = container
         guard let side else { return false }
@@ -50,9 +54,14 @@ enum ToolbarDockGeometry {
         dock: ToolbarDockSide?,
         safeAreaInsets: UIEdgeInsets = .zero
     ) -> CGSize {
+        let additionalTopClearance = requiresTopBarClearance(dock) ? AppTopBarLayout.height : 0
         let available = CGSize(
             width: max(0, container.width - safeAreaInsets.left - safeAreaInsets.right),
-            height: max(0, container.height - safeAreaInsets.top - safeAreaInsets.bottom)
+            height: max(
+                0,
+                container.height - safeAreaInsets.top - additionalTopClearance
+                    - safeAreaInsets.bottom
+            )
         )
         let layoutContainer: CGSize
         if shouldRotate(for: dock, in: container) {
@@ -227,20 +236,69 @@ enum ToolbarDockGeometry {
         return CGPoint(x: center.x + offset.width, y: center.y + offset.height)
     }
 
-    /// Screen-space centers of the six upright dot glyphs. The glyph is
-    /// counter-rotated with the controls, so its 2×3 arrangement stays upright
-    /// even though the gripper's hit frame rotates with the toolbar.
-    static func gripperPoints(center: CGPoint) -> [CGPoint] {
+    /// Rotate a local offset into screen coordinates. SwiftUI's positive
+    /// quarter-turn maps local `(x, y)` to screen `(-y, x)`.
+    static func rotatedOffset(
+        _ offset: CGSize,
+        dock: ToolbarDockSide?,
+        in container: CGSize
+    ) -> CGSize {
+        guard shouldRotate(for: dock, in: container) else { return offset }
+        return CGSize(width: -offset.height, height: offset.width)
+    }
+
+    static func inverseRotatedOffset(
+        _ offset: CGSize,
+        dock: ToolbarDockSide?,
+        in container: CGSize
+    ) -> CGSize {
+        guard shouldRotate(for: dock, in: container) else { return offset }
+        return CGSize(width: offset.height, height: -offset.width)
+    }
+
+    /// Center of the six-dot glyph in screen coordinates. Keeping this separate
+    /// from the hit-frame center lets a drag preserve the exact local point
+    /// underneath the user's input while the toolbar changes orientation.
+    static func gripperDotCenter(
+        center: CGPoint,
+        dock: ToolbarDockSide? = nil,
+        in container: CGSize = .zero
+    ) -> CGPoint {
+        let offset = rotatedOffset(
+            CGSize(width: ToolbarLayout.gripperDotHorizontalOffset, height: 0),
+            dock: dock,
+            in: container
+        )
+        return CGPoint(x: center.x + offset.width, y: center.y + offset.height)
+    }
+
+    /// Screen-space centers of the six dots. Horizontal docks use the upright
+    /// 2×3 grid; vertical docks rotate that grid with the bar. The hit frame
+    /// and the glyph therefore use exactly the same transform as the toolbar.
+    static func gripperPoints(
+        center: CGPoint,
+        dock: ToolbarDockSide? = nil,
+        in container: CGSize = .zero
+    ) -> [CGPoint] {
         let columnOffset = (ToolbarLayout.gripperDotSize + ToolbarLayout.gridSpacing) / 2
         let rowOffset = ToolbarLayout.gripperDotSize + ToolbarLayout.gridSpacing
+        let dotCenter = gripperDotCenter(center: center, dock: dock, in: container)
         var points: [CGPoint] = []
         points.reserveCapacity(ToolbarLayout.gripperDotCount)
         for row in -1...1 {
             for column in [-1, 1] {
+                let local = CGPoint(
+                    x: CGFloat(column) * columnOffset,
+                    y: CGFloat(row) * rowOffset
+                )
+                let offset = rotatedOffset(
+                    CGSize(width: local.x, height: local.y),
+                    dock: dock,
+                    in: container
+                )
                 points.append(CGPoint(
-                    x: center.x + ToolbarLayout.gripperDotHorizontalOffset
-                        + CGFloat(column) * columnOffset,
-                    y: center.y + CGFloat(row) * rowOffset
+                    x: dotCenter.x + offset.width,
+                    y: dotCenter.y + offset.height
                 ))
             }
         }
@@ -319,21 +377,23 @@ enum ToolbarDockGeometry {
     private static func verticalRange(
         for bounds: CGSize,
         in container: CGSize,
-        safeAreaInsets: UIEdgeInsets = .zero
+        safeAreaInsets: UIEdgeInsets = .zero,
+        additionalTopClearance: CGFloat = 0
     ) -> ClosedRange<CGFloat> {
+        let top = safeAreaInsets.top + additionalTopClearance
         let availableHeight = max(
             0,
-            container.height - safeAreaInsets.top - safeAreaInsets.bottom
+            container.height - top - safeAreaInsets.bottom
         )
         guard bounds.height < availableHeight else {
-            let center = safeAreaInsets.top + availableHeight / 2
+            let center = top + availableHeight / 2
             return center...center
         }
         let margin = min(
             ToolbarLayout.edgeMargin,
             max(0, (availableHeight - bounds.height) / 2)
         )
-        let lower = safeAreaInsets.top + margin + bounds.height / 2
+        let lower = top + margin + bounds.height / 2
         let upper = container.height - safeAreaInsets.bottom - margin - bounds.height / 2
         return lower...max(lower, upper)
     }
@@ -364,7 +424,8 @@ enum ToolbarDockGeometry {
         let yRange = verticalRange(
             for: bounds,
             in: container,
-            safeAreaInsets: safeAreaInsets
+            safeAreaInsets: safeAreaInsets,
+            additionalTopClearance: requiresTopBarClearance(dock) ? AppTopBarLayout.height : 0
         )
         var center = CGPoint(
             x: clamp(safeRequest.x, in: xRange),
@@ -405,7 +466,8 @@ enum ToolbarDockGeometry {
             range = verticalRange(
                 for: bounds,
                 in: container,
-                safeAreaInsets: safeAreaInsets
+                safeAreaInsets: safeAreaInsets,
+                additionalTopClearance: requiresTopBarClearance(dock) ? AppTopBarLayout.height : 0
             )
             value = center.y
         case .top, .bottom:
@@ -443,7 +505,8 @@ enum ToolbarDockGeometry {
             let range = verticalRange(
                 for: bounds,
                 in: container,
-                safeAreaInsets: safeAreaInsets
+                safeAreaInsets: safeAreaInsets,
+                additionalTopClearance: requiresTopBarClearance(dock) ? AppTopBarLayout.height : 0
             )
             center.y = range.lowerBound
                 + boundedRatio * (range.upperBound - range.lowerBound)
@@ -475,13 +538,15 @@ enum ToolbarDockGeometry {
             0,
             container.width - safeAreaInsets.left - safeAreaInsets.right
         )
+        let additionalTopClearance = requiresTopBarClearance(dock) ? AppTopBarLayout.height : 0
         let availableHeight = max(
             0,
-            container.height - safeAreaInsets.top - safeAreaInsets.bottom
+            container.height - safeAreaInsets.top - additionalTopClearance
+                - safeAreaInsets.bottom
         )
         let centered = CGPoint(
             x: safeAreaInsets.left + availableWidth / 2,
-            y: safeAreaInsets.top + availableHeight / 2
+            y: safeAreaInsets.top + additionalTopClearance + availableHeight / 2
         )
         return settledCenter(
             centered,
