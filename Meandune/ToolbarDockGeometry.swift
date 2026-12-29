@@ -34,7 +34,10 @@ extension EnvironmentValues {
 /// settled bounds. The triangles are hit regions only; no view is drawn.
 enum ToolbarDockGeometry {
     private static func requiresTopBarClearance(_ dock: ToolbarDockSide?) -> Bool {
-        dock == .top || dock == .leading || dock == .trailing
+        // ContentArea already starts at the top bar's straight docking line,
+        // so applying another top-bar inset here would double the clearance.
+        _ = dock
+        return false
     }
 
     static func shouldRotate(for side: ToolbarDockSide?, in container: CGSize) -> Bool {

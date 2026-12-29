@@ -522,11 +522,8 @@ struct LiquidGlassCloseButton: View {
     )
 
     private var closeIcon: some View {
-        Image("platzhalter")
-            .renderingMode(.original)
-            .resizable()
-            .scaledToFit()
-            .frame(width: 22, height: 22)
+        Image(systemName: "xmark")
+            .font(.system(size: 17, weight: .medium))
     }
 
     @ViewBuilder
@@ -538,14 +535,10 @@ struct LiquidGlassCloseButton: View {
                 closeIcon
             }
             .labelStyle(.iconOnly)
-            // Use the system button material and its native interactive
-            // response. Adding glassEffect on top of a glass button creates a
-            // second capsule and suppresses the expected circular behavior.
+            // Let the system own the material, shape and press animation.
+            // Adding glassEffect or a custom clip here creates a second shape.
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
-            .frame(width: 40, height: 40)
-            .clipShape(Circle())
-            .contentShape(Circle())
         } else {
             Button {
                 FloatingWindowManager.shared.dismiss()

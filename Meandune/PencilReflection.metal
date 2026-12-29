@@ -57,44 +57,54 @@ fragment float4 pencilFragmentShader(
     constant float4 &axis [[buffer(1)]],
     constant float4 &settings [[buffer(2)]]
 ) {
-    float3 normal = safeNormalize(input.worldNormal, float3(0.0, 0.0, 1.0));
-    float3 viewDirection = safeNormalize(
-        eye.xyz - input.worldPosition,
-        float3(0.0, 0.0, 1.0)
-    );
-    float3 pencilAxis = safeNormalize(axis.xyz, float3(0.0, 0.0, 1.0));
-
-    // Neutral studio lighting only. There is deliberately no cast shadow,
-    // ground plane, dark fog color, or per-pixel noise in this renderer.
-    float3 frontVector = viewDirection
-        - 0.9 * dot(viewDirection, pencilAxis) * pencilAxis;
-    float3 front = safeNormalize(frontVector, viewDirection);
-    float3 above = float3(0.0, 1.0, 0.0)
-        - pencilAxis.y * pencilAxis;
-    float3 lightVector = front + 1.4 * (above - dot(above, front) * front);
-    float3 lightDirection = safeNormalize(lightVector, float3(0.0, 1.0, 0.0));
-
-    float diffuse = pow(
-        saturate((dot(normal, lightDirection) + 0.42) / 1.42),
-        1.25
-    );
-    float light = 0.22 + 0.78 * diffuse;
+    // Neutral, view-independent studio color. There is no directional
+    // light, self-shadow, specular highlight or internal alpha blending.
     float3 baseColor;
     if (input.modelPosition.z < -74.48) {
         baseColor = float3(0.8796, 0.8879, 0.9131);
     } else {
         baseColor = float3(0.9131, 0.9216, 0.9387);
     }
-    float3 color = baseColor * light;
-    float3 halfVector = safeNormalize(
-        viewDirection + lightDirection,
-        viewDirection
-    );
-    color += 0.035 * pow(saturate(dot(normal, halfVector)), 24.0);
 
-    // Fog increases transparency, never darkens the model. The depth buffer
-    // ensures that overlapping triangles do not accumulate alpha.
+    // The scene pass writes unpremultiplied color and the coverage of the
+    // nearest visible fragment. The final pass applies this coverage to the
+    // completed image, so internal surfaces cannot show through the model.
     float fog = smoothstep(settings.x, settings.y, input.worldPosition.z);
     float alpha = settings.z * (1.0 - fog);
-    return float4(color, alpha);
+    return float4(baseColor, alpha);
+}
+
+struct PencilPostOut {
+    float4 position [[position]];
+    float2 textureCoordinate;
+};
+
+vertex PencilPostOut pencilPostVertexShader(
+    uint vertexID [[vertex_id]]
+) {
+    float2 positions[3] = {
+        float2(-1.0, -1.0),
+        float2(3.0, -1.0),
+        float2(-1.0, 3.0)
+    };
+    float2 coordinates[3] = {
+        float2(0.0, 1.0),
+        float2(2.0, 1.0),
+        float2(0.0, -1.0)
+    };
+    PencilPostOut output;
+    output.position = float4(positions[vertexID], 0.0, 1.0);
+    output.textureCoordinate = coordinates[vertexID];
+    return output;
+}
+
+fragment float4 pencilPostFragmentShader(
+    PencilPostOut input [[stage_in]],
+    texture2d<float> sceneTexture [[texture(0)]]
+) {
+    constexpr sampler sceneSampler(filter::linear, address::clamp_to_edge);
+    float4 scene = sceneTexture.sample(sceneSampler, input.textureCoordinate);
+    float alpha = saturate(scene.a);
+    // MTKView expects premultiplied alpha on the final drawable.
+    return float4(scene.rgb * alpha, alpha);
 }

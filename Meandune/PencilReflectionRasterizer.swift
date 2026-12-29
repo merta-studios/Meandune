@@ -151,6 +151,7 @@ final class PencilReflectionRasterizer {
                 depths: depths
             )
         }
+        applyFinalTransparency(colors: colors, depths: depths, count: count)
 
         guard let context = CGContext(
             data: colors,
@@ -207,10 +208,9 @@ final class PencilReflectionRasterizer {
                 guard worldHeight < depths[pixel] else { continue }
                 depths[pixel] = worldHeight
 
-                let fog = PencilReflectionTransform.hidden(for: worldHeight)
-                // Distance changes only coverage. In particular, do not mix
-                // the model toward a dark background color as fog increases.
-                let alpha = 1 - fog
+                // Rasterize opaque color first. Fog is applied only after
+                // the nearest visible fragment has won the depth test, so
+                // internal surfaces cannot show through the model.
                 let linear = pa * a.color + pb * b.color + pc * c.color
                 func channel(_ index: Int, _ vector: SIMD3<Float>) -> Float {
                     switch index {
@@ -227,11 +227,31 @@ final class PencilReflectionRasterizer {
                     y: shadedChannel(1),
                     z: shadedChannel(2)
                 )
-                colors[pixel * 4] = Self.byte(display.x * alpha)
-                colors[pixel * 4 + 1] = Self.byte(display.y * alpha)
-                colors[pixel * 4 + 2] = Self.byte(display.z * alpha)
-                colors[pixel * 4 + 3] = Self.byte(alpha)
+                colors[pixel * 4] = Self.byte(display.x)
+                colors[pixel * 4 + 1] = Self.byte(display.y)
+                colors[pixel * 4 + 2] = Self.byte(display.z)
+                colors[pixel * 4 + 3] = 255
             }
+        }
+    }
+
+    /// Applies fog to the completed, depth-resolved image rather than to
+    /// individual model surfaces. The color buffer is premultiplied only here.
+    private func applyFinalTransparency(
+        colors: UnsafeMutablePointer<UInt8>,
+        depths: UnsafeMutablePointer<Float>,
+        count: Int
+    ) {
+        for pixel in 0..<count {
+            let worldHeight = depths[pixel]
+            guard worldHeight < 1.0e30 else { continue }
+            let alpha = Self.clamp(1 - PencilReflectionTransform.hidden(for: worldHeight))
+            for channel in 0..<3 {
+                let index = pixel * 4 + channel
+                let opaque = Float(colors[index]) / 255
+                colors[index] = Self.byte(opaque * alpha)
+            }
+            colors[pixel * 4 + 3] = Self.byte(alpha)
         }
     }
 
@@ -246,7 +266,7 @@ final class PencilReflectionRasterizer {
 /// GPU renderer for the single Pencil Pro reflection. The mesh data stays in
 /// the existing PNC2 resources; the compiled Metal library is bundled by Xcode.
 final class PencilReflectionMetalRenderer {
-    static let sampleCount = 4
+    static let sampleCount = 1
     private static let baseOpacity: Float = 1
 
     /// Scalar floats deliberately match the Metal vertex struct byte for byte.
@@ -274,9 +294,13 @@ final class PencilReflectionMetalRenderer {
         let indexCount: Int
     }
 
+    private let device: MTLDevice
     private let commandQueue: MTLCommandQueue
     private let pipelineState: MTLRenderPipelineState
+    private let postPipelineState: MTLRenderPipelineState
     private let depthStencilState: MTLDepthStencilState
+    private var sceneColorTexture: MTLTexture?
+    private var sceneDepthTexture: MTLTexture?
     private let shaft: Mesh
     private let tip: Mesh
     private let worldBuffer: MTLBuffer
@@ -290,6 +314,8 @@ final class PencilReflectionMetalRenderer {
               let library = device.makeDefaultLibrary(),
               let vertexFunction = library.makeFunction(name: "pencilVertexShader"),
               let fragmentFunction = library.makeFunction(name: "pencilFragmentShader"),
+              let postVertexFunction = library.makeFunction(name: "pencilPostVertexShader"),
+              let postFragmentFunction = library.makeFunction(name: "pencilPostFragmentShader"),
               let shaft = Self.makeMesh(device: device, mesh: PencilReflectionModel.shaft),
               let tip = Self.makeMesh(device: device, mesh: PencilReflectionModel.tip),
               let worldBuffer = device.makeBuffer(
@@ -311,12 +337,22 @@ final class PencilReflectionMetalRenderer {
         pipelineDescriptor.rasterSampleCount = Self.sampleCount
         pipelineDescriptor.depthAttachmentPixelFormat = .depth32Float
         pipelineDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-        pipelineDescriptor.colorAttachments[0].isBlendingEnabled = true
+        // The scene is rendered opaque into an offscreen texture. Alpha is
+        // applied only by the final full-screen pass.
+        pipelineDescriptor.colorAttachments[0].isBlendingEnabled = false
         pipelineDescriptor.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
         pipelineDescriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
         pipelineDescriptor.colorAttachments[0].sourceAlphaBlendFactor = .one
         pipelineDescriptor.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
         guard let pipelineState = try? device.makeRenderPipelineState(descriptor: pipelineDescriptor) else {
+            return nil
+        }
+
+        let postDescriptor = MTLRenderPipelineDescriptor()
+        postDescriptor.vertexFunction = postVertexFunction
+        postDescriptor.fragmentFunction = postFragmentFunction
+        postDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+        guard let postPipelineState = try? device.makeRenderPipelineState(descriptor: postDescriptor) else {
             return nil
         }
 
@@ -327,8 +363,10 @@ final class PencilReflectionMetalRenderer {
             return nil
         }
 
+        self.device = device
         commandQueue = queue
         self.pipelineState = pipelineState
+        self.postPipelineState = postPipelineState
         self.depthStencilState = depthStencilState
         self.shaft = shaft
         self.tip = tip
@@ -376,6 +414,36 @@ final class PencilReflectionMetalRenderer {
         }
     }
 
+    private func ensureSceneTextures(width: Int, height: Int) -> Bool {
+        if let color = sceneColorTexture, let depth = sceneDepthTexture,
+           color.width == width, color.height == height,
+           depth.width == width, depth.height == height {
+            return true
+        }
+        let colorDescriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm,
+            width: width,
+            height: height,
+            mipmapped: false
+        )
+        colorDescriptor.usage = [.renderTarget, .shaderRead]
+        colorDescriptor.storageMode = .private
+        guard let color = device.makeTexture(descriptor: colorDescriptor) else { return false }
+
+        let depthDescriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .depth32Float,
+            width: width,
+            height: height,
+            mipmapped: false
+        )
+        depthDescriptor.usage = .renderTarget
+        depthDescriptor.storageMode = .private
+        guard let depth = device.makeTexture(descriptor: depthDescriptor) else { return false }
+        sceneColorTexture = color
+        sceneDepthTexture = depth
+        return true
+    }
+
     func render(
         in view: MTKView,
         worldFromModel: simd_float4x4,
@@ -383,12 +451,19 @@ final class PencilReflectionMetalRenderer {
         sample: PencilReflectionSample
     ) {
         guard let drawable = view.currentDrawable,
-              let renderPass = view.currentRenderPassDescriptor else { return }
+              let finalPass = view.currentRenderPassDescriptor,
+              drawable.texture.width > 0, drawable.texture.height > 0,
+              ensureSceneTextures(
+                width: drawable.texture.width,
+                height: drawable.texture.height
+              ),
+              let sceneColor = sceneColorTexture,
+              let sceneDepth = sceneDepthTexture else { return }
+        let width = drawable.texture.width
+        let height = drawable.texture.height
 
         copy(worldFromModel, into: worldBuffer)
         copy(projection, into: projectionBuffer)
-        // The projection uses the virtual eye below the glass. The fragment
-        // shader uses the same eye position for neutral view-dependent light.
         copy(
             SIMD4<Float>(
                 x: sample.tip.x,
@@ -410,42 +485,48 @@ final class PencilReflectionMetalRenderer {
             into: settingsBuffer
         )
 
-        renderPass.colorAttachments[0].loadAction = .clear
-        renderPass.colorAttachments[0].clearColor = MTLClearColor(
-            red: 0,
-            green: 0,
-            blue: 0,
-            alpha: 0
+        let scenePass = MTLRenderPassDescriptor()
+        scenePass.colorAttachments[0].texture = sceneColor
+        scenePass.colorAttachments[0].loadAction = .clear
+        scenePass.colorAttachments[0].clearColor = MTLClearColor(
+            red: 0, green: 0, blue: 0, alpha: 0
         )
-        renderPass.colorAttachments[0].storeAction = .multisampleResolve
-        renderPass.depthAttachment.loadAction = .clear
-        renderPass.depthAttachment.clearDepth = 1
-        renderPass.depthAttachment.storeAction = .dontCare
+        scenePass.colorAttachments[0].storeAction = .store
+        scenePass.depthAttachment.texture = sceneDepth
+        scenePass.depthAttachment.loadAction = .clear
+        scenePass.depthAttachment.clearDepth = 1
+        scenePass.depthAttachment.storeAction = .dontCare
+
+        finalPass.colorAttachments[0].loadAction = .clear
+        finalPass.colorAttachments[0].clearColor = MTLClearColor(
+            red: 0, green: 0, blue: 0, alpha: 0
+        )
+        finalPass.colorAttachments[0].storeAction = .store
 
         guard let commandBuffer = commandQueue.makeCommandBuffer(),
-              let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPass) else {
+              let sceneEncoder = commandBuffer.makeRenderCommandEncoder(descriptor: scenePass) else {
             return
         }
-        encoder.setRenderPipelineState(pipelineState)
-        encoder.setDepthStencilState(depthStencilState)
-        encoder.setCullMode(.none)
-        encoder.setViewport(MTLViewport(
+        sceneEncoder.setRenderPipelineState(pipelineState)
+        sceneEncoder.setDepthStencilState(depthStencilState)
+        sceneEncoder.setCullMode(.none)
+        sceneEncoder.setViewport(MTLViewport(
             originX: 0,
             originY: 0,
-            width: Double(drawable.texture.width),
-            height: Double(drawable.texture.height),
+            width: Double(width),
+            height: Double(height),
             znear: 0,
             zfar: 1
         ))
-        encoder.setVertexBuffer(worldBuffer, offset: 0, index: 1)
-        encoder.setVertexBuffer(projectionBuffer, offset: 0, index: 2)
-        encoder.setFragmentBuffer(eyeBuffer, offset: 0, index: 0)
-        encoder.setFragmentBuffer(axisBuffer, offset: 0, index: 1)
-        encoder.setFragmentBuffer(settingsBuffer, offset: 0, index: 2)
+        sceneEncoder.setVertexBuffer(worldBuffer, offset: 0, index: 1)
+        sceneEncoder.setVertexBuffer(projectionBuffer, offset: 0, index: 2)
+        sceneEncoder.setFragmentBuffer(eyeBuffer, offset: 0, index: 0)
+        sceneEncoder.setFragmentBuffer(axisBuffer, offset: 0, index: 1)
+        sceneEncoder.setFragmentBuffer(settingsBuffer, offset: 0, index: 2)
 
         for mesh in [shaft, tip] {
-            encoder.setVertexBuffer(mesh.vertexBuffer, offset: 0, index: 0)
-            encoder.drawIndexedPrimitives(
+            sceneEncoder.setVertexBuffer(mesh.vertexBuffer, offset: 0, index: 0)
+            sceneEncoder.drawIndexedPrimitives(
                 type: .triangle,
                 indexCount: mesh.indexCount,
                 indexType: .uint16,
@@ -453,7 +534,18 @@ final class PencilReflectionMetalRenderer {
                 indexBufferOffset: 0
             )
         }
-        encoder.endEncoding()
+        sceneEncoder.endEncoding()
+
+        // The offscreen scene contains unpremultiplied color and the coverage
+        // of the final visible fragment. This pass applies that coverage to
+        // the completed image instead of blending individual model surfaces.
+        guard let finalEncoder = commandBuffer.makeRenderCommandEncoder(descriptor: finalPass) else {
+            return
+        }
+        finalEncoder.setRenderPipelineState(postPipelineState)
+        finalEncoder.setFragmentTexture(sceneColor, index: 0)
+        finalEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        finalEncoder.endEncoding()
         commandBuffer.present(drawable)
         commandBuffer.commit()
     }

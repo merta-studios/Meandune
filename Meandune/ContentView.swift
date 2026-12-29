@@ -9,6 +9,19 @@ enum AppTopBarLayout {
     // concave lower contour remains unchanged and controls stay side by side.
     static let height: CGFloat = 76
     static let bottomCornerRadius: CGFloat = 20
+    /// The straight lower border between the two rounded corners. Docking
+    /// measurements use this line rather than the corners' lowest points.
+    static let dockingLineOffset: CGFloat = height - bottomCornerRadius
+
+    static func visibleContentHeight(
+        for windowHeight: CGFloat,
+        systemInsets: UIEdgeInsets
+    ) -> CGFloat {
+        max(
+            0,
+            windowHeight - systemInsets.top - dockingLineOffset - systemInsets.bottom
+        )
+    }
 
     static func contentHeight(
         for windowHeight: CGFloat,
@@ -243,12 +256,18 @@ final class ContentAreaState: ObservableObject {
 
 struct ContentArea: View {
     @ObservedObject var state: ContentAreaState
+    let toolbarInsets: UIEdgeInsets
+
+    init(state: ContentAreaState, toolbarInsets: UIEdgeInsets = .zero) {
+        self.state = state
+        self.toolbarInsets = toolbarInsets
+    }
 
     var body: some View {
         GeometryReader { proxy in
             ZStack {
                 Color.clear
-                ToolbarView(systemInsets: state.systemInsets ?? .zero)
+                ToolbarView(systemInsets: toolbarInsets)
                 FloatingWindowHost(contentState: state)
                 PencilHoverOverlay(contentState: state)
                     .zIndex(4000)
@@ -286,19 +305,30 @@ struct ContentView: View {
         GeometryReader { root in
             let size = root.size
             let insets = systemInsets
+            let contentTop = insets.top + AppTopBarLayout.dockingLineOffset
+            let contentHeight = AppTopBarLayout.visibleContentHeight(
+                for: size.height,
+                systemInsets: insets
+            )
+            // The content frame already starts below the top bar and ends
+            // above the bottom safe area. Only horizontal insets remain.
+            let contentInsets = UIEdgeInsets(
+                top: 0,
+                left: insets.left,
+                bottom: 0,
+                right: insets.right
+            )
 
             ZStack(alignment: .topLeading) {
                 Color(.systemGroupedBackground)
-                // Fill the window's top inset with the bar itself. Offsetting
-                // only the 76-point shape leaves the grouped background visible
-                // as a gray strip when a window is inset from the system bar.
                 AppTopBar()
                     .frame(
                         width: size.width,
                         height: insets.top + AppTopBarLayout.height
                     )
-                ContentArea(state: contentState)
-                    .frame(width: size.width, height: size.height)
+                ContentArea(state: contentState, toolbarInsets: contentInsets)
+                    .frame(width: size.width, height: contentHeight)
+                    .offset(y: contentTop)
             }
             .frame(width: size.width, height: size.height)
             .background(

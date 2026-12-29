@@ -158,11 +158,14 @@ enum ToolbarLayout {
     static var gripperDotCount: Int { gripperRowCount * gripperColumnCount }
     static let gridSpacing: CGFloat = 4
     static let gripperWidth: CGFloat = 40
-    static let gripperGap: CGFloat = 8
+    static let gripperGap: CGFloat = 2
     static let gripperPadding: CGFloat = 4
-    // Only the glyph moves right. The backdrop and the 40×96 hit frame stay
-    // fixed, and the grid has an explicit size so it is vertically centered.
-    static let gripperDotHorizontalOffset: CGFloat = 1.5
+    static let historyButtonSize: CGFloat = 32
+    static let historySpacing: CGFloat = 2
+    // The input anchor is the center of the six-dot glyph. Keeping this at
+    // zero makes the glyph and its hit frame use exactly the same center.
+    static let gripperDotHorizontalOffset: CGFloat = 0
+    static let buttonBackgroundInset: CGFloat = 4
     static let gripperGridWidth: CGFloat = (CGFloat(gripperColumnCount) * gripperDotSize)
         + (CGFloat(gripperColumnCount - 1) * gridSpacing)
     static let gripperGridHeight: CGFloat = (CGFloat(gripperRowCount) * gripperDotSize)
@@ -202,8 +205,12 @@ enum ToolbarLayout {
     static let dragOvershoot: CGFloat = 48
     static let borderInset: CGFloat = 0.75
 
+    static var historySectionWidth: CGFloat {
+        (2 * historyButtonSize) + historySpacing
+    }
+
     static var gripperSectionWidth: CGFloat {
-        gripperWidth + gripperGap + (2 * buttonSize) + gridSpacing + (2 * gripperPadding)
+        gripperWidth + gripperGap + historySectionWidth + (2 * gripperPadding)
     }
 
     static var mainSectionWidth: CGFloat {
@@ -223,9 +230,12 @@ enum ToolbarLayout {
             + colorSectionPadding + colorTrailingPadding
     }
 
+    static var detailPageWidth: CGFloat {
+        thicknessSectionWidth + colorsSectionWidth
+    }
+
     static var toolPageWidth: CGFloat {
-        dividerWidth + subtoolSectionWidth + dividerWidth
-            + thicknessSectionWidth + colorsSectionWidth
+        dividerWidth + subtoolSectionWidth + dividerWidth + detailPageWidth
     }
 
     static var naturalWidth: CGFloat {
@@ -522,6 +532,31 @@ enum ToolbarSelectionGroup {
     case width
 }
 
+/// Keeps reading order intact when the parent toolbar is quarter-turned.
+/// The returned optionals preserve empty cells in the transposed local grid.
+enum ToolbarReadingOrder {
+    static func items<T>(
+        _ items: [T],
+        columns: Int,
+        vertical: Bool
+    ) -> [T?] {
+        guard vertical, columns > 0, !items.isEmpty else {
+            return items.map { Optional($0) }
+        }
+        let rows = Int(ceil(Double(items.count) / Double(columns)))
+        var ordered = Array<T?>(repeating: nil, count: columns * rows)
+        for (index, item) in items.enumerated() {
+            let screenRow = index / rows
+            let screenColumn = index % rows
+            guard screenRow < columns, screenColumn < rows else { continue }
+            let localColumn = screenRow
+            let localRow = rows - 1 - screenColumn
+            ordered[localRow * columns + localColumn] = item
+        }
+        return ordered
+    }
+}
+
 struct ToolbarView: View {
     @Environment(\.colorScheme) private var colorScheme
 
@@ -569,9 +604,9 @@ struct ToolbarView: View {
         impactIntensity: 0.18,
         releaseImpactIntensity: 0.08,
         cancelsOnMove: false,
-        // The drag gesture already emits alignment/pathCompleted at the exact
-        // input point; do not emit a second canvas event for the same motion.
-        canvasFeedbackEnabled: false
+        // Began/ended canvas events come from the interaction target. Dock
+        // changes emit an additional alignment event at the exact input point.
+        canvasFeedbackEnabled: true
     )
     // Each control family owns its selection circle. A subtool or width change
     // must never move or clear the main-tool selection (and vice versa).
@@ -730,13 +765,23 @@ struct ToolbarView: View {
         visibleSize: CGSize,
         dock: ToolbarDockSide
     ) -> some View {
-        let canScroll = visibleSize.width < ToolbarLayout.naturalWidth - 0.5
-            || visibleSize.height < ToolbarLayout.naturalHeight - 0.5
+        // In a vertical dock the local horizontal axis is the screen's
+        // vertical axis. Never enable the local vertical axis there: that
+        // would become an unwanted sideways scroll. For horizontal docks,
+        // each axis is enabled only when its own dimension is too small.
+        let verticalDock = dock == .leading || dock == .trailing
+        let canScrollLongAxis = visibleSize.width < ToolbarLayout.naturalWidth - 0.5
+        let canScrollShortAxis = !verticalDock
+            && visibleSize.height < ToolbarLayout.naturalHeight - 0.5
+        var scrollAxes: Axis.Set = []
+        if canScrollLongAxis { scrollAxes.insert(.horizontal) }
+        if canScrollShortAxis { scrollAxes.insert(.vertical) }
+        let canScroll = !scrollAxes.isEmpty
         let rotation = ToolbarDockGeometry.rotation(for: dock, in: containerSize)
         ZStack {
             toolbarBackground
                 .frame(width: visibleSize.width, height: visibleSize.height)
-            ScrollView([.horizontal, .vertical], showsIndicators: false) {
+            ScrollView(scrollAxes, showsIndicators: false) {
                 toolbarContent(containerSize: containerSize)
                     .frame(
                         width: ToolbarLayout.naturalWidth,
@@ -813,12 +858,9 @@ struct ToolbarView: View {
             // pages. The whole page crossfades, divider included.
             toolbarDivider()
             if tool == .pencil {
-                // Pen keeps the existing right-side contents. The second
-                // divider separates subtools from thickness and colors.
                 subtoolsSection(isActive: selectedMainTool == .pencil)
                 toolbarDivider()
-                thicknessSection(isActive: selectedMainTool == .pencil)
-                colorsSection(isActive: selectedMainTool == .pencil)
+                subtoolDetailPages(isActive: selectedMainTool == .pencil)
             } else {
                 // All other main tools intentionally start with an empty page.
                 Spacer(minLength: 0)
@@ -826,6 +868,43 @@ struct ToolbarView: View {
         }
         .frame(
             width: ToolbarLayout.toolPageWidth,
+            height: ToolbarLayout.sectionHeight
+        )
+    }
+
+    private func subtoolDetailPages(isActive: Bool) -> some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(Subtool.allCases, id: \.self) { subtool in
+                subtoolDetailPage(for: subtool, isActive: isActive)
+                    .frame(
+                        width: ToolbarLayout.detailPageWidth,
+                        height: ToolbarLayout.sectionHeight
+                    )
+                    .opacity(isActive && selectedSubtool == subtool ? 1 : 0)
+                    .allowsHitTesting(isActive && selectedSubtool == subtool)
+                    .animation(.easeInOut(duration: 0.22), value: selectedSubtool)
+            }
+        }
+        .frame(
+            width: ToolbarLayout.detailPageWidth,
+            height: ToolbarLayout.sectionHeight
+        )
+    }
+
+    @ViewBuilder
+    private func subtoolDetailPage(for subtool: Subtool, isActive: Bool) -> some View {
+        HStack(spacing: 0) {
+            if subtool == .fountainPen {
+                let detailActive = isActive && selectedSubtool == .fountainPen
+                thicknessSection(isActive: detailActive)
+                colorsSection(isActive: detailActive)
+            } else {
+                // Every other subtool gets its own empty page at the same size.
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(
+            width: ToolbarLayout.detailPageWidth,
             height: ToolbarLayout.sectionHeight
         )
     }
@@ -1002,7 +1081,6 @@ struct ToolbarView: View {
 
         let drag = DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .onChanged { value in
-                let didStartDrag = !isDragging
                 let size = currentContainerSize == .zero ? containerSize : currentContainerSize
                 if dragStartCenter == nil || dragStartGripperCenter == nil
                     || dragStartPointerLocation == nil {
@@ -1031,14 +1109,14 @@ struct ToolbarView: View {
                 }
                 isDragging = true
                 isGripperPressed = true
-                if didStartDrag, let feedbackView = gripperInteractionTarget.feedbackView {
-                    let location = feedbackLocation(in: feedbackView, fallback: value.location)
-                    gripperInteractionTarget.alignmentOccurred(
-                        view: feedbackView,
-                        location: location
-                    )
-                }
                 if let request = dragRequest(translation: value.translation, size: size) {
+                    if hasDraggedToolbar, request.dock != toolbarDockSide,
+                       let feedbackView = gripperInteractionTarget.feedbackView {
+                        gripperInteractionTarget.alignmentOccurred(
+                            view: feedbackView,
+                            location: feedbackLocation(in: feedbackView, fallback: value.location)
+                        )
+                    }
                     // No clamp here: the toolbar may cross any screen edge
                     // while the original input point remains anchored.
                     withAnimation(nil) {
@@ -1053,12 +1131,6 @@ struct ToolbarView: View {
             .onEnded { value in
                 let size = currentContainerSize == .zero ? containerSize : currentContainerSize
                 let request = dragRequest(translation: value.translation, size: size)
-                if let feedbackView = gripperInteractionTarget.feedbackView {
-                    gripperInteractionTarget.pathCompleted(
-                        view: feedbackView,
-                        location: feedbackLocation(in: feedbackView, fallback: value.location)
-                    )
-                }
                 let dock = hasDraggedToolbar
                     ? request?.dock ?? toolbarDockSide
                     : toolbarDockSide
@@ -1154,12 +1226,12 @@ struct ToolbarView: View {
 
     @ViewBuilder
     private func historyControls() -> some View {
-        let historyWidth = (2 * ToolbarLayout.buttonSize) + ToolbarLayout.gridSpacing
+        let historyWidth = ToolbarLayout.historySectionWidth
         if toolbarDockSide == .leading || toolbarDockSide == .trailing {
             // A local vertical row becomes a screen-horizontal row after the
             // parent's quarter-turn. Reverse the local order so Undo is left
             // and Redo is right on screen; button artwork stays upright.
-            VStack(spacing: ToolbarLayout.gridSpacing) {
+            VStack(spacing: ToolbarLayout.historySpacing) {
                 historyButton(
                     index: 1,
                     assetName: "wiederholen",
@@ -1175,7 +1247,7 @@ struct ToolbarView: View {
             }
             .frame(width: historyWidth, height: ToolbarLayout.sectionHeight)
         } else {
-            HStack(spacing: ToolbarLayout.gridSpacing) {
+            HStack(spacing: ToolbarLayout.historySpacing) {
                 historyButton(
                     index: 0,
                     assetName: "rueckgaengig",
@@ -1208,6 +1280,8 @@ struct ToolbarView: View {
             isHovered: historyHovered == index,
             isEnabled: isEnabled,
             feedbackWhenDisabled: true,
+            size: ToolbarLayout.historyButtonSize,
+            contentScale: 0.82,
             selectionStyle: .history,
             onHoverChanged: { hovering in
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.75)) {
@@ -1232,15 +1306,27 @@ struct ToolbarView: View {
     }
 
     private func mainToolsSection() -> some View {
-        LazyVGrid(
+        let verticalDock = toolbarDockSide == .leading || toolbarDockSide == .trailing
+        let orderedTools = ToolbarReadingOrder.items(
+            MainTool.allCases,
+            columns: 4,
+            vertical: verticalDock
+        )
+        return LazyVGrid(
             columns: Array(
                 repeating: GridItem(.fixed(ToolbarLayout.buttonSize), spacing: ToolbarLayout.gridSpacing),
                 count: 4
             ),
             spacing: ToolbarLayout.gridSpacing
         ) {
-            ForEach(MainTool.allCases, id: \.self) { tool in
-                mainToolButton(tool)
+            ForEach(orderedTools.indices, id: \.self) { index in
+                if let tool = orderedTools[index] {
+                    mainToolButton(tool)
+                } else {
+                    Color.clear
+                        .frame(width: ToolbarLayout.buttonSize, height: ToolbarLayout.buttonSize)
+                        .allowsHitTesting(false)
+                }
             }
         }
         .padding(.horizontal, ToolbarLayout.mainSectionPadding)
@@ -1283,7 +1369,7 @@ struct ToolbarView: View {
                 // transient press layer is then removed instead of flashing
                 // blue; matchedGeometryEffect moves the persistent circle.
                 mainPressed = nil
-                withAnimation(.spring(response: 0.30, dampingFraction: 0.72)) {
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) {
                     selectedMainTool = tool
                 }
             }
@@ -1291,15 +1377,27 @@ struct ToolbarView: View {
     }
 
     private func subtoolsSection(isActive: Bool) -> some View {
-        LazyVGrid(
+        let verticalDock = toolbarDockSide == .leading || toolbarDockSide == .trailing
+        let orderedTools = ToolbarReadingOrder.items(
+            Subtool.allCases,
+            columns: 4,
+            vertical: verticalDock
+        )
+        return LazyVGrid(
             columns: Array(
                 repeating: GridItem(.fixed(ToolbarLayout.buttonSize), spacing: ToolbarLayout.gridSpacing),
                 count: 4
             ),
             spacing: ToolbarLayout.gridSpacing
         ) {
-            ForEach(Subtool.allCases, id: \.self) { tool in
-                subtoolButton(tool, isActive: isActive)
+            ForEach(orderedTools.indices, id: \.self) { index in
+                if let tool = orderedTools[index] {
+                    subtoolButton(tool, isActive: isActive)
+                } else {
+                    Color.clear
+                        .frame(width: ToolbarLayout.buttonSize, height: ToolbarLayout.buttonSize)
+                        .allowsHitTesting(false)
+                }
             }
         }
         .padding(.horizontal, ToolbarLayout.mainSectionPadding)
@@ -1340,7 +1438,7 @@ struct ToolbarView: View {
             },
             action: {
                 subPressed = nil
-                withAnimation(.spring(response: 0.30, dampingFraction: 0.72)) {
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) {
                     selectedSubtool = tool
                 }
             }
@@ -1348,15 +1446,27 @@ struct ToolbarView: View {
     }
 
     private func thicknessSection(isActive: Bool) -> some View {
-        LazyVGrid(
+        let verticalDock = toolbarDockSide == .leading || toolbarDockSide == .trailing
+        let orderedWidths = ToolbarReadingOrder.items(
+            LineWidth.allCases,
+            columns: 2,
+            vertical: verticalDock
+        )
+        return LazyVGrid(
             columns: Array(
                 repeating: GridItem(.fixed(ToolbarLayout.buttonSize), spacing: ToolbarLayout.gridSpacing),
                 count: 2
             ),
             spacing: ToolbarLayout.gridSpacing
         ) {
-            ForEach(LineWidth.allCases, id: \.self) { width in
-                thicknessButton(width, isActive: isActive)
+            ForEach(orderedWidths.indices, id: \.self) { index in
+                if let width = orderedWidths[index] {
+                    thicknessButton(width, isActive: isActive)
+                } else {
+                    Color.clear
+                        .frame(width: ToolbarLayout.buttonSize, height: ToolbarLayout.buttonSize)
+                        .allowsHitTesting(false)
+                }
             }
         }
         .padding(.leading, ToolbarLayout.thicknessLeadingPadding)
@@ -1369,8 +1479,8 @@ struct ToolbarView: View {
         ToolbarButton(
             content: LineWidthGlyph(
                 lineWidth: width.previewLineWidth,
-                // Keep the width glyph neutral; its persistent selection circle
-                // uses the same accent transition as main tools and subtools.
+                // Keep both the width glyph and its persistent selection
+                // circle neutral gray, never blue.
                 color: ToolbarColors.icon(for: colorScheme)
             ),
             accessibilityLabel: width.rawValue,
@@ -1379,7 +1489,7 @@ struct ToolbarView: View {
             isInteractionHighlighted: widthInteractionHighlight == width,
             isHovered: widthHovered == width,
             interactionEnabled: isActive,
-            selectionStyle: .accent,
+            selectionStyle: .neutral,
             selectionNamespace: widthSelectionNamespace,
             selectionID: "line-width-selection",
             floatingWindowTitle: width.rawValue,
@@ -1403,7 +1513,7 @@ struct ToolbarView: View {
             },
             action: {
                 widthPressed = nil
-                withAnimation(.spring(response: 0.30, dampingFraction: 0.72)) {
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) {
                     selectedLineWidth = width
                 }
             }
@@ -1456,7 +1566,7 @@ struct ToolbarView: View {
             },
             action: {
                 colorPressed = nil
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.65)) {
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) {
                     selectedColor = option
                 }
             }
@@ -1695,15 +1805,20 @@ final class ToolbarInteractionTarget: ObservableObject {
         prepareGenerators(for: view)
         let point = feedbackLocation(location, in: view, to: feedbackView)
         let intensity = release ? releaseImpactIntensity : impactIntensity
-        if canvasFeedbackEnabled, #available(iOS 17.5, *) {
+        // iPadOS routes Apple Pencil Pro feedback through canvas events.
+        // Impact and selection generators alone are silently ignored by the
+        // Pencil on iPad, so they are only the fallback for other input paths.
+        let useCanvasFeedback = canvasFeedbackEnabled
+            && UIDevice.current.userInterfaceIdiom == .pad
+        if useCanvasFeedback, #available(iOS 17.5, *) {
             let generator = canvasGenerator as? UICanvasFeedbackGenerator
+            generator?.prepare()
             if release {
                 generator?.pathCompleted(at: point)
             } else {
                 generator?.alignmentOccurred(at: point)
             }
-        }
-        if #available(iOS 17.5, *) {
+        } else if #available(iOS 17.5, *) {
             switch hapticStyle {
             case .impact:
                 impactGenerator?.impactOccurred(intensity: intensity, at: point)
@@ -1879,6 +1994,8 @@ struct ToolbarButton<Content: View>: View {
     @StateObject private var interactionTarget: ToolbarInteractionTarget
     @State private var selectionPulseGeneration = 0
     @State private var selectionPulseScale: CGFloat = 1
+    @State private var releaseFeedbackGeneration = 0
+    @State private var releaseFeedback = false
 
     init(
         content: Content,
@@ -1937,17 +2054,29 @@ struct ToolbarButton<Content: View>: View {
         self.action = action
     }
 
-    private func retriggerSelectionPulseIfNeeded() {
-        guard isSelected, isSelectionHighlighted else { return }
+    private func triggerInteractionAnimation() {
+        // New selections and re-clicks deliberately share this exact pulse.
         selectionPulseGeneration += 1
         let generation = selectionPulseGeneration
-        withAnimation(.spring(response: 0.16, dampingFraction: 0.45)) {
-            selectionPulseScale = 0.86
+        withAnimation(.spring(response: 0.18, dampingFraction: 0.55)) {
+            selectionPulseScale = 0.90
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
             guard generation == selectionPulseGeneration else { return }
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.55)) {
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.65)) {
                 selectionPulseScale = 1
+            }
+        }
+    }
+
+    private func showReleaseFeedback() {
+        releaseFeedbackGeneration += 1
+        let generation = releaseFeedbackGeneration
+        releaseFeedback = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+            guard generation == releaseFeedbackGeneration else { return }
+            withAnimation(.easeOut(duration: 0.18)) {
+                releaseFeedback = false
             }
         }
     }
@@ -1969,7 +2098,8 @@ struct ToolbarButton<Content: View>: View {
                 // The disabled history item remains visually pressable, but its
                 // action is suppressed. No undo/redo behavior is introduced.
                 guard isEnabled else { return }
-                retriggerSelectionPulseIfNeeded()
+                triggerInteractionAnimation()
+                showReleaseFeedback()
                 let window = interactionTarget.window
                 let anchorFrame = interactionTarget.frame(in: window)
                 // A first tap commits a new selection. Only re-clicking the
@@ -2002,6 +2132,7 @@ struct ToolbarButton<Content: View>: View {
                     interactionHighlighted: isInteractionHighlighted,
                     selected: isSelected,
                     touching: interactionTarget.isTouching,
+                    releaseFeedback: releaseFeedback,
                     enabled: isEnabled,
                     colorScheme: colorScheme,
                     size: size,
@@ -2053,6 +2184,7 @@ struct ToolbarButtonStyle: ButtonStyle {
     let interactionHighlighted: Bool
     let selected: Bool
     let touching: Bool
+    let releaseFeedback: Bool
     let enabled: Bool
     let colorScheme: ColorScheme?
     let size: CGFloat
@@ -2077,9 +2209,9 @@ struct ToolbarButtonStyle: ButtonStyle {
         // pressed state is a fallback for finger/trackpad delivery and makes
         // the visual response immediate even if the registry frame is stale.
         let pressed = touching || configuration.isPressed
-        let interactionVisible: Bool
+        var interactionVisible: Bool
         let selectionColor: Color
-        let interactionColor: Color
+        var interactionColor: Color
         let foreground: Color
         let selectionScale: CGFloat
 
@@ -2123,17 +2255,30 @@ struct ToolbarButtonStyle: ButtonStyle {
                 : ToolbarColors.hovered(for: colorScheme)
         }
 
-        let circlePressScale: CGFloat = pressed ? 1.32 : 1
+        // Selected and unselected controls use the same transient gray
+        // layer. releaseFeedback keeps it visible briefly after the tap and
+        // then fades it instead of removing it with the press state.
+        interactionVisible = pressed || releaseFeedback || hovered || interactionHighlighted
+        interactionColor = (pressed || releaseFeedback)
+            ? ToolbarColors.neutralPressed(for: colorScheme)
+            : ToolbarColors.hovered(for: colorScheme)
+        let circlePressScale: CGFloat = pressed ? 1.18 : 1
+        let backgroundSize = max(
+            0,
+            size - (2 * ToolbarLayout.buttonBackgroundInset)
+        )
         return ZStack {
             ZStack {
                 selectionBackground(
                     for: selectionColor,
-                    pulseScale: selectionPulseScale
+                    pulseScale: selectionPulseScale,
+                    backgroundSize: backgroundSize
                 )
                 interactionBackground(
                     for: interactionColor,
                     visible: interactionVisible,
-                    scale: circlePressScale
+                    scale: circlePressScale * selectionPulseScale,
+                    backgroundSize: backgroundSize
                 )
             }
             .magneticHover(
@@ -2159,26 +2304,30 @@ struct ToolbarButtonStyle: ButtonStyle {
         .animation(.spring(response: 0.18, dampingFraction: 0.45), value: pressed)
         .animation(.spring(response: 0.30, dampingFraction: 0.65), value: contentScale)
         .animation(.easeOut(duration: 0.15), value: hovered)
-        .animation(nil, value: interactionVisible)
-        // Only the persistent selection highlight uses the spring. The gray
-        // press layer is already gone when Button's release action selects it.
-        .animation(.spring(response: 0.30, dampingFraction: 0.72), value: selectionHighlighted)
-        .animation(.spring(response: 0.16, dampingFraction: 0.45), value: selectionPulseScale)
+        .animation(.easeOut(duration: 0.18), value: interactionVisible)
+        // The persistent selection circle uses the same slower spring for
+        // every tool family, including a re-click of the selected item.
+        .animation(.spring(response: 0.42, dampingFraction: 0.78), value: selectionHighlighted)
+        .animation(.spring(response: 0.30, dampingFraction: 0.65), value: selectionPulseScale)
     }
 
     @ViewBuilder
-    private func selectionBackground(for color: Color, pulseScale: CGFloat) -> some View {
+    private func selectionBackground(
+        for color: Color,
+        pulseScale: CGFloat,
+        backgroundSize: CGFloat
+    ) -> some View {
         if selectionHighlighted {
             if let namespace = selectionNamespace, let id = selectionID {
                 Circle()
                     .fill(color)
-                    .frame(width: size, height: size)
+                    .frame(width: backgroundSize, height: backgroundSize)
                     .scaleEffect(pulseScale)
                     .matchedGeometryEffect(id: id, in: namespace)
             } else {
                 Circle()
                     .fill(color)
-                    .frame(width: size, height: size)
+                    .frame(width: backgroundSize, height: backgroundSize)
                     .scaleEffect(pulseScale)
             }
         }
@@ -2187,11 +2336,12 @@ struct ToolbarButtonStyle: ButtonStyle {
     private func interactionBackground(
         for color: Color,
         visible: Bool,
-        scale: CGFloat
+        scale: CGFloat,
+        backgroundSize: CGFloat
     ) -> some View {
         Circle()
             .fill(color)
-            .frame(width: size, height: size)
+            .frame(width: backgroundSize, height: backgroundSize)
             .scaleEffect(scale)
             .opacity(visible ? 1 : 0)
     }
@@ -2209,8 +2359,6 @@ struct ColorButton: View {
     let action: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var bounceScale: CGFloat = 1
-    @State private var bounceGeneration = 0
 
     var body: some View {
         ToolbarButton(
@@ -2227,35 +2375,11 @@ struct ColorButton: View {
             interactionEnabled: interactionEnabled,
             magneticHoverEnabled: magneticHoverEnabled,
             size: ToolbarLayout.colorButtonSize,
-            contentScale: bounceScale,
             selectionStyle: .neutral,
             onHoverChanged: onHoverChanged,
             onPressedChanged: onPressedChanged,
-            action: {
-                triggerBounce()
-                action()
-            }
+            action: action
         )
-    }
-
-    private func triggerBounce() {
-        bounceGeneration += 1
-        let generation = bounceGeneration
-        withAnimation(.spring(response: 0.16, dampingFraction: 0.45)) {
-            bounceScale = 1.24
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
-            guard generation == bounceGeneration else { return }
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.42)) {
-                bounceScale = 0.90
-            }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
-            guard generation == bounceGeneration else { return }
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.62)) {
-                bounceScale = 1
-            }
-        }
     }
 }
 

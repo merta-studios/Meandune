@@ -341,7 +341,20 @@ struct PencilHoverOverlay: View {
             }
             ZStack {
                 if let pose {
-                    PencilReflectionRepresentable(pose: pose, isTouching: state.isTouching)
+                    // UIKit's hover azimuth is a quarter-turn left of the
+                    // model's hover direction. Contact input already matches
+                    // the model and must remain untouched.
+                    let reflectionPose = state.isTouching ? pose : PencilHoverPoseData(
+                        location: pose.location,
+                        altitude: pose.altitude,
+                        azimuth: pose.azimuth + .pi / 2,
+                        hoverDistance: pose.hoverDistance,
+                        roll: pose.roll
+                    )
+                    PencilReflectionRepresentable(
+                        pose: reflectionPose,
+                        isTouching: state.isTouching
+                    )
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

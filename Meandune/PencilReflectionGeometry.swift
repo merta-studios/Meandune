@@ -349,49 +349,14 @@ enum PencilReflectionTransform {
         sample: PencilReflectionSample,
         isTip: Bool
     ) -> SIMD3<Float> {
-        let xAxis = normalized(SIMD3<Float>(
-            x: worldFromModel.columns.0.x,
-            y: worldFromModel.columns.0.y,
-            z: worldFromModel.columns.0.z
-        ))
-        let yAxis = normalized(SIMD3<Float>(
-            x: worldFromModel.columns.1.x,
-            y: worldFromModel.columns.1.y,
-            z: worldFromModel.columns.1.z
-        ))
-        let axis = normalized(SIMD3<Float>(
-            x: worldFromModel.columns.2.x,
-            y: worldFromModel.columns.2.y,
-            z: worldFromModel.columns.2.z
-        ))
-        let worldNormal = normalized(
-            xAxis * normal.x + yAxis * normal.y + axis * normal.z
-        )
-        // This is the shader eye from the guide, not the positive eyeHeight
-        // used by the projection matrix.
-        let eye = SIMD3<Float>(x: sample.tip.x, y: sample.tip.y, z: -eyeHeight)
-        let view = normalized(eye - worldPosition)
-        let front = normalized(
-            view - 0.9 * simd_dot(view, axis) * axis
-        )
-        let above = SIMD3<Float>(x: 0, y: 1, z: 0) - axis.y * axis
-        let lightDirection = normalized(
-            front + 1.4 * (above - simd_dot(above, front) * front)
-        )
-        let diffuse = pow(
-            clamp((simd_dot(worldNormal, lightDirection) + 0.42) / 1.42, lower: 0, upper: 1),
-            1.25
-        )
-        let light = 0.13 + 0.80 * diffuse
-        let halfVector = normalized(view + lightDirection)
-        let sheen = 0.08 * pow(clamp(simd_dot(worldNormal, halfVector), lower: 0, upper: 1), 28)
-        let edge = 0.12 * pow(1 - clamp(simd_dot(worldNormal, view), lower: 0, upper: 1), 4)
-        var color = baseColor(for: modelPosition, isTip: isTip) * light
-        color += SIMD3<Float>(x: sheen + edge, y: sheen + edge, z: sheen + edge)
-
-        // The reflection has no artificial self-shadow band. Lighting is
-        // neutral and view-dependent; distance is handled only by alpha fog.
-        return color
+        // Deliberately no directional light, cast shadow, specular highlight
+        // or view-dependent shading. The model has neutral studio lighting;
+        // distance is handled only by the final image's alpha.
+        _ = normal
+        _ = worldPosition
+        _ = worldFromModel
+        _ = sample
+        return baseColor(for: modelPosition, isTip: isTip)
     }
 }
 
@@ -511,7 +476,9 @@ final class PencilReflectionView: UIView {
 
     var isTouching: Bool = false {
         didSet {
-            softness = Float(isTouching ? 0.15 : 1) * 0.001
+            // Hover follows quick movements a little more closely; contact
+            // keeps its existing, already correct response.
+            softness = Float(isTouching ? 0.15 : 0.75) * 0.001
             guard oldValue != isTouching, let pose else { return }
             // Restart the filter at the hover/contact boundary so the contact
             // pose starts cleanly without carrying an old session through a click.
@@ -553,7 +520,8 @@ final class PencilReflectionView: UIView {
            let renderer = PencilReflectionMetalRenderer(device: device) {
             let view = MTKView(frame: bounds, device: device)
             view.colorPixelFormat = .bgra8Unorm
-            view.depthStencilPixelFormat = .depth32Float
+            // Depth belongs to the offscreen scene pass, not the final pass.
+            view.depthStencilPixelFormat = .invalid
             view.sampleCount = PencilReflectionMetalRenderer.sampleCount
             view.autoResizeDrawable = true
             view.contentScaleFactor = UIScreen.main.scale
