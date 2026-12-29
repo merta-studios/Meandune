@@ -14,6 +14,7 @@ Die aktuell gültige Version steht immer in [`VERSION`](VERSION). Sie wird mit d
 - Nur die letzte Zahl wird nach jedem regulären Durchgang genau einmal um eins erhöht.
 - Es gibt keine künstliche Obergrenze: Auch `0.0.0.299` wird zu `0.0.0.300`.
 - Eine alte Version wird nur auf ausdrücklichen Befehl und mit der exakt genannten vollständigen Nummer wiederhergestellt.
+- Eine ausdrückliche Anweisung, die aktuelle Version unverändert zu lassen, hat Vorrang vor der automatischen Erhöhung.
 
 Verwende das Versionsskript:
 
@@ -34,7 +35,7 @@ Bei einer Wiederherstellung bleibt die ausdrücklich genannte Version exakt steh
 - Schwebende Werkzeugleiste mit Greifer, Tools, Strichstärken und Farben
 - Beta-Versionsdatei und Versionswerkzeug
 - Agentenregeln in [AGENTS.md](AGENTS.md)
-- Automatische Code-, Struktur-, Versions- und Sideloadly-IPA-Builds
+- Einziger automatisierter Workflow: IPA für Sideloadly ([00-ipa.yml](.github/workflows/00-ipa.yml))
 
 ## Eigene Icons
 
@@ -54,11 +55,9 @@ Es werden keine Notizen oder sonstigen App-Funktionen vorausgesetzt.
 
 | Workflow | Runner | Zweck |
 | --- | --- | --- |
-| [Code prüfen](.github/workflows/ci.yml) | `macos-15-intel` | Xcode-Projekt, Plist, Versionsabgleich und Swift-Compilation für den iOS-Simulator prüfen |
-| [Repository prüfen](.github/workflows/repository-checks.yml) | `ubuntu-latest` | Schneller Check von Struktur, Plist, Versionsregeln und Xcode-Referenzen |
 | **[🌟 IPA für Sideloadly unter Windows – Beta](.github/workflows/00-ipa.yml)** | `macos-15-intel` | Ad-hoc-signierte, versionierte IPA für Sideloadly ohne Apple-Secrets erstellen |
 
-Die ersten beiden Workflows laufen bei Pushes, Pull Requests und manuell. Der IPA-Workflow steht mit `00-` und ⭐ besonders hervor und läuft manuell oder bei einem Tag, das mit `v` beginnt.
+Der IPA-Workflow ist der einzige verbleibende automatisierte Workflow. Er läuft manuell oder bei einem Tag, das mit `v` beginnt; die Code- und Repository-Workflows sind entfernt.
 
 ## 🌟 IPA mit Sideloadly unter Windows
 
@@ -91,4 +90,4 @@ Mit einem kostenlosen Apple-Konto gilt die Signatur grundsätzlich für sieben T
 
 ## Agentenarbeit
 
-Die Regeln für alle Agenten stehen in [AGENTS.md](AGENTS.md). Sie verlangen bei mehreren Auftragspunkten eine vollständige, codebelegte Analyse vor jeder Änderung, ausreichend Zeit statt Hetze, die zwingende Beta-Versionserhöhung nur in der letzten Zahl, die exakte Wiederherstellung ausdrücklich genannter Versionen sowie nach erfolgreichem Abschluss einen Pull Request und Merge. Die Installation erfolgt mit Sideloadly unter Windows; Apple-Zugangsdaten gehören nicht ins Repository oder in den CI-Build. Copilot erhält einen Verweis über [.github/copilot-instructions.md](.github/copilot-instructions.md).
+Die Regeln für alle Agenten stehen in [AGENTS.md](AGENTS.md). Sie verlangen bei mehreren Auftragspunkten eine vollständige, codebelegte Analyse vor jeder Änderung, ausreichend Zeit statt Hetze sowie die exakte Behandlung ausdrücklich genannter Versionen. Ein Auftrag kann die Beibehaltung der Version ausdrücklich verlangen. Nach erfolgreichem Abschluss gelten die dokumentierten PR-/Merge-Regeln; als einziger automatisierter Workflow bleibt der IPA-Build erhalten. Code- und Repository-Workflows werden nicht wiederhergestellt. Apple-Zugangsdaten gehören nicht ins Repository. Copilot erhält einen Verweis über [.github/copilot-instructions.md](.github/copilot-instructions.md).

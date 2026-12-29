@@ -19,38 +19,104 @@ enum AppTopBarLayout {
     }
 }
 
+/// One concave corner, oriented from its lower side endpoint to its higher
+/// inner endpoint. The side tangent is vertical and the inner tangent is
+/// horizontal. The controls stay inside the frame, so the curve does too.
+struct AppTopBarCorner {
+    let side: CGPoint
+    let inner: CGPoint
+    let control1: CGPoint
+    let control2: CGPoint
+}
+
+struct AppTopBarCornerGeometry {
+    let right: AppTopBarCorner
+    let left: AppTopBarCorner
+
+    init(rect: CGRect, cornerRadius: CGFloat) {
+        let radius = min(cornerRadius, min(rect.width / 2, rect.height / 2))
+        let middleY = rect.maxY - radius
+        let handle = radius * 0.55
+
+        let rightSide = CGPoint(x: rect.maxX, y: rect.maxY)
+        let rightInner = CGPoint(x: rect.maxX - radius, y: middleY)
+        let leftSide = CGPoint(x: rect.minX, y: rect.maxY)
+        let leftInner = CGPoint(x: rect.minX + radius, y: middleY)
+
+        right = AppTopBarCorner(
+            side: rightSide,
+            inner: rightInner,
+            control1: CGPoint(x: rect.maxX, y: rect.maxY - handle),
+            control2: CGPoint(x: rightInner.x + handle, y: middleY)
+        )
+        left = AppTopBarCorner(
+            side: leftSide,
+            inner: leftInner,
+            control1: CGPoint(x: rect.minX, y: rect.maxY - handle),
+            control2: CGPoint(x: leftInner.x - handle, y: middleY)
+        )
+    }
+}
+
 struct AppTopBarShape: Shape {
     let cornerRadius: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        let radius = min(cornerRadius, rect.width / 2, rect.height / 2)
+        let radius = min(cornerRadius, min(rect.width / 2, rect.height / 2))
         guard radius > 0 else { return Path(rect) }
-
-        // Square at the system-bar edge. The lower corners deliberately flare
-        // outward/downward instead of using RoundedRectangle's inward cutouts.
-        // Quadratic controls make a negative/inverted corner appearance without
-        // requiring the iOS 26 negative-radius rectangle API.
-        let controlOutset = radius * 0.65
+        let corners = AppTopBarCornerGeometry(rect: rect, cornerRadius: radius)
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - radius))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.maxX - radius, y: rect.maxY),
-            control: CGPoint(
-                x: rect.maxX + controlOutset,
-                y: rect.maxY + controlOutset
-            )
+        path.addLine(to: corners.right.side)
+        path.addCurve(
+            to: corners.right.inner,
+            control1: corners.right.control1,
+            control2: corners.right.control2
         )
-        path.addLine(to: CGPoint(x: rect.minX + radius, y: rect.maxY))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.minX, y: rect.maxY - radius),
-            control: CGPoint(
-                x: rect.minX - controlOutset,
-                y: rect.maxY + controlOutset
-            )
+        path.addLine(to: corners.left.inner)
+        // Reverse the left corner so the closed fill keeps its direction.
+        path.addCurve(
+            to: corners.left.side,
+            control1: corners.left.control2,
+            control2: corners.left.control1
         )
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
         path.closeSubpath()
+        return path
+    }
+}
+
+/// Only the lower concave outline is stroked. In particular, there is no top
+/// edge or vertical side border hidden in a complete shape stroke.
+struct AppTopBarBottomOutlineShape: Shape {
+    let cornerRadius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let radius = min(cornerRadius, min(rect.width / 2, rect.height / 2))
+        guard radius > 0 else {
+            var line = Path()
+            line.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+            line.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            return line
+        }
+        let corners = AppTopBarCornerGeometry(rect: rect, cornerRadius: radius)
+        var path = Path()
+        // Stroke only the open lower contour, from the lower left side to the
+        // lower right side. The middle line and both cubic joins are tangent-
+        // continuous; no top or vertical side edge is part of this path.
+        path.move(to: corners.left.side)
+        path.addCurve(
+            to: corners.left.inner,
+            control1: corners.left.control1,
+            control2: corners.left.control2
+        )
+        path.addLine(to: corners.right.inner)
+        path.addCurve(
+            to: corners.right.side,
+            control1: corners.right.control2,
+            control2: corners.right.control1
+        )
         return path
     }
 }
@@ -62,7 +128,7 @@ struct AppTopBar: View {
         ZStack {
             AppTopBarShape(cornerRadius: AppTopBarLayout.bottomCornerRadius)
                 .fill(ToolbarColors.background(for: colorScheme))
-            AppTopBarShape(cornerRadius: AppTopBarLayout.bottomCornerRadius)
+            AppTopBarBottomOutlineShape(cornerRadius: AppTopBarLayout.bottomCornerRadius)
                 .stroke(ToolbarColors.border(for: colorScheme), lineWidth: 1.25)
                 .padding(ToolbarLayout.borderInset)
         }
@@ -228,10 +294,10 @@ struct ContentArea: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
+                // The content layer owns only the background and the frame
+                // observer. Toolbar, mini windows and the Pencil overlay are
+                // registered once, on the full-window layer in ContentView.
                 Color(.systemGroupedBackground)
-                ToolbarView()
-                FloatingWindowHost(contentState: state)
-                PencilHoverOverlay(contentState: state)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
@@ -271,19 +337,44 @@ struct ContentView: View {
                 systemInsets: insets
             )
 
-            VStack(spacing: 0) {
-                Color.clear.frame(width: size.width, height: insets.top)
-                AppTopBar()
-                    .frame(width: size.width, height: AppTopBarLayout.height)
-                ContentArea(state: contentState)
-                    .frame(width: size.width, height: contentHeight)
-                Color.clear.frame(width: size.width, height: insets.bottom)
+            ZStack(alignment: .topLeading) {
+                VStack(spacing: 0) {
+                    Color.clear.frame(width: size.width, height: insets.top)
+                    AppTopBar()
+                        .frame(width: size.width, height: AppTopBarLayout.height)
+                    Color(.systemGroupedBackground)
+                        .frame(width: size.width, height: contentHeight)
+                    Color.clear.frame(width: size.width, height: insets.bottom)
+                }
+                .frame(width: size.width, height: size.height)
+                .zIndex(1000)
+
+                // The toolbar uses the complete window as its drag container,
+                // so it can pass above the top bar instead of being clipped to
+                // the content area below it.
+                ToolbarView()
+                    .frame(width: size.width, height: size.height)
+                    .zIndex(2000)
+
+                FloatingWindowHost(contentState: contentState)
+                    .frame(width: size.width, height: size.height)
+                    .zIndex(3000)
+                PencilHoverOverlay(contentState: contentState)
+                    .frame(width: size.width, height: size.height)
+                    .zIndex(4000)
             }
             .frame(width: size.width, height: size.height)
             .background(
-                SafeAreaInsetsObserver { insets in
-                    if contentState.systemInsets != Optional(insets) {
-                        contentState.systemInsets = insets
+                ZStack {
+                    SafeAreaInsetsObserver { insets in
+                        if contentState.systemInsets != Optional(insets) {
+                            contentState.systemInsets = insets
+                        }
+                    }
+                    ContentFrameObserver { frame in
+                        if contentState.frameInWindow != frame {
+                            contentState.frameInWindow = frame
+                        }
                     }
                 }
                 .allowsHitTesting(false)
