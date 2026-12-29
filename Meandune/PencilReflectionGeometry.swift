@@ -349,14 +349,26 @@ enum PencilReflectionTransform {
         sample: PencilReflectionSample,
         isTip: Bool
     ) -> SIMD3<Float> {
-        // Deliberately no directional light, cast shadow, specular highlight
-        // or view-dependent shading. The model has neutral studio lighting;
-        // distance is handled only by the final image's alpha.
-        _ = normal
-        _ = worldPosition
-        _ = worldFromModel
-        _ = sample
-        return baseColor(for: modelPosition, isTip: isTip)
+        let transformedNormal = worldFromModel * SIMD4<Float>(
+            x: normal.x, y: normal.y, z: normal.z, w: 0
+        )
+        let worldNormal = normalized(SIMD3<Float>(
+            x: transformedNormal.x,
+            y: transformedNormal.y,
+            z: transformedNormal.z
+        ))
+        let eye = SIMD3<Float>(
+            x: sample.tip.x,
+            y: sample.tip.y,
+            z: -eyeHeight
+        )
+        let viewDirection = normalized(eye - worldPosition)
+        let facing = clamp(simd_dot(worldNormal, viewDirection), lower: 0, upper: 1)
+        let hemisphere = clamp(worldNormal.y * 0.5 + 0.5, lower: 0, upper: 1)
+        // Match the Metal shader's neutral, shadow-free studio lighting. The
+        // normal variation preserves the model's texture without a light blob.
+        let light = 0.50 + 0.30 * facing + 0.20 * hemisphere
+        return baseColor(for: modelPosition, isTip: isTip) * light
     }
 }
 

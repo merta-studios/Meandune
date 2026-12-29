@@ -512,6 +512,8 @@ struct FloatingWindowHost: View {
 }
 
 struct LiquidGlassCloseButton: View {
+    private static let buttonSize: CGFloat = 52
+
     @Environment(\.colorScheme) private var colorScheme
     @StateObject private var interactionTarget = ToolbarInteractionTarget(
         hapticStyle: .impact,
@@ -539,6 +541,7 @@ struct LiquidGlassCloseButton: View {
             // Adding glassEffect or a custom clip here creates a second shape.
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
+            .frame(width: Self.buttonSize, height: Self.buttonSize)
         } else {
             Button {
                 FloatingWindowManager.shared.dismiss()
@@ -546,7 +549,7 @@ struct LiquidGlassCloseButton: View {
                 closeIcon
             }
             .buttonStyle(.plain)
-            .frame(width: 40, height: 40)
+            .frame(width: Self.buttonSize, height: Self.buttonSize)
             .contentShape(Circle())
             .background(
                 Circle()
@@ -566,12 +569,12 @@ struct LiquidGlassCloseButton: View {
             // It does not implement a second visual or magnetic animation.
             ToolbarInteractionProbe(
                 target: interactionTarget,
-                size: CGSize(width: 40, height: 40)
+                size: CGSize(width: Self.buttonSize, height: Self.buttonSize)
             )
-            .frame(width: 40, height: 40)
+            .frame(width: Self.buttonSize, height: Self.buttonSize)
             .allowsHitTesting(false)
         }
-        .frame(width: 40, height: 40)
+        .frame(width: Self.buttonSize, height: Self.buttonSize)
         .onDisappear {
             interactionTarget.end()
         }

@@ -33,6 +33,11 @@ extension EnvironmentValues {
 /// Pure geometry for unrestricted dragging, invisible docking triangles and
 /// settled bounds. The triangles are hit regions only; no view is drawn.
 enum ToolbarDockGeometry {
+    /// ContentArea starts at the top bar's straight docking line. Its rounded
+    /// corners extend another 20 points downward; docking triangles must not
+    /// reach into that covered corner area.
+    private static let topBarTriangleInset = AppTopBarLayout.bottomCornerRadius
+
     private static func requiresTopBarClearance(_ dock: ToolbarDockSide?) -> Bool {
         // ContentArea already starts at the top bar's straight docking line,
         // so applying another top-bar inset here would double the clearance.
@@ -114,10 +119,11 @@ enum ToolbarDockGeometry {
                 CGPoint(x: width - halfBase, y: centerY)
             ]
         case .top:
+            let top = min(topBarTriangleInset, max(0, height - halfBase))
             return [
-                CGPoint(x: centerX - halfBase, y: 0),
-                CGPoint(x: centerX + halfBase, y: 0),
-                CGPoint(x: centerX, y: halfBase)
+                CGPoint(x: centerX - halfBase, y: top),
+                CGPoint(x: centerX + halfBase, y: top),
+                CGPoint(x: centerX, y: top + halfBase)
             ]
         case .bottom:
             return [
@@ -159,7 +165,7 @@ enum ToolbarDockGeometry {
         switch side {
         case .leading: return max(0, point.x)
         case .trailing: return max(0, container.width - point.x)
-        case .top: return max(0, point.y)
+        case .top: return max(0, point.y - topBarTriangleInset)
         case .bottom: return max(0, container.height - point.y)
         }
     }
