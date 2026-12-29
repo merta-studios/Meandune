@@ -70,7 +70,6 @@ struct MagneticHoverTracker {
 struct MagneticHoverModifier: ViewModifier {
     let maximumOffset: CGFloat
     let isEnabled: Bool
-    let motionEnabled: Bool
     let onHoverChanged: ((Bool) -> Void)?
 
     @State private var tracker = MagneticHoverTracker()
@@ -78,7 +77,7 @@ struct MagneticHoverModifier: ViewModifier {
     @State private var hoverSize = CGSize.zero
 
     private var offset: CGSize {
-        guard isEnabled, motionEnabled, let location else { return .zero }
+        guard let location else { return .zero }
         return MagneticHover.offset(
             for: location,
             velocity: tracker.velocity,
@@ -99,7 +98,6 @@ struct MagneticHoverModifier: ViewModifier {
                 }
             )
             .offset(offset)
-            .animation(.easeOut(duration: 0.08), value: offset)
             .toolbarContinuousHover { phase in
                 guard isEnabled else {
                     if location != nil { onHoverChanged?(false) }
@@ -150,14 +148,12 @@ extension View {
     func magneticHover(
         maximumOffset: CGFloat = MagneticHover.maximumOffset,
         isEnabled: Bool = true,
-        motionEnabled: Bool = true,
         onHoverChanged: ((Bool) -> Void)? = nil
     ) -> some View {
         self.modifier(
             MagneticHoverModifier(
                 maximumOffset: maximumOffset,
                 isEnabled: isEnabled,
-                motionEnabled: motionEnabled,
                 onHoverChanged: onHoverChanged
             )
         )

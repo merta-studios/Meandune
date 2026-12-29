@@ -64,8 +64,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          archive_log="$RUNNER_TEMP/xcodebuild-archive.log"
-          set +e
           xcodebuild archive \
             -project Meandune.xcodeproj \
             -scheme Meandune \
@@ -79,24 +77,7 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
             PROVISIONING_PROFILE_SPECIFIER="" \
-            PRODUCT_BUNDLE_IDENTIFIER="$APPLE_BUNDLE_ID" \
-            > "$archive_log" 2>&1
-          archive_status=$?
-          set -e
-          if (( archive_status != 0 )); then
-            echo "::error::xcodebuild archive exited with status $archive_status"
-            grep -E 'error:|warning:|type checker|too complex|Expression was|Segmentation fault|signal' \
-              "$archive_log" | head -80 > "$RUNNER_TEMP/archive-errors.log" || true
-            if [[ ! -s "$RUNNER_TEMP/archive-errors.log" ]]; then
-              tail -80 "$archive_log" > "$RUNNER_TEMP/archive-errors.log"
-            fi
-            while IFS= read -r line; do
-              [[ -n "$line" ]] && echo "::error::$line"
-            done < "$RUNNER_TEMP/archive-errors.log"
-            tail -40 "$archive_log"
-            exit "$archive_status"
-          fi
-          tail -20 "$archive_log"
+            PRODUCT_BUNDLE_IDENTIFIER="$APPLE_BUNDLE_ID"
 
       - name: Ad-hoc signieren und IPA für Sideloadly packen
         shell: bash
