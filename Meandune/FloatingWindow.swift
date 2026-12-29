@@ -515,9 +515,9 @@ struct LiquidGlassCloseButton: View {
                 FloatingWindowManager.shared.dismiss()
             } label: {
                 Image("platzhalter")
+                    .renderingMode(.original)
                     .resizable()
                     .scaledToFit()
-                    .renderingMode(.original)
                     .frame(width: 22, height: 22)
             }
             .buttonStyle(.plain)

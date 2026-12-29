@@ -163,10 +163,10 @@ enum ToolbarLayout {
     // Only the glyph moves right. The backdrop and the 40×96 hit frame stay
     // fixed, and the grid has an explicit size so it is vertically centered.
     static let gripperDotHorizontalOffset: CGFloat = 1.5
-    static let gripperGridWidth: CGFloat = (gripperColumnCount * gripperDotSize)
-        + ((gripperColumnCount - 1) * gridSpacing)
-    static let gripperGridHeight: CGFloat = (gripperRowCount * gripperDotSize)
-        + ((gripperRowCount - 1) * gridSpacing)
+    static let gripperGridWidth: CGFloat = (CGFloat(gripperColumnCount) * gripperDotSize)
+        + (CGFloat(gripperColumnCount - 1) * gridSpacing)
+    static let gripperGridHeight: CGFloat = (CGFloat(gripperRowCount) * gripperDotSize)
+        + (CGFloat(gripperRowCount - 1) * gridSpacing)
     // Keep the decorative backdrop inside the inner bar rim. In particular it
     // must not tint the gray rim or extend over it during press/hover.
     static let gripperBackdropInset: CGFloat = 3
@@ -1330,13 +1330,13 @@ struct ToolbarAssetImage: View {
     var body: some View {
         if UIImage(named: name) != nil {
             Image(name)
-                .resizable()
                 .renderingMode(.template)
+                .resizable()
                 .frame(width: ToolbarLayout.iconSize, height: ToolbarLayout.iconSize)
         } else {
             Image("platzhalter")
-                .resizable()
                 .renderingMode(.original)
+                .resizable()
                 .frame(width: ToolbarLayout.iconSize, height: ToolbarLayout.iconSize)
         }
     }
