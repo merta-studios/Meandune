@@ -15,6 +15,7 @@ struct PencilVertexOut {
     float3 worldPosition;
     float3 worldNormal;
     float3 modelPosition;
+    float3 modelNormal;
 };
 
 struct PencilFragmentIn {
@@ -22,6 +23,7 @@ struct PencilFragmentIn {
     float3 worldPosition;
     float3 worldNormal;
     float3 modelPosition;
+    float3 modelNormal;
 };
 
 static float3 safeNormalize(float3 value, float3 fallback) {
@@ -48,6 +50,7 @@ vertex PencilVertexOut pencilVertexShader(
         float3(0.0, 0.0, 1.0)
     );
     output.modelPosition = modelPosition;
+    output.modelNormal = safeNormalize(modelNormal, float3(0.0, 0.0, 1.0));
     return output;
 }
 
@@ -64,20 +67,31 @@ fragment float4 pencilFragmentShader(
     );
     float3 baseColor;
     if (input.modelPosition.z < -74.48) {
-        // The tip is only slightly darker than the warm off-white shaft.
-        baseColor = float3(0.81, 0.80, 0.77);
+        // Neutral white-studio tip material.
+        baseColor = float3(0.76, 0.78, 0.82);
     } else {
-        baseColor = float3(0.86, 0.85, 0.82);
+        baseColor = float3(0.88, 0.90, 0.94);
     }
 
-    // Weak, slightly warm ambient room light. There is no directional
-    // self-shadow, light-source blob or specular highlight; normal variation
-    // keeps the surface texture visible without flattening it to white.
-    float facing = saturate(dot(normal, viewDirection));
-    float hemisphere = saturate(normal.y * 0.5 + 0.5);
-    float3 warmLight = float3(1.0, 0.97, 0.91);
-    float light = 0.72 + 0.18 * facing + 0.10 * hemisphere;
-    float3 color = baseColor * warmLight * light;
+    // Match the CPU renderer's white-studio key/fill lighting. The soft key
+    // produces a readable light-to-shadow ramp on the rounded body.
+    float3 keyDirection = normalize(float3(-0.38, 0.82, -0.62));
+    float3 fillDirection = normalize(float3(0.72, 0.18, -0.55));
+    float key = pow(saturate((dot(normal, keyDirection) + 0.30) / 1.30), 1.15);
+    float fill = saturate(dot(normal, fillDirection));
+    float light = 0.30 + 0.72 * key + 0.16 * fill;
+    // The model's flat side is local -x. This term is intentionally separate
+    // from the key light so the flat plane remains visibly shaded.
+    float3 modelNormal = safeNormalize(input.modelNormal, float3(0.0, 0.0, 1.0));
+    float flatFace = pow(saturate(-modelNormal.x), 12.0);
+    float flatShade = 1.0 - 0.20 * flatFace;
+    float3 color = baseColor * light * flatShade;
+    float3 halfVector = safeNormalize(
+        viewDirection + keyDirection,
+        float3(0.0, 0.0, 1.0)
+    );
+    float sheen = 0.045 * pow(saturate(dot(normal, halfVector)), 32.0);
+    color += float3(sheen, sheen, sheen);
 
     // A narrow material seam between tip and shaft, not per-fragment fog.
     float slotDistance = abs(input.modelPosition.z + 74.48);

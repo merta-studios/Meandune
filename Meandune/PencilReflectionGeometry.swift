@@ -284,10 +284,13 @@ enum PencilReflectionTransform {
         let sx = Float(viewSize.width * millimetersPerPoint)
         let sy = Float(viewSize.height * millimetersPerPoint)
         guard sx > 0, sy > 0 else { return simd_float4x4() }
-        let eye = SIMD3<Float>(x: sample.tip.x, y: sample.tip.y, z: eyeHeight)
-        let shiftX = (2 / eye.z) * eye.x / sx
-        let shiftY = (2 / eye.z) * eye.y / sy
-        let depth = (1 + 300 / eye.z) / 320
+        // eyeHeight is a positive distance. The actual eye used by both
+        // renderers is at z = -eyeHeight; this sign is easy to lose in the
+        // perspective divide, so keep the distance explicit here.
+        let eye = SIMD3<Float>(x: sample.tip.x, y: sample.tip.y, z: -eyeHeight)
+        let shiftX = (2 / eyeHeight) * eye.x / sx
+        let shiftY = (2 / eyeHeight) * eye.y / sy
+        let depth = (1 + 300 / eyeHeight) / 320
         var matrix = simd_float4x4()
         matrix.columns.0 = SIMD4<Float>(x: 2 / sx, y: 0, z: 0, w: 0)
         matrix.columns.1 = SIMD4<Float>(x: 0, y: 2 / sy, z: 0, w: 0)
@@ -295,7 +298,7 @@ enum PencilReflectionTransform {
             x: shiftX,
             y: shiftY,
             z: depth,
-            w: 1 / eye.z
+            w: 1 / eyeHeight
         )
         matrix.columns.3 = SIMD4<Float>(x: 0, y: 0, z: 20 * depth, w: 1)
         return matrix
@@ -342,12 +345,12 @@ enum PencilReflectionTransform {
     }
 
     private static func baseColor(for modelPosition: SIMD3<Float>, isTip: Bool) -> SIMD3<Float> {
-        // The tip is only about six percent darker than the shaft. Both start
-        // from a warm off-white rather than a flat, cool white.
+        // Neutral white-studio materials. The tip remains slightly darker,
+        // but neither material carries the old warm/yellow cast.
         if isTip || modelPosition.z < -74.48 {
-            return SIMD3<Float>(x: 0.81, y: 0.80, z: 0.77)
+            return SIMD3<Float>(x: 0.76, y: 0.78, z: 0.82)
         }
-        return SIMD3<Float>(x: 0.86, y: 0.85, z: 0.82)
+        return SIMD3<Float>(x: 0.88, y: 0.90, z: 0.94)
     }
 
     /// Linear-light shader calculation from section 7 of the guide. The text
@@ -374,14 +377,31 @@ enum PencilReflectionTransform {
             z: -eyeHeight
         )
         let viewDirection = normalized(eye - worldPosition)
-        let facing = clamp(simd_dot(worldNormal, viewDirection), lower: 0, upper: 1)
-        let hemisphere = clamp(worldNormal.y * 0.5 + 0.5, lower: 0, upper: 1)
-        // A weak, slightly warm room-light approximation. Normal variation
-        // keeps the texture readable without a directional shadow or a light
-        // source blob. The narrow seam is material shading, not distance fog.
-        let warmLight = SIMD3<Float>(x: 1.0, y: 0.97, z: 0.91)
-        let light = 0.72 + 0.18 * facing + 0.10 * hemisphere
-        var color = baseColor(for: modelPosition, isTip: isTip) * warmLight * light
+        // White-studio key and fill lights. The key is above/left and toward
+        // the eye, so the rounded body has a readable light-to-shadow ramp.
+        let keyDirection = normalized(SIMD3<Float>(x: -0.38, y: 0.82, z: -0.62))
+        let fillDirection = normalized(SIMD3<Float>(x: 0.72, y: 0.18, z: -0.55))
+        let key = pow(
+            clamp((simd_dot(worldNormal, keyDirection) + 0.30) / 1.30, lower: 0, upper: 1),
+            1.15
+        )
+        let fill = clamp(simd_dot(worldNormal, fillDirection), lower: 0, upper: 1)
+        let light = 0.30 + 0.72 * key + 0.16 * fill
+        // The supplied model's flat side is local -x. A separate, narrow
+        // flat-face term keeps that plane visibly shaded instead of letting
+        // the ambient term flatten the whole silhouette to white.
+        let modelNormal = normalized(normal)
+        let flatFace = pow(clamp(-modelNormal.x, lower: 0, upper: 1), 12)
+        let flatShade = 1 - 0.20 * flatFace
+        var color = baseColor(for: modelPosition, isTip: isTip) * light * flatShade
+        // A small neutral studio sheen, not a warm specular blob.
+        let halfVector = normalized(viewDirection + keyDirection)
+        let sheen = 0.045 * pow(
+            clamp(simd_dot(worldNormal, halfVector), lower: 0, upper: 1),
+            32
+        )
+        color += SIMD3<Float>(x: sheen, y: sheen, z: sheen)
+        // The narrow material seam remains a geometric detail, not fog.
         let slotDistance = abs(modelPosition.z + 74.48)
         let slot = 1 - smoothstep(0.04, 0.28, slotDistance)
         color *= 1 - 0.62 * slot
@@ -452,12 +472,12 @@ struct PencilReflectionSmoothingState {
         softness: Float,
         isTouching: Bool = false
     ) -> PencilHoverPoseData {
-        // Hover gets a shorter sensor/filter delay. The touching branch keeps
-        // the previously approved contact response values verbatim.
-        let locationPatience: Float = isTouching ? 0.015 : 0.004
-        let heightPatience: Float = isTouching ? 0.08 : 0.025
-        let leanPatience: Float = isTouching ? 0.08 : 0.025
-        let rollPatience: Float = isTouching ? 0.08 : 0.025
+        // Keep contact stable, but shorten the sensor/filter delay for both
+        // hover and touch so the reflection does not trail the input noticeably.
+        let locationPatience: Float = isTouching ? 0.008 : 0.002
+        let heightPatience: Float = isTouching ? 0.05 : 0.015
+        let leanPatience: Float = isTouching ? 0.05 : 0.015
+        let rollPatience: Float = isTouching ? 0.05 : 0.015
         let x = locationX.step(
             to: Float(pose.location.x), dt: dt, calm: 0.2, slack: 0.7,
             patience: locationPatience, softness: softness
@@ -518,15 +538,10 @@ final class PencilReflectionView: UIView {
 
     var isTouching: Bool = false {
         didSet {
-            // Hover follows quick movements a little more closely; contact
-            // keeps its existing, already correct response.
-            softness = Float(isTouching ? 0.15 : 0.25) * 0.001
-            guard oldValue != isTouching, let pose else { return }
-            // Restart the filter at the hover/contact boundary so the contact
-            // pose starts cleanly without carrying an old session through a click.
-            smoothing = PencilReflectionSmoothingState(pose)
-            displayedPose = pose
-            previousTimestamp = 0
+            // Change only the filter response. Resetting smoothing or the
+            // displayed pose here causes a visible jump when the Pencil is
+            // released; the existing filter must continue through that boundary.
+            softness = Float(isTouching ? 0.10 : 0.08) * 0.001
             requestRender()
         }
     }
@@ -538,6 +553,7 @@ final class PencilReflectionView: UIView {
     private var metalView: MTKView?
     private var metalRenderer: PencilReflectionMetalRenderer?
     private var previousTimestamp: CFTimeInterval = 0
+    private var contactTransitionPending = false
     private var softness: Float = 0.00025
 
     override init(frame: CGRect) {
@@ -610,7 +626,29 @@ final class PencilReflectionView: UIView {
         smoothing = nil
         displayedPose = nil
         previousTimestamp = 0
+        contactTransitionPending = false
         metalView?.isHidden = true
+    }
+
+    /// Apply pose and contact mode as one transition. Entering contact starts
+    /// a new reflection session even when the Pencil has not moved; leaving
+    /// contact keeps the filter alive for the release fade.
+    func update(pose newPose: PencilHoverPoseData, isTouching newIsTouching: Bool) {
+        if newIsTouching && !isTouching {
+            contactTransitionPending = true
+        }
+        isTouching = newIsTouching
+        pose = newPose
+        if contactTransitionPending {
+            // If the pose value was unchanged, its didSet could not perform
+            // the reset. Always finish the contact transition here.
+            smoothing = PencilReflectionSmoothingState(newPose)
+            displayedPose = newPose
+            previousTimestamp = 0
+            contactTransitionPending = false
+        }
+        requestRender()
+        startDisplayLinkIfNeeded()
     }
 
     private var millimetersPerPoint: CGFloat {
@@ -622,7 +660,10 @@ final class PencilReflectionView: UIView {
     }
 
     private func updatePose(oldValue: PencilHoverPoseData?) {
-        guard pose != oldValue else {
+        // invalidate() deliberately leaves the last pose value in place. A
+        // subsequent update with the same value must still rebuild the
+        // displayed pose and make the Metal view visible again.
+        guard pose != oldValue || smoothing == nil || displayedPose == nil else {
             startDisplayLinkIfNeeded()
             return
         }
@@ -631,24 +672,33 @@ final class PencilReflectionView: UIView {
             smoothing = nil
             displayedPose = nil
             previousTimestamp = 0
+            contactTransitionPending = false
             metalView?.isHidden = true
             requestRender()
             return
         }
 
         let beginsNewSession: Bool
-        if let oldValue {
+        if contactTransitionPending {
+            beginsNewSession = true
+        } else if let oldValue {
+            // A large hover movement is still one continuous session. Only a
+            // new contact may start at a distant touch point; resetting on every
+            // large hover delta makes the shadow disappear and lag behind.
             let dx = pose.location.x - oldValue.location.x
             let dy = pose.location.y - oldValue.location.y
-            beginsNewSession = sqrt(dx * dx + dy * dy) * millimetersPerPoint
+            beginsNewSession = isTouching && sqrt(dx * dx + dy * dy) * millimetersPerPoint
                 >= CGFloat(PencilReflectionTransform.sessionJumpMillimeters)
         } else {
             beginsNewSession = true
         }
-        if beginsNewSession || smoothing == nil {
+        if beginsNewSession || smoothing == nil || displayedPose == nil {
             smoothing = PencilReflectionSmoothingState(pose)
             displayedPose = pose
             previousTimestamp = 0
+            if contactTransitionPending {
+                contactTransitionPending = false
+            }
         }
         metalView?.isHidden = false
         requestRender()
@@ -775,10 +825,7 @@ struct PencilReflectionRepresentable: UIViewRepresentable {
     }
 
     func updateUIView(_ view: PencilReflectionView, context: Context) {
-        // Install the new contact pose before changing the filter mode so the
-        // reset cannot briefly smooth the old hover location.
-        view.pose = pose
-        view.isTouching = isTouching
+        view.update(pose: pose, isTouching: isTouching)
     }
 
     static func dismantleUIView(_ view: PencilReflectionView, coordinator: Coordinator) {

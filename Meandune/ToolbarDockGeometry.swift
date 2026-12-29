@@ -60,7 +60,8 @@ enum ToolbarDockGeometry {
     static func visibleSize(
         for container: CGSize,
         dock: ToolbarDockSide?,
-        safeAreaInsets: UIEdgeInsets = .zero
+        safeAreaInsets: UIEdgeInsets = .zero,
+        naturalWidth: CGFloat = ToolbarLayout.naturalWidth
     ) -> CGSize {
         let additionalTopClearance = requiresTopBarClearance(dock) ? AppTopBarLayout.height : 0
         let available = CGSize(
@@ -77,7 +78,10 @@ enum ToolbarDockGeometry {
         } else {
             layoutContainer = available
         }
-        return ToolbarLayout.visibleSize(for: layoutContainer)
+        return ToolbarLayout.visibleSize(
+            for: layoutContainer,
+            contentWidth: naturalWidth
+        )
     }
 
     /// Size after the quarter-turn, in screen coordinates.
@@ -241,22 +245,13 @@ enum ToolbarDockGeometry {
         dock: ToolbarDockSide?,
         in container: CGSize
     ) -> CGSize {
-        // The scrollable content has the same end padding as the ScrollView
-        // content in ToolbarView. Include it here so the pure geometry and the
-        // UIKit-probed gripper position agree at both scroll ends.
-        let horizontalPadding = visibleSize.width < ToolbarLayout.naturalWidth - 0.5
-            ? ToolbarLayout.edgeMargin
-            : 0
-        let verticalPadding = visibleSize.height < ToolbarLayout.naturalHeight - 0.5
-            ? ToolbarLayout.edgeMargin
-            : 0
+        // The gripper is centered in the bar's cross axis. Scroll padding is
+        // handled by the actual probe/scroll offset, never by shifting this
+        // geometric center (especially not in left/right docks).
         let localX = ToolbarLayout.outerPadding
             + ToolbarLayout.gripperPadding
             + ToolbarLayout.gripperWidth / 2
-            + horizontalPadding
-        let localY = ToolbarLayout.outerPadding
-            + ToolbarLayout.sectionHeight / 2
-            + verticalPadding
+        let localY = ToolbarLayout.outerPadding + ToolbarLayout.sectionHeight / 2
         let offset = CGSize(
             width: localX - visibleSize.width / 2,
             height: localY - visibleSize.height / 2
@@ -574,12 +569,14 @@ enum ToolbarDockGeometry {
     static func initialCenter(
         for container: CGSize,
         dock: ToolbarDockSide = .top,
-        safeAreaInsets: UIEdgeInsets = .zero
+        safeAreaInsets: UIEdgeInsets = .zero,
+        naturalWidth: CGFloat = ToolbarLayout.naturalWidth
     ) -> CGPoint {
         let visible = visibleSize(
             for: container,
             dock: dock,
-            safeAreaInsets: safeAreaInsets
+            safeAreaInsets: safeAreaInsets,
+            naturalWidth: naturalWidth
         )
         // Center within the usable window, not within the full frame. This
         // matters when the left/right or top/bottom insets are asymmetric.
@@ -613,6 +610,7 @@ struct ToolbarDockPositionMemory {
     let containerSize: CGSize
     let dock: ToolbarDockSide
     let safeAreaInsets: UIEdgeInsets
+    private(set) var naturalWidth: CGFloat
     private let travelRatio: CGFloat
 
     init(
@@ -620,11 +618,13 @@ struct ToolbarDockPositionMemory {
         center: CGPoint,
         visibleSize: CGSize,
         dock: ToolbarDockSide,
-        safeAreaInsets: UIEdgeInsets = .zero
+        safeAreaInsets: UIEdgeInsets = .zero,
+        naturalWidth: CGFloat = ToolbarLayout.naturalWidth
     ) {
         self.containerSize = containerSize
         self.dock = dock
         self.safeAreaInsets = safeAreaInsets
+        self.naturalWidth = naturalWidth
         let settled = ToolbarDockGeometry.settledCenter(
             center,
             for: containerSize,
@@ -641,6 +641,12 @@ struct ToolbarDockPositionMemory {
         )
     }
 
+    func withNaturalWidth(_ newNaturalWidth: CGFloat) -> ToolbarDockPositionMemory {
+        var copy = self
+        copy.naturalWidth = newNaturalWidth
+        return copy
+    }
+
     func center(
         for newContainer: CGSize,
         safeAreaInsets requestedInsets: UIEdgeInsets? = nil
@@ -649,7 +655,8 @@ struct ToolbarDockPositionMemory {
         let visible = ToolbarDockGeometry.visibleSize(
             for: newContainer,
             dock: dock,
-            safeAreaInsets: insets
+            safeAreaInsets: insets,
+            naturalWidth: naturalWidth
         )
         return ToolbarDockGeometry.center(
             forTravelRatio: travelRatio,

@@ -35,12 +35,15 @@ final class MeanduneSceneDelegate: UIResponder, UIWindowSceneDelegate {
     ) {
         guard let windowScene = scene as? UIWindowScene else { return }
         let window = SingleInputWindow(windowScene: windowScene)
+        // The app deliberately admits one input sequence at a time.
         window.isMultipleTouchEnabled = false
         // Do not let the window's grouped-background default paint a gray
         // strip over the floating controls at the bottom safe area.
         window.backgroundColor = .clear
+        window.isOpaque = false
         let hostingController = UIHostingController(rootView: ContentView())
         hostingController.view.backgroundColor = .clear
+        hostingController.view.isOpaque = false
         window.rootViewController = hostingController
         let hoverController = PencilHoverController(state: .shared)
         hoverController.attach(to: window)
@@ -65,7 +68,6 @@ final class MeanduneSceneDelegate: UIResponder, UIWindowSceneDelegate {
 // was lifted while they were still down.
 final class SingleInputGate {
     static let shared = SingleInputGate()
-
     private var activeTouch: UITouch?
     private var activeTouchType: UITouch.TouchType?
     private let blockedTouches = NSHashTable<UITouch>(options: .strongMemory)
@@ -74,6 +76,13 @@ final class SingleInputGate {
 
     var currentTouch: UITouch? {
         activeTouch
+    }
+
+    /// Hover is not a contact touch, but it must still yield to an active or
+    /// unresolved touch sequence. Otherwise a finger and a Pencil could show
+    /// feedback or a reflection at the same time.
+    var canAcceptHover: Bool {
+        activeTouch == nil && blockedTouches.allObjects.isEmpty
     }
 
     func admit(_ touch: UITouch) -> Bool {
@@ -251,6 +260,7 @@ final class SingleInputWindow: UIWindow {
         let touches = allTouches.filter { belongsToWindow($0) }
         guard !touches.isEmpty else { return }
         let beganTouches = touches.filter { $0.phase == .began }
+
         var rejectEvent = false
 
         if beganTouches.count > 1 {
@@ -284,6 +294,15 @@ final class SingleInputWindow: UIWindow {
         if !rejectEvent,
            touches.contains(where: { !SingleInputGate.shared.isAdmitted($0) }) {
             rejectEvent = true
+        }
+
+        // A finger starts a new exclusive input sequence and therefore ends
+        // any visible Pencil hover. Rejected additional inputs do the same,
+        // but hideHover preserves an admitted Pencil contact.
+        if beganTouches.contains(where: {
+            $0.type != .pencil || !SingleInputGate.shared.isAdmitted($0)
+        }) {
+            PencilHoverOverlayState.shared.hideHover()
         }
 
         if rejectEvent {
@@ -369,10 +388,19 @@ final class SingleInputWindow: UIWindow {
     }
 
     override func touchesEstimatedPropertiesUpdated(_ touches: Set<UITouch>) {
-        for touch in touches where touch.type == .pencil {
+        remember(touches)
+        let windowTouches = touches.filter { belongsToWindow($0) }
+        // Estimated properties are a separate UIKit delivery path. Do not let
+        // it bypass the same exclusive-input decision as sendEvent: a blocked
+        // finger must not reach a Pencil view (or vice versa) in a mixed event.
+        guard !windowTouches.isEmpty,
+              windowTouches.allSatisfy(SingleInputGate.shared.isAdmitted) else {
+            return
+        }
+        for touch in windowTouches where touch.type == .pencil {
             PencilHoverOverlayState.shared.updateEstimatedProperties(touch, in: self)
         }
-        super.touchesEstimatedPropertiesUpdated(touches)
+        super.touchesEstimatedPropertiesUpdated(Set(windowTouches))
     }
 
     override func didMoveToWindow() {

@@ -98,16 +98,73 @@ struct AppTopBarBorderShape: Shape {
 
 struct AppTopBar: View {
     @Environment(\.colorScheme) private var colorScheme
+    let systemInsets: UIEdgeInsets
+
+    init(systemInsets: UIEdgeInsets = .zero) {
+        self.systemInsets = systemInsets
+    }
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .topLeading) {
             AppTopBarShape(cornerRadius: AppTopBarLayout.bottomCornerRadius)
                 .fill(ToolbarColors.background(for: colorScheme))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             AppTopBarBorderShape(cornerRadius: AppTopBarLayout.bottomCornerRadius)
                 .stroke(ToolbarColors.border(for: colorScheme), lineWidth: 1.25)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
+            HStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    TopBarButton(label: "Zurück", assetName: "zurueck")
+                    TopBarButton(label: "Seitenleiste", assetName: "seitenleiste")
+                    TopBarButton(label: "Seite hinzufügen", assetName: "seite-hinzufuegen")
+                    TopBarButton(label: "Teilen", assetName: "teilen")
+                }
+                Spacer(minLength: 0)
+                // This group is listed from the right edge outwards in the
+                // requested order, hence its reversed visual left-to-right order.
+                HStack(spacing: 8) {
+                    TopBarButton(label: "Nur lesen", assetName: "nur-lesen")
+                    TopBarButton(label: "Suchen", assetName: "suchen")
+                    TopBarButton(label: "KI Assistent", assetName: "ai-assistent")
+                    TopBarButton(label: "Mehr", assetName: "mehr")
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 12)
+            .padding(.top, systemInsets.top + 18)
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+    }
+}
+
+struct TopBarButton: View {
+    let label: String
+    let assetName: String
+
+    @State private var hovered = false
+    @State private var pressed = false
+
+    var body: some View {
+        ToolbarButton(
+            content: ToolbarAssetImage(name: assetName),
+            accessibilityLabel: label,
+            isSelected: false,
+            isSelectionHighlighted: false,
+            isInteractionHighlighted: pressed,
+            isHovered: hovered,
+            selectionStyle: .history,
+            onHoverChanged: { hovering in
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.75)) {
+                    hovered = hovering
+                }
+            },
+            onPressedChanged: { isPressed in
+                pressed = isPressed
+            },
+            action: {}
+        )
     }
 }
 
@@ -325,20 +382,21 @@ struct ContentView: View {
             )
 
             ZStack(alignment: .topLeading) {
-                // A neutral base prevents a transparent bottom safe area from
-                // becoming a black or grouped-gray strip. It is behind every
-                // floating control, never an overlay above them.
+                // Keep the neutral window base behind every control. In
+                // particular, the bottom safe area must not become transparent
+                // black; this base is not a grouped-gray bar above the controls.
                 Color(.systemBackground)
                     .frame(width: size.width, height: size.height)
                     .allowsHitTesting(false)
-                // Only the canvas receives the grouped background. There is no
-                // separate bottom-bar view above the floating controls.
+                    .zIndex(0)
+                // Only the canvas receives the grouped background. The neutral
+                // base remains visible in the bottom safe area instead.
                 Color(.systemGroupedBackground)
                     .frame(width: size.width, height: contentHeight)
                     .offset(y: contentTop)
                     .allowsHitTesting(false)
                     .zIndex(1)
-                AppTopBar()
+                AppTopBar(systemInsets: insets)
                     .frame(
                         width: size.width,
                         height: insets.top + AppTopBarLayout.height

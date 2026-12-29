@@ -16,13 +16,16 @@ final class MeanduneGeometryTests: XCTestCase {
     }
 
     func testToolbarLayoutAndVisibleViewport() {
-        XCTAssertEqual(ToolbarLayout.naturalWidth, 845)
+        // The current layout keeps the complete natural-size bar and uses the
+        // whole available edge when it does not fit. There is no additional
+        // 24-point margin subtracted from the container in this geometry API.
+        XCTAssertEqual(ToolbarLayout.naturalWidth, 837)
         XCTAssertEqual(ToolbarLayout.naturalHeight, 104)
 
         let wide = CGSize(width: 1000, height: 600)
         let narrow = CGSize(width: 400, height: 600)
-        XCTAssertEqual(ToolbarLayout.visibleSize(for: wide), CGSize(width: 845, height: 104))
-        XCTAssertEqual(ToolbarLayout.visibleSize(for: narrow), CGSize(width: 376, height: 104))
+        XCTAssertEqual(ToolbarLayout.visibleSize(for: wide), CGSize(width: 837, height: 104))
+        XCTAssertEqual(ToolbarLayout.visibleSize(for: narrow), CGSize(width: 400, height: 104))
         XCTAssertFalse(ToolbarLayout.canScroll(for: wide))
         XCTAssertTrue(ToolbarLayout.canScroll(for: narrow))
     }
@@ -43,7 +46,7 @@ final class MeanduneGeometryTests: XCTestCase {
             requestedCenter: leadingRequest
         )
         XCTAssertEqual(leading.horizontalAnchor, .leading)
-        XCTAssertEqual(leading.center(for: resized).x, 434.5, accuracy: 0.01)
+        XCTAssertEqual(leading.center(for: resized).x, 430.5, accuracy: 0.01)
 
         let trailingRequest = CGPoint(x: 1000, y: 100)
         let trailing = ToolbarPositionMemory(
@@ -52,7 +55,7 @@ final class MeanduneGeometryTests: XCTestCase {
             requestedCenter: trailingRequest
         )
         XCTAssertEqual(trailing.horizontalAnchor, .trailing)
-        XCTAssertEqual(trailing.center(for: resized).x, 765.5, accuracy: 0.01)
+        XCTAssertEqual(trailing.center(for: resized).x, 769.5, accuracy: 0.01)
     }
 
     func testPositionMemoryHandlesNarrowAndZeroContainers() {
@@ -74,14 +77,15 @@ final class MeanduneGeometryTests: XCTestCase {
         XCTAssertTrue(empty.center(for: .zero).y.isFinite)
     }
 
-    func testGripperHasSixDotsAndBackdropStaysInsideBar() {
+    func testGripperBackdropGeometryAllowsClippedLowerCorner() {
         XCTAssertEqual(ToolbarLayout.gripperDotCount, 6)
         XCTAssertEqual(ToolbarLayout.gripperWidth, 40)
         XCTAssertEqual(ToolbarLayout.sectionHeight, 96)
 
-        // The gripper starts inside the toolbar's outer and section padding.
-        // Its backdrop may use the gap on the right, but must not cross the
-        // outer bar rectangle or its inset rim.
+        // The raw backdrop deliberately extends below the section so the
+        // parent toolbar's rounded clip can cut it at the lower corner. Its
+        // horizontal bounds still stay inside the bar; the border is a separate
+        // sibling and remains above the clipped backdrop.
         let sectionOrigin = CGPoint(
             x: ToolbarLayout.outerPadding + ToolbarLayout.gripperPadding,
             y: ToolbarLayout.outerPadding
@@ -93,7 +97,11 @@ final class MeanduneGeometryTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(backdropMinX, ToolbarLayout.borderInset)
         XCTAssertGreaterThanOrEqual(backdropMinY, ToolbarLayout.borderInset)
         XCTAssertLessThanOrEqual(backdropMaxX, ToolbarLayout.naturalWidth - ToolbarLayout.borderInset)
-        XCTAssertLessThanOrEqual(backdropMaxY, ToolbarLayout.naturalHeight - ToolbarLayout.borderInset)
+        XCTAssertEqual(
+            backdropMaxY,
+            ToolbarLayout.naturalHeight + ToolbarLayout.gripperPadding,
+            accuracy: 0.01
+        )
     }
 
     func testFloatingWindowGeometryClampsToVisibleContainer() {
@@ -276,6 +284,50 @@ final class MeanduneGeometryTests: XCTestCase {
         let point = PencilReflectionTransform.screenPoint(for: clip, viewSize: viewSize)
         XCTAssertEqual(point.x, viewSize.width / 2 + 10 / mmPerPoint, accuracy: 0.01)
         XCTAssertEqual(point.y, viewSize.height / 2 - 20 / mmPerPoint, accuracy: 0.01)
+    }
+
+    func testPencilReflectionProjectionFollowsEyeRayToGlass() {
+        let sample = PencilReflectionSample(
+            tip: SIMD3<Float>(x: 10, y: 20, z: 5),
+            lean: SIMD3<Float>(x: 0, y: 0, z: 1),
+            height: 5
+        )
+        let viewSize = CGSize(width: 400, height: 800)
+        let millimetersPerPoint = CGFloat(0.1)
+        let projection = PencilReflectionTransform.projection(
+            for: sample,
+            viewSize: viewSize,
+            millimetersPerPoint: millimetersPerPoint
+        )
+        // The renderer's virtual eye is below the glass at z = -1000. For
+        // every model depth, the projected screen point must be the
+        // intersection of the eye-to-model ray with z = 0, not merely a point
+        // that happens to look correct at z = 0.
+        let eye = SIMD3<Float>(
+            x: 10,
+            y: 20,
+            z: -PencilReflectionTransform.eyeHeight
+        )
+        let heights: [Float] = [5, 20, 100, -10]
+        for height in heights {
+            let world = SIMD3<Float>(x: 30, y: 50, z: height)
+            let ray = world - eye
+            let rayParameter = -eye.z / ray.z
+            let glassIntersection = eye + ray * rayParameter
+            let clip = PencilReflectionTransform.clipPoint(
+                world,
+                projection: projection
+            )
+            let actual = PencilReflectionTransform.screenPoint(
+                for: clip,
+                viewSize: viewSize
+            )
+            let expected = CGPoint(
+                x: viewSize.width / 2 + CGFloat(glassIntersection.x) / millimetersPerPoint,
+                y: viewSize.height / 2 - CGFloat(glassIntersection.y) / millimetersPerPoint
+            )
+            assertPoint(actual, expected, accuracy: 0.01)
+        }
     }
 
     func testPencilReflectionFogAndRollIndependence() {
@@ -501,7 +553,7 @@ final class MeanduneGeometryTests: XCTestCase {
         XCTAssertEqual(ToolbarLayout.gripperGridHeight, 21.5, accuracy: 0.01)
     }
 
-    func testGripperPointsStayUprightWhenToolbarIsRotated() {
+    func testGripperPointsRotateAndStayCenteredInSideDock() {
         let container = CGSize(width: 1000, height: 600)
         let visible = ToolbarDockGeometry.visibleSize(for: container, dock: .leading)
         let toolbarCenter = CGPoint(x: 100, y: 300)
@@ -511,29 +563,29 @@ final class MeanduneGeometryTests: XCTestCase {
             dock: .leading,
             in: container
         )
-        let points = ToolbarDockGeometry.gripperPoints(center: gripperCenter)
+        let points = ToolbarDockGeometry.gripperPoints(
+            center: gripperCenter,
+            dock: .leading,
+            in: container
+        )
         XCTAssertEqual(points.count, 6)
-        // The parent rotates the gripper frame, while GripperView counter-
-        // rotates the glyph. The screen-space dot centers therefore keep the
-        // original upright 2×3 layout instead of turning another 90 degrees.
-        let first = points[0]
+        let columnOffset = (ToolbarLayout.gripperDotSize + ToolbarLayout.gridSpacing) / 2
+        let rowOffset = ToolbarLayout.gripperDotSize + ToolbarLayout.gridSpacing
+        // The complete gripper rotates with the side-docked bar. Its centroid
+        // remains exactly at the gripper center, including the cross axis.
         assertPoint(
-            first,
-            CGPoint(
-                x: gripperCenter.x + ToolbarLayout.gripperDotHorizontalOffset
-                    - (ToolbarLayout.gripperDotSize + ToolbarLayout.gridSpacing) / 2,
-                y: gripperCenter.y - (ToolbarLayout.gripperDotSize + ToolbarLayout.gridSpacing)
-            )
+            points[0],
+            CGPoint(x: gripperCenter.x + rowOffset, y: gripperCenter.y - columnOffset)
         )
-        let last = points[5]
         assertPoint(
-            last,
-            CGPoint(
-                x: gripperCenter.x + ToolbarLayout.gripperDotHorizontalOffset
-                    + (ToolbarLayout.gripperDotSize + ToolbarLayout.gridSpacing) / 2,
-                y: gripperCenter.y + (ToolbarLayout.gripperDotSize + ToolbarLayout.gridSpacing)
-            )
+            points[5],
+            CGPoint(x: gripperCenter.x - rowOffset, y: gripperCenter.y + columnOffset)
         )
+        let mean = CGPoint(
+            x: points.reduce(CGFloat(0)) { $0 + $1.x } / CGFloat(points.count),
+            y: points.reduce(CGFloat(0)) { $0 + $1.y } / CGFloat(points.count)
+        )
+        assertPoint(mean, gripperCenter)
     }
 
     func testPositionMemoryUsesNewSafeAreaInsets() {
@@ -586,9 +638,65 @@ final class MeanduneGeometryTests: XCTestCase {
     func testVerticalScrollingAndMiniWindowAnimationConstants() {
         let short = CGSize(width: 1000, height: 100)
         XCTAssertTrue(ToolbarLayout.canScroll(for: short))
-        XCTAssertEqual(ToolbarLayout.visibleSize(for: short).height, 76, accuracy: 0.01)
+        XCTAssertEqual(ToolbarLayout.visibleSize(for: short).height, 100, accuracy: 0.01)
         XCTAssertLessThan(FloatingWindowAnimation.duration, 0.22)
         XCTAssertLessThan(FloatingWindowAnimation.openingScale, 0.88)
+    }
+
+    func testSideDockCompactsHistoryWithoutChangingHorizontalLayout() {
+        let horizontalWidth = ToolbarLayout.gripperSectionWidth(for: false)
+        let sideWidth = ToolbarLayout.gripperSectionWidth(for: true)
+        XCTAssertEqual(
+            horizontalWidth - sideWidth,
+            ToolbarLayout.historySectionWidth - ToolbarLayout.historyButtonSize,
+            accuracy: 0.01
+        )
+        XCTAssertEqual(ToolbarLayout.gripperSectionWidth, horizontalWidth)
+    }
+
+    func testPositionMemoryUsesUpdatedNaturalWidth() {
+        let container = CGSize(width: 1000, height: 1000)
+        let oldWidth = ToolbarLayout.naturalWidth
+        let newWidth = ToolbarLayout.naturalWidth(
+            forToolPageWidth: ToolbarLayout.emptyMainToolPageWidth,
+            verticalDock: true
+        )
+        let oldVisible = ToolbarDockGeometry.visibleSize(
+            for: container,
+            dock: .leading,
+            naturalWidth: oldWidth
+        )
+        let oldCenter = ToolbarDockGeometry.settledCenter(
+            CGPoint(x: 100, y: 180),
+            for: container,
+            visibleSize: oldVisible,
+            dock: .leading
+        )
+        let memory = ToolbarDockPositionMemory(
+            containerSize: container,
+            center: oldCenter,
+            visibleSize: oldVisible,
+            dock: .leading,
+            naturalWidth: oldWidth
+        )
+        let ratio = ToolbarDockGeometry.travelRatio(
+            for: oldCenter,
+            in: container,
+            visibleSize: oldVisible,
+            dock: .leading
+        )
+        let newVisible = ToolbarDockGeometry.visibleSize(
+            for: container,
+            dock: .leading,
+            naturalWidth: newWidth
+        )
+        let expected = ToolbarDockGeometry.center(
+            forTravelRatio: ratio,
+            dock: .leading,
+            in: container,
+            visibleSize: newVisible
+        )
+        assertPoint(memory.withNaturalWidth(newWidth).center(for: container), expected)
     }
 
 }
