@@ -36,12 +36,12 @@ struct AppTopBarShape: Shape {
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
         path.addQuadCurve(
             to: CGPoint(x: rect.maxX - radius, y: rect.maxY - radius),
-            control: CGPoint(x: rect.maxX, y: rect.maxY)
+            control: CGPoint(x: rect.maxX, y: rect.maxY - radius)
         )
         path.addLine(to: CGPoint(x: rect.minX + radius, y: rect.maxY - radius))
         path.addQuadCurve(
             to: CGPoint(x: rect.minX, y: rect.maxY),
-            control: CGPoint(x: rect.minX, y: rect.maxY)
+            control: CGPoint(x: rect.minX, y: rect.maxY - radius)
         )
         path.closeSubpath()
         return path
@@ -66,12 +66,12 @@ struct AppTopBarBottomOutlineShape: Shape {
         path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
         path.addQuadCurve(
             to: CGPoint(x: rect.minX + radius, y: rect.maxY - radius),
-            control: CGPoint(x: rect.minX, y: rect.maxY)
+            control: CGPoint(x: rect.minX, y: rect.maxY - radius)
         )
         path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.maxY - radius))
         path.addQuadCurve(
             to: CGPoint(x: rect.maxX, y: rect.maxY),
-            control: CGPoint(x: rect.maxX, y: rect.maxY)
+            control: CGPoint(x: rect.maxX, y: rect.maxY - radius)
         )
         return path
     }

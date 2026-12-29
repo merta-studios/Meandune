@@ -948,7 +948,6 @@ struct ToolbarView: View {
         SingleInputGate.shared.currentTouch?.location(in: view) ?? fallback
     }
 
-    @ViewBuilder
     private func gripperSection(containerSize: CGSize, rotated: Bool) -> some View {
         gripperInteractionTarget.onBegan = {
             isGripperPressed = true
@@ -956,7 +955,11 @@ struct ToolbarView: View {
         gripperInteractionTarget.onEnded = {
             isGripperPressed = false
         }
+        return gripperSectionContent(containerSize: containerSize, rotated: rotated)
+    }
 
+    @ViewBuilder
+    private func gripperSectionContent(containerSize: CGSize, rotated: Bool) -> some View {
         let drag = DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .onChanged { value in
                 let didStartDrag = !isDragging
