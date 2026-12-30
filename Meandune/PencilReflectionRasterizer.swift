@@ -516,6 +516,10 @@ final class PencilReflectionMetalRenderer {
             height: height,
             mipmapped: false
         )
+        // A render-pass attachment with multiple samples must use a
+        // multisample texture type, not the default single-sample 2D type.
+        // The single-sample resolve texture remains `.type2D`.
+        multisampleColorDescriptor.textureType = .type2DMultisample
         multisampleColorDescriptor.sampleCount = Self.sceneSampleCount
         multisampleColorDescriptor.usage = .renderTarget
         multisampleColorDescriptor.storageMode = .private
@@ -529,6 +533,7 @@ final class PencilReflectionMetalRenderer {
             height: height,
             mipmapped: false
         )
+        depthDescriptor.textureType = .type2DMultisample
         depthDescriptor.sampleCount = Self.sceneSampleCount
         depthDescriptor.usage = .renderTarget
         depthDescriptor.storageMode = .private
