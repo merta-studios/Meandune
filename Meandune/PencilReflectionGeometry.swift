@@ -605,7 +605,7 @@ struct PencilReflectionSmoothingState {
 
 /// UIKit view for the single FBX-derived reflection. A display link smooths
 /// sensor samples; the rasterizer itself does not smooth or animate the pose.
-final class PencilReflectionView: UIView {
+final class PencilReflectionView: UIView, MTKViewDelegate {
     var pose: PencilHoverPoseData? {
         didSet { updatePose(oldValue: oldValue) }
     }
@@ -659,6 +659,11 @@ final class PencilReflectionView: UIView {
             view.autoResizeDrawable = true
             view.contentScaleFactor = UIScreen.main.scale
             view.preferredFramesPerSecond = 60
+            // Render explicitly through MTKView's draw cycle. Rendering outside
+            // it can reuse currentDrawable and present the same drawable twice.
+            view.paused = true
+            view.enableSetNeedsDisplay = false
+            view.delegate = self
             view.isOpaque = false
             view.backgroundColor = .clear
             view.isUserInteractionEnabled = false
@@ -681,6 +686,7 @@ final class PencilReflectionView: UIView {
 
     deinit {
         displayLink?.invalidate()
+        metalView?.delegate = nil
     }
 
     override func didMoveToWindow() {
@@ -831,23 +837,27 @@ final class PencilReflectionView: UIView {
             setNeedsDisplay()
             return
         }
-        // Pose, layout and display-link callbacks can all request a frame in
-        // the same runloop. Coalesce them so one drawable is not presented
-        // repeatedly before the next frame becomes available.
+        // Coalesce pose, layout and display-link requests. Each explicit MTKView
+        // draw gets a fresh drawable; calling the renderer outside that cycle
+        // could present the same drawable more than once.
         guard !renderScheduled else { return }
         renderScheduled = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.renderScheduled = false
-            self.renderNow()
+            self.metalView?.draw()
         }
     }
 
-    private func renderNow() {
-        guard let renderer = metalRenderer, let view = metalView, window != nil else {
-            return
-        }
-        guard let displayedPose, !view.isHidden,
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        // The renderer lazily recreates its offscreen textures from the new
+        // drawable dimensions, so no additional resize work is required here.
+    }
+
+    func draw(in view: MTKView) {
+        guard let ownView = metalView, view === ownView,
+              let renderer = metalRenderer, window != nil,
+              let displayedPose, !view.isHidden,
               bounds.width > 0, bounds.height > 0 else { return }
         let screen = window?.screen ?? UIScreen.main
         let sample = PencilReflectionTransform.sample(
