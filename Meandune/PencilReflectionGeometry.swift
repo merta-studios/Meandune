@@ -140,7 +140,11 @@ enum PencilReflectionTransform {
     // shaft or tip to disappear at ordinary hover heights.
     static let fogStart: Float = 1000
     static let fogEnd: Float = 1200
-    static let shadowColorScale: Float = 0.72
+    /// Body color is lighting-independent. Shadows are rendered separately;
+    /// do not multiply the white albedo by a global gray tint.
+    static let reflectionColorScale: Float = 1.0
+    static let tipContactCenter: Float = -83.0
+    static let collarCenter: Float = -74.5
     static let sessionJumpMillimeters: Float = 45
 
     static func ppi(for pixelSize: CGSize) -> CGFloat {
@@ -346,12 +350,12 @@ enum PencilReflectionTransform {
     }
 
     private static func baseColor(for modelPosition: SIMD3<Float>, isTip: Bool) -> SIMD3<Float> {
-        // Neutral white-studio materials. The tip remains slightly darker,
-        // but neither material carries the old warm/yellow cast.
+        // Clean white/light-gray albedo. Lighting, rather than a gray material
+        // tint, creates the form and keeps the pencil readable on light canvas.
         if isTip || modelPosition.z < -74.48 {
-            return SIMD3<Float>(x: 0.76, y: 0.78, z: 0.82)
+            return SIMD3<Float>(x: 0.84, y: 0.87, z: 0.92)
         }
-        return SIMD3<Float>(x: 0.88, y: 0.90, z: 0.94)
+        return SIMD3<Float>(x: 0.94, y: 0.95, z: 0.97)
     }
 
     /// Linear-light shader calculation from section 7 of the guide. The text
@@ -378,37 +382,61 @@ enum PencilReflectionTransform {
             z: -eyeHeight
         )
         let viewDirection = normalized(eye - worldPosition)
-        // White-studio key and fill lights. The key is above/left and toward
-        // the eye, so the rounded body has a readable light-to-shadow ramp.
-        let keyDirection = normalized(SIMD3<Float>(x: -0.38, y: 0.82, z: -0.62))
-        let fillDirection = normalized(SIMD3<Float>(x: 0.72, y: 0.18, z: -0.55))
-        let key = pow(
-            clamp((simd_dot(worldNormal, keyDirection) + 0.30) / 1.30, lower: 0, upper: 1),
-            1.15
-        )
-        let fill = clamp(simd_dot(worldNormal, fillDirection), lower: 0, upper: 1)
-        let light = 0.30 + 0.72 * key + 0.16 * fill
-        // The supplied model's flat side is local -x. A separate, narrow
-        // flat-face term keeps that plane visibly shaded instead of letting
-        // the ambient term flatten the whole silhouette to white.
-        let modelNormal = normalized(normal)
-        let flatFace = pow(clamp(-modelNormal.x, lower: 0, upper: 1), 12)
-        let flatShade = 1 - 0.20 * flatFace
-        var color = baseColor(for: modelPosition, isTip: isTip) * light * flatShade
-        // A small neutral studio sheen, not a warm specular blob.
+        let axis = normalized(SIMD3<Float>(
+            x: worldFromModel.columns.2.x,
+            y: worldFromModel.columns.2.y,
+            z: worldFromModel.columns.2.z
+        ))
+        // Above/front key light with a broad fill and a separate rim term.
+        // A small orientation/hover-dependent component keeps the highlight
+        // attached to the moving Pencil instead of looking glued to the canvas.
+        let hover = clamp(sample.height / maximumHoverHeight, lower: 0, upper: 1)
+        let keyDirection = normalized(SIMD3<Float>(
+            x: -0.35 + 0.10 * axis.x,
+            y: 0.82 + 0.10 * axis.y,
+            z: -0.45 - 0.10 * hover
+        ))
+        let fillDirection = normalized(SIMD3<Float>(x: 0.65, y: 0.25, z: -0.72))
+        let keyDiffuse = clamp(simd_dot(worldNormal, keyDirection), lower: 0, upper: 1)
+        let fillDiffuse = clamp(simd_dot(worldNormal, fillDirection), lower: 0, upper: 1)
+        let ambient: Float = 0.32
+        let diffuse = 0.58 * keyDiffuse + 0.16 * fillDiffuse
         let halfVector = normalized(viewDirection + keyDirection)
-        let sheen = 0.045 * pow(
+        let specular = 0.20 * pow(
             clamp(simd_dot(worldNormal, halfVector), lower: 0, upper: 1),
-            32
+            48.0
         )
-        color += SIMD3<Float>(x: sheen, y: sheen, z: sheen)
-        // The narrow material seam remains a geometric detail, not fog.
-        let slotDistance = abs(modelPosition.z + 74.48)
-        let slot = 1 - smoothstep(0.04, 0.28, slotDistance)
-        color *= 1 - 0.62 * slot
-        // Match the Metal shader's restrained shadow tint. This darkens the
-        // reflection without changing its coverage or making it transparent.
-        return color * shadowColorScale
+        let rim = 0.10 * pow(
+            1 - clamp(simd_dot(worldNormal, viewDirection), lower: 0, upper: 1),
+            3.0
+        )
+        // A restrained anisotropic term keeps a soft highlight running along
+        // the pencil instead of producing a round specular blob.
+        let acrossAxis = normalized(simd_cross(axis, keyDirection))
+        let longitudinal = 0.08 * pow(
+            clamp(1 - abs(simd_dot(worldNormal, acrossAxis)), lower: 0, upper: 1),
+            24.0
+        )
+        let albedo = baseColor(for: modelPosition, isTip: isTip)
+        let modelNormal = normalized(normal)
+        let flatFace = pow(clamp(-modelNormal.x, lower: 0, upper: 1), 12.0)
+        let flatShade = 1 - 0.08 * flatFace
+        var color = albedo * (ambient + diffuse) * flatShade
+        color += SIMD3<Float>(
+            x: specular + longitudinal,
+            y: specular + longitudinal,
+            z: specular + longitudinal
+        )
+        color += albedo * rim
+        // Darken only the physical contact gap and collar. Smoothstep keeps
+        // these transitions free of hard pixel steps or dark end blobs.
+        let collarDistance = abs(modelPosition.z - collarCenter)
+        let collar = 1 - smoothstep(0.04, 0.42, collarDistance)
+        let tipDistance = abs(modelPosition.z - tipContactCenter)
+        let tipContact = 1 - smoothstep(0.0, 0.65, tipDistance)
+        let contactShade = max(collar * 0.55, tipContact * 0.22)
+        color *= 1 - contactShade
+        return color * reflectionColorScale
     }
 }
 

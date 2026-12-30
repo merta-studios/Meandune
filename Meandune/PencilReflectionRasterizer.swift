@@ -26,26 +26,38 @@ final class PencilReflectionRasterizer {
     // a large iPad. The image is scaled back to the UIView's point size.
     private static let maximumPixelCount = 2_000_000
     private static let maximumDimension = 4_096
+    private static let sampleCount = 4 // 2×2 samples per internal pixel
 
     private var pixelWidth = 0
     private var pixelHeight = 0
+    /// Resolved, premultiplied RGBA output.
     private var colorStorage: UnsafeMutablePointer<UInt8>?
+    /// Unresolved display-referred RGBA samples, four per pixel.
+    private var sampleColorStorage: UnsafeMutablePointer<UInt8>?
+    /// One depth value per sample preserves the z-buffer at silhouette edges.
     private var depthStorage: UnsafeMutablePointer<Float>?
 
     deinit {
         colorStorage?.deallocate()
+        sampleColorStorage?.deallocate()
         depthStorage?.deallocate()
     }
 
     private func ensureStorage(width: Int, height: Int) {
         guard width != pixelWidth || height != pixelHeight else { return }
         colorStorage?.deallocate()
+        sampleColorStorage?.deallocate()
         depthStorage?.deallocate()
         pixelWidth = width
         pixelHeight = height
         let count = width * height
         colorStorage = UnsafeMutablePointer<UInt8>.allocate(capacity: count * 4)
-        depthStorage = UnsafeMutablePointer<Float>.allocate(capacity: count)
+        sampleColorStorage = UnsafeMutablePointer<UInt8>.allocate(
+            capacity: count * Self.sampleCount * 4
+        )
+        depthStorage = UnsafeMutablePointer<Float>.allocate(
+            capacity: count * Self.sampleCount
+        )
     }
 
     func render(
@@ -78,13 +90,17 @@ final class PencilReflectionRasterizer {
               width * height <= Self.maximumPixelCount else { return nil }
 
         ensureStorage(width: width, height: height)
-        guard let colors = colorStorage, let depths = depthStorage else {
-            return nil
-        }
+        guard let colors = colorStorage, let sampleColors = sampleColorStorage,
+              let depths = depthStorage else { return nil }
         let count = width * height
         memset(colors, 0, count * 4)
+        memset(sampleColors, 0, count * Self.sampleCount * 4)
         // A large finite value is safer than infinity with fast-math settings.
-        memset(depths, 0x7f, count * MemoryLayout<Float>.size)
+        memset(
+            depths,
+            0x7f,
+            count * Self.sampleCount * MemoryLayout<Float>.size
+        )
 
         var triangles: [Triangle] = []
         triangles.reserveCapacity(meshes.reduce(0) { $0 + $1.indices.count / 3 })
@@ -147,11 +163,16 @@ final class PencilReflectionRasterizer {
                 triangle,
                 width: width,
                 height: height,
-                colors: colors,
+                colors: sampleColors,
                 depths: depths
             )
         }
-        applyFinalTransparency(colors: colors, depths: depths, count: count)
+        resolveSamples(
+            samples: sampleColors,
+            depths: depths,
+            colors: colors,
+            count: count
+        )
 
         guard let context = CGContext(
             data: colors,
@@ -189,68 +210,100 @@ final class PencilReflectionRasterizer {
 
         for y in minY...maxY {
             for x in minX...maxX {
-                let p = SIMD2<Float>(x: Float(x) + 0.5, y: Float(y) + 0.5)
-                let wa = edge(b.point, c.point, p) / area
-                let wb = edge(c.point, a.point, p) / area
-                let wc = edge(a.point, b.point, p) / area
-                guard wa >= -0.0001, wb >= -0.0001, wc >= -0.0001 else { continue }
-
-                // Perspective-correct interpolation is important for the
-                // mirror projection: clip.w varies along the pencil axis.
-                let denominator = wa * a.inverseW + wb * b.inverseW + wc * c.inverseW
-                guard denominator > 0.000001, denominator.isFinite else { continue }
-                let pa = wa * a.inverseW / denominator
-                let pb = wb * b.inverseW / denominator
-                let pc = wc * c.inverseW / denominator
-                let worldHeight = pa * a.worldHeight + pb * b.worldHeight + pc * c.worldHeight
                 let pixel = y * width + x
-                // The virtual eye is at negative z. Smaller world z is nearer.
-                guard worldHeight < depths[pixel] else { continue }
-                depths[pixel] = worldHeight
+                // Four subpixel samples give smooth tip, collar and lower-end
+                // silhouettes while retaining an independent depth per sample.
+                for sampleY in 0..<2 {
+                    for sampleX in 0..<2 {
+                        let p = SIMD2<Float>(
+                            x: Float(x) + (sampleX == 0 ? 0.25 : 0.75),
+                            y: Float(y) + (sampleY == 0 ? 0.25 : 0.75)
+                        )
+                        let wa = edge(b.point, c.point, p) / area
+                        let wb = edge(c.point, a.point, p) / area
+                        let wc = edge(a.point, b.point, p) / area
+                        guard wa >= -0.0001, wb >= -0.0001, wc >= -0.0001 else { continue }
 
-                // Rasterize opaque color first. Fog is applied only after
-                // the nearest visible fragment has won the depth test, so
-                // internal surfaces cannot show through the model.
-                let linear = pa * a.color + pb * b.color + pc * c.color
-                func channel(_ index: Int, _ vector: SIMD3<Float>) -> Float {
-                    switch index {
-                    case 0: return vector.x
-                    case 1: return vector.y
-                    default: return vector.z
+                        // Perspective-correct interpolation is important for
+                        // the mirror projection: clip.w varies along the axis.
+                        let denominator = wa * a.inverseW + wb * b.inverseW + wc * c.inverseW
+                        guard denominator > 0.000001, denominator.isFinite else { continue }
+                        let pa = wa * a.inverseW / denominator
+                        let pb = wb * b.inverseW / denominator
+                        let pc = wc * c.inverseW / denominator
+                        let worldHeight = pa * a.worldHeight + pb * b.worldHeight + pc * c.worldHeight
+                        let sample = sampleY * 2 + sampleX
+                        let sampleIndex = pixel * Self.sampleCount + sample
+                        // The virtual eye is at negative z. Smaller world z is nearer.
+                        guard worldHeight < depths[sampleIndex] else { continue }
+                        depths[sampleIndex] = worldHeight
+
+                        // Fog is resolved only after the nearest visible sample
+                        // wins, so internal surfaces cannot show through.
+                        let linear = pa * a.color + pb * b.color + pc * c.color
+                        func channel(_ index: Int, _ vector: SIMD3<Float>) -> Float {
+                            switch index {
+                            case 0: return vector.x
+                            case 1: return vector.y
+                            default: return vector.z
+                            }
+                        }
+                        func shadedChannel(_ index: Int) -> Float {
+                            sqrt(Self.clamp(channel(index, linear)))
+                        }
+                        let display = SIMD3<Float>(
+                            x: shadedChannel(0),
+                            y: shadedChannel(1),
+                            z: shadedChannel(2)
+                        )
+                        let colorIndex = sampleIndex * 4
+                        colors[colorIndex] = Self.byte(display.x)
+                        colors[colorIndex + 1] = Self.byte(display.y)
+                        colors[colorIndex + 2] = Self.byte(display.z)
+                        colors[colorIndex + 3] = 255
                     }
                 }
-                func shadedChannel(_ index: Int) -> Float {
-                    sqrt(Self.clamp(channel(index, linear)))
-                }
-                let display = SIMD3<Float>(
-                    x: shadedChannel(0),
-                    y: shadedChannel(1),
-                    z: shadedChannel(2)
-                )
-                colors[pixel * 4] = Self.byte(display.x)
-                colors[pixel * 4 + 1] = Self.byte(display.y)
-                colors[pixel * 4 + 2] = Self.byte(display.z)
-                colors[pixel * 4 + 3] = 255
             }
         }
     }
 
-    /// Applies fog to the completed, depth-resolved image rather than to
-    /// individual model surfaces. The color buffer is premultiplied only here.
-    private func applyFinalTransparency(
-        colors: UnsafeMutablePointer<UInt8>,
+    /// Resolve 2×2 samples into coverage-aware, premultiplied RGBA. Averaging
+    /// only covered samples avoids dark fringes at the tip and collar.
+    private func resolveSamples(
+        samples: UnsafeMutablePointer<UInt8>,
         depths: UnsafeMutablePointer<Float>,
+        colors: UnsafeMutablePointer<UInt8>,
         count: Int
     ) {
         for pixel in 0..<count {
-            let worldHeight = depths[pixel]
-            guard worldHeight < 1.0e30 else { continue }
-            let alpha = Self.clamp(1 - PencilReflectionTransform.hidden(for: worldHeight))
-            for channel in 0..<3 {
-                let index = pixel * 4 + channel
-                let opaque = Float(colors[index]) / 255
-                colors[index] = Self.byte(opaque * alpha)
+            var red: Float = 0
+            var green: Float = 0
+            var blue: Float = 0
+            var covered = 0
+            var nearest = Float.greatestFiniteMagnitude
+            for sample in 0..<Self.sampleCount {
+                let sampleIndex = pixel * Self.sampleCount + sample
+                nearest = min(nearest, depths[sampleIndex])
+                let colorIndex = sampleIndex * 4
+                guard samples[colorIndex + 3] != 0 else { continue }
+                red += Float(samples[colorIndex])
+                green += Float(samples[colorIndex + 1])
+                blue += Float(samples[colorIndex + 2])
+                covered += 1
             }
+            guard covered > 0 else {
+                for channel in 0..<4 { colors[pixel * 4 + channel] = 0 }
+                continue
+            }
+            let coverage = Float(covered) / Float(Self.sampleCount)
+            let fogAlpha = Self.clamp(
+                1 - PencilReflectionTransform.hidden(for: nearest)
+            )
+            let alpha = coverage * fogAlpha
+            let divisor = Float(covered) * 255
+            colors[pixel * 4] = Self.byte((red / divisor) * alpha)
+            colors[pixel * 4 + 1] = Self.byte((green / divisor) * alpha)
+            colors[pixel * 4 + 2] = Self.byte((blue / divisor) * alpha)
             colors[pixel * 4 + 3] = Self.byte(alpha)
         }
     }
@@ -266,7 +319,10 @@ final class PencilReflectionRasterizer {
 /// GPU renderer for the single Pencil Pro reflection. The mesh data stays in
 /// the existing PNC2 resources; the compiled Metal library is bundled by Xcode.
 final class PencilReflectionMetalRenderer {
+    /// The final drawable does not need another multisample pass. The
+    /// offscreen scene uses 4× MSAA and resolves before the post shader.
     static let sampleCount = 1
+    private static let sceneSampleCount = 4
     private static let baseOpacity: Float = 1
 
     /// Scalar floats deliberately match the Metal vertex struct byte for byte.
@@ -300,6 +356,7 @@ final class PencilReflectionMetalRenderer {
     private let postPipelineState: MTLRenderPipelineState
     private let depthStencilState: MTLDepthStencilState
     private var sceneColorTexture: MTLTexture?
+    private var sceneMultisampleColorTexture: MTLTexture?
     private var sceneDepthTexture: MTLTexture?
     private let shaft: Mesh
     private let tip: Mesh
@@ -334,11 +391,11 @@ final class PencilReflectionMetalRenderer {
         let pipelineDescriptor = MTLRenderPipelineDescriptor()
         pipelineDescriptor.vertexFunction = vertexFunction
         pipelineDescriptor.fragmentFunction = fragmentFunction
-        pipelineDescriptor.rasterSampleCount = Self.sampleCount
+        pipelineDescriptor.rasterSampleCount = Self.sceneSampleCount
         pipelineDescriptor.depthAttachmentPixelFormat = .depth32Float
         pipelineDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-        // The scene is rendered opaque into an offscreen texture. Alpha is
-        // applied only by the final full-screen pass.
+        // The scene writes premultiplied color and coverage into an offscreen
+        // texture. Resolve combines both before the final full-screen pass.
         pipelineDescriptor.colorAttachments[0].isBlendingEnabled = false
         pipelineDescriptor.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
         pipelineDescriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
@@ -351,6 +408,7 @@ final class PencilReflectionMetalRenderer {
         let postDescriptor = MTLRenderPipelineDescriptor()
         postDescriptor.vertexFunction = postVertexFunction
         postDescriptor.fragmentFunction = postFragmentFunction
+        postDescriptor.rasterSampleCount = Self.sampleCount
         postDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
         guard let postPipelineState = try? device.makeRenderPipelineState(descriptor: postDescriptor) else {
             return nil
@@ -415,8 +473,10 @@ final class PencilReflectionMetalRenderer {
     }
 
     private func ensureSceneTextures(width: Int, height: Int) -> Bool {
-        if let color = sceneColorTexture, let depth = sceneDepthTexture,
+        if let color = sceneColorTexture, let multisampleColor = sceneMultisampleColorTexture,
+           let depth = sceneDepthTexture,
            color.width == width, color.height == height,
+           multisampleColor.width == width, multisampleColor.height == height,
            depth.width == width, depth.height == height {
             return true
         }
@@ -430,16 +490,31 @@ final class PencilReflectionMetalRenderer {
         colorDescriptor.storageMode = .private
         guard let color = device.makeTexture(descriptor: colorDescriptor) else { return false }
 
+        let multisampleColorDescriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm,
+            width: width,
+            height: height,
+            mipmapped: false
+        )
+        multisampleColorDescriptor.sampleCount = Self.sceneSampleCount
+        multisampleColorDescriptor.usage = .renderTarget
+        multisampleColorDescriptor.storageMode = .private
+        guard let multisampleColor = device.makeTexture(
+            descriptor: multisampleColorDescriptor
+        ) else { return false }
+
         let depthDescriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .depth32Float,
             width: width,
             height: height,
             mipmapped: false
         )
+        depthDescriptor.sampleCount = Self.sceneSampleCount
         depthDescriptor.usage = .renderTarget
         depthDescriptor.storageMode = .private
         guard let depth = device.makeTexture(descriptor: depthDescriptor) else { return false }
         sceneColorTexture = color
+        sceneMultisampleColorTexture = multisampleColor
         sceneDepthTexture = depth
         return true
     }
@@ -458,6 +533,7 @@ final class PencilReflectionMetalRenderer {
                 height: drawable.texture.height
               ),
               let sceneColor = sceneColorTexture,
+              let sceneMultisampleColor = sceneMultisampleColorTexture,
               let sceneDepth = sceneDepthTexture else { return }
         let width = drawable.texture.width
         let height = drawable.texture.height
@@ -474,24 +550,29 @@ final class PencilReflectionMetalRenderer {
             into: eyeBuffer
         )
         let axis = worldFromModel.columns.2
-        copy(SIMD4<Float>(x: axis.x, y: axis.y, z: axis.z, w: 0), into: axisBuffer)
+        let hover = sample.height / PencilReflectionTransform.maximumHoverHeight
+        copy(
+            SIMD4<Float>(x: axis.x, y: axis.y, z: axis.z, w: hover),
+            into: axisBuffer
+        )
         copy(
             SIMD4<Float>(
                 x: PencilReflectionTransform.fogStart,
                 y: PencilReflectionTransform.fogEnd,
                 z: Self.baseOpacity,
-                w: PencilReflectionTransform.shadowColorScale
+                w: PencilReflectionTransform.reflectionColorScale
             ),
             into: settingsBuffer
         )
 
         let scenePass = MTLRenderPassDescriptor()
-        scenePass.colorAttachments[0].texture = sceneColor
+        scenePass.colorAttachments[0].texture = sceneMultisampleColor
+        scenePass.colorAttachments[0].resolveTexture = sceneColor
         scenePass.colorAttachments[0].loadAction = .clear
         scenePass.colorAttachments[0].clearColor = MTLClearColor(
             red: 0, green: 0, blue: 0, alpha: 0
         )
-        scenePass.colorAttachments[0].storeAction = .store
+        scenePass.colorAttachments[0].storeAction = .multisampleResolve
         scenePass.depthAttachment.texture = sceneDepth
         scenePass.depthAttachment.loadAction = .clear
         scenePass.depthAttachment.clearDepth = 1
@@ -536,9 +617,9 @@ final class PencilReflectionMetalRenderer {
         }
         sceneEncoder.endEncoding()
 
-        // The offscreen scene contains unpremultiplied color and the coverage
-        // of the final visible fragment. This pass applies that coverage to
-        // the completed image instead of blending individual model surfaces.
+        // The offscreen scene contains premultiplied color and the coverage of
+        // the final visible fragment. MSAA resolve has already combined both;
+        // this pass only presents the resolved image without blending surfaces.
         guard let finalEncoder = commandBuffer.makeRenderCommandEncoder(descriptor: finalPass) else {
             return
         }

@@ -418,13 +418,14 @@ final class MeanduneGeometryTests: XCTestCase {
         )
 
         let insets = UIEdgeInsets(top: 20, left: 0, bottom: 34, right: 0)
-        // The top bar is 48 points high; safe-area insets remain subtracted.
-        XCTAssertEqual(AppTopBarLayout.contentHeight(for: 800, systemInsets: insets), 698)
+        // The top bar is 64 points high; safe-area insets remain subtracted.
+        XCTAssertEqual(AppTopBarLayout.height, 64, accuracy: 0.01)
+        XCTAssertEqual(AppTopBarLayout.contentHeight(for: 800, systemInsets: insets), 682)
         XCTAssertEqual(AppTopBarLayout.contentHeight(for: 100, systemInsets: insets), 0)
     }
 
     func testTopBarBorderIsOpenWithTwoCubicCorners() {
-        let rect = CGRect(x: 0, y: 0, width: 400, height: 48)
+        let rect = CGRect(x: 0, y: 0, width: 400, height: AppTopBarLayout.height)
         let border = AppTopBarBorderShape(cornerRadius: 20).path(in: rect)
         var cubicCorners = 0
         for element in border.elements {
@@ -508,7 +509,11 @@ final class MeanduneGeometryTests: XCTestCase {
         case .top:
             XCTAssertEqual(settled.y, ToolbarLayout.edgeMargin + bounds.height / 2, accuracy: 0.01)
         case .bottom:
-            XCTAssertEqual(settled.y, container.height - ToolbarLayout.edgeMargin - bounds.height / 2, accuracy: 0.01)
+            XCTAssertEqual(
+                settled.y,
+                container.height - ToolbarLayout.bottomDockEdgeMargin - bounds.height / 2,
+                accuracy: 0.01
+            )
         }
         XCTAssertNotEqual(settled, requested)
 
@@ -790,6 +795,11 @@ final class MeanduneGeometryTests: XCTestCase {
                 dock: dock,
                 in: container
             )
+            let oldBounds = ToolbarDockGeometry.boundsSize(
+                for: oldVisible,
+                dock: dock,
+                in: container
+            )
             let memory = ToolbarDockPositionMemory(
                 containerSize: container,
                 center: oldCenter,
@@ -811,6 +821,39 @@ final class MeanduneGeometryTests: XCTestCase {
                     in: container
                 )
                 assertPoint(newGripper, oldGripper)
+                let newBounds = ToolbarDockGeometry.boundsSize(
+                    for: newVisible,
+                    dock: dock,
+                    in: container
+                )
+                // The edge containing the gripper stays fixed; only the
+                // opposite/right edge changes with the variable width.
+                switch dock {
+                case .top, .bottom:
+                    XCTAssertEqual(
+                        newCenter.x - newBounds.width / 2,
+                        oldCenter.x - oldBounds.width / 2,
+                        accuracy: 0.01
+                    )
+                    XCTAssertEqual(
+                        (newCenter.x + newBounds.width / 2)
+                            - (oldCenter.x + oldBounds.width / 2),
+                        newBounds.width - oldBounds.width,
+                        accuracy: 0.01
+                    )
+                case .leading, .trailing:
+                    XCTAssertEqual(
+                        newCenter.y - newBounds.height / 2,
+                        oldCenter.y - oldBounds.height / 2,
+                        accuracy: 0.01
+                    )
+                    XCTAssertEqual(
+                        (newCenter.y + newBounds.height / 2)
+                            - (oldCenter.y + oldBounds.height / 2),
+                        newBounds.height - oldBounds.height,
+                        accuracy: 0.01
+                    )
+                }
             }
         }
     }

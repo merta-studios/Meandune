@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import simd
 
 /// UIKit's azimuth unit vector is expressed in the receiving view's
 /// coordinates. Convert the vector once at each input boundary; the hover-only
@@ -35,6 +36,7 @@ final class PencilHoverOverlayState: ObservableObject {
     private var estimatedPoses: [ObjectIdentifier: [NSNumber: PencilHoverPoseData]] = [:]
     private var hoverRecognizerActive = false
     private var suppressHoverUntilExit = false
+    private var preservesReleasedPose = false
 
     private init() {}
 
@@ -50,6 +52,9 @@ final class PencilHoverOverlayState: ObservableObject {
     /// Remember its lifetime so a contact can suppress the rest of that session.
     func hoverBegan() {
         hoverRecognizerActive = true
+        // A new hover session is allowed to replace the pose retained after
+        // a Pencil release.
+        preservesReleasedPose = false
         if isTouching {
             suppressHoverUntilExit = true
         }
@@ -124,6 +129,25 @@ final class PencilHoverOverlayState: ObservableObject {
         pose = newPose
         fadeDuration = 0.1
         visibility = 1
+        preservesReleasedPose = false
+    }
+
+    /// Pencil release leaves the last reflection on the canvas. It is a new
+    /// hover session—not a disappearance—and can be replaced by the next hover.
+    func releaseTouch() {
+        guard contactTouches.isEmpty else { return }
+        isTouching = false
+        preservesReleasedPose = pose != nil
+        if !hoverRecognizerActive {
+            suppressHoverUntilExit = false
+        }
+        generation += 1
+        sessionTransition = false
+        pendingPose = nil
+        fadeDuration = 0.3
+        if pose != nil {
+            visibility = 1
+        }
     }
 
     /// A hover recognizer can also receive contact touches on some systems.
@@ -149,13 +173,15 @@ final class PencilHoverOverlayState: ObservableObject {
     /// Hide only a hover session. An active contact must remain visible even
     /// when another input arrives in the same event.
     func hideHover() {
-        guard !isTouching, pose != nil || visibility > 0 else { return }
+        guard !isTouching, !preservesReleasedPose,
+              pose != nil || visibility > 0 else { return }
         hide()
     }
 
     func hide() {
         // Hover/finger cleanup must never hide another active Pencil contact.
         guard contactTouches.isEmpty else { return }
+        preservesReleasedPose = false
         isTouching = false
         if !hoverRecognizerActive {
             suppressHoverUntilExit = false
@@ -177,6 +203,7 @@ final class PencilHoverOverlayState: ObservableObject {
         isTouching = false
         hoverRecognizerActive = false
         suppressHoverUntilExit = false
+        preservesReleasedPose = false
         contactTouches.removeAll()
         contactOrder.removeAll()
         estimatedPoses.removeAll()
@@ -238,6 +265,8 @@ final class PencilHoverOverlayState: ObservableObject {
                let remainingTouch = contactTouches[remainingKey] {
                 let pose = makePose(for: remainingTouch, in: view)
                 showTouch(pose, millimetersPerPoint: Self.millimetersPerPoint(for: view))
+            } else if touch.phase == .ended {
+                releaseTouch()
             } else {
                 hide()
             }
@@ -395,6 +424,151 @@ final class PencilHoverController: NSObject {
 }
 
 
+private struct PencilReflectionShadow: View {
+    let pose: PencilHoverPoseData
+    let viewSize: CGSize
+
+    private func layer(
+        length: CGFloat,
+        thickness: CGFloat,
+        blur: CGFloat,
+        opacity: Double,
+        angle: Angle,
+        offset: CGSize
+    ) -> some View {
+        Capsule()
+            .fill(Color.black.opacity(opacity))
+            .frame(width: length, height: thickness)
+            .rotationEffect(angle)
+            .offset(offset)
+            .blur(radius: blur)
+    }
+
+    var body: some View {
+        guard viewSize.width > 0, viewSize.height > 0 else { return AnyView(EmptyView()) }
+        let screen = windowScreen()
+        let mmPerPoint = PencilReflectionTransform.millimetersPerPoint(
+            nativeScale: screen.nativeScale,
+            pixelSize: screen.nativeBounds.size
+        )
+        let sample = PencilReflectionTransform.sample(
+            for: pose,
+            viewSize: viewSize,
+            nativeScale: screen.nativeScale,
+            pixelSize: screen.nativeBounds.size
+        )
+        let world = PencilReflectionTransform.worldFromModel(for: sample)
+        let projection = PencilReflectionTransform.projection(
+            for: sample,
+            viewSize: viewSize,
+            millimetersPerPoint: mmPerPoint
+        )
+        func projected(_ z: Float) -> CGPoint {
+            let point = PencilReflectionTransform.worldPoint(
+                SIMD3<Float>(x: 0, y: 0, z: z),
+                worldFromModel: world
+            )
+            return PencilReflectionTransform.screenPoint(
+                for: PencilReflectionTransform.clipPoint(point, projection: projection),
+                viewSize: viewSize
+            )
+        }
+        let fallbackTip = CGPoint(
+            x: viewSize.width / 2 + CGFloat(sample.tip.x) / mmPerPoint,
+            y: viewSize.height / 2 - CGFloat(sample.tip.y) / mmPerPoint
+        )
+        let projectedTip = projected(-83)
+        let tipPoint = projectedTip.x.isFinite && projectedTip.y.isFinite
+            ? projectedTip
+            : fallbackTip
+        let projectedCap = projected(83)
+        let capPoint = projectedCap.x.isFinite && projectedCap.y.isFinite
+            ? projectedCap
+            : CGPoint(x: tipPoint.x, y: tipPoint.y - 100)
+        let dx = capPoint.x - tipPoint.x
+        let dy = capPoint.y - tipPoint.y
+        let rawLength = sqrt(dx * dx + dy * dy)
+        let axis = rawLength > 0.001
+            ? CGPoint(x: dx / rawLength, y: dy / rawLength)
+            : CGPoint(x: 0, y: -1)
+        let maximumLength = max(24, max(viewSize.width, viewSize.height) * 1.25)
+        let length = min(max(rawLength, 24), maximumLength)
+        let height = CGFloat(min(max(sample.height / PencilReflectionTransform.maximumHoverHeight, 0), 1))
+        let thickness = min(max(CGFloat(8 * PencilReflectionTransform.modelScale) / mmPerPoint, 18), 72)
+        let center = CGPoint(
+            x: (tipPoint.x + capPoint.x) / 2,
+            y: (tipPoint.y + capPoint.y) / 2
+        )
+        let viewCenter = CGPoint(x: viewSize.width / 2, y: viewSize.height / 2)
+        let shadowOffset = CGSize(
+            width: center.x - viewCenter.x + 3 + 8 * height,
+            height: center.y - viewCenter.y + 5 + 12 * height
+        )
+        let contactOffset = CGSize(
+            width: tipPoint.x - viewCenter.x + 1 + 2 * height,
+            height: tipPoint.y - viewCenter.y + 2 + 3 * height
+        )
+        let angle = Angle(radians: atan2(Double(axis.y), Double(axis.x)))
+        let ambientX = min(max(center.x / viewSize.width, 0), 1)
+        let ambientY = min(max(center.y / viewSize.height, 0), 1)
+        return AnyView(
+            ZStack(alignment: .center) {
+                // A broad, very subtle ambient/rim wash follows the pencil;
+                // it is not a fixed screen-space lighting overlay.
+                RadialGradient(
+                    gradient: Gradient(colors: [
+                        Color.white.opacity(0.10),
+                        Color.white.opacity(0.025),
+                        Color.clear
+                    ]),
+                    center: UnitPoint(x: ambientX, y: ambientY),
+                    startRadius: 0,
+                    endRadius: max(viewSize.width, viewSize.height) * 0.55
+                )
+                .frame(width: viewSize.width, height: viewSize.height)
+                // Layered soft ambient/drop shadows, from broad to precise.
+                layer(
+                    length: length + 30,
+                    thickness: thickness + 20,
+                    blur: 18,
+                    opacity: 0.045,
+                    angle: angle,
+                    offset: shadowOffset
+                )
+                layer(
+                    length: length + 14,
+                    thickness: thickness + 10,
+                    blur: 10,
+                    opacity: 0.065,
+                    angle: angle,
+                    offset: shadowOffset
+                )
+                layer(
+                    length: length + 4,
+                    thickness: thickness + 3,
+                    blur: 4,
+                    opacity: 0.085,
+                    angle: angle,
+                    offset: shadowOffset
+                )
+                // Fine contact shading stays local and soft, never a blob.
+                Ellipse()
+                    .fill(Color.black.opacity(0.16))
+                    .frame(width: 12 + 5 * height, height: 7 + 3 * height)
+                    .rotationEffect(angle)
+                    .offset(contactOffset)
+                    .blur(radius: 1.5)
+            }
+            .frame(width: viewSize.width, height: viewSize.height)
+            .allowsHitTesting(false)
+        )
+    }
+
+    private func windowScreen() -> UIScreen {
+        UIScreen.main
+    }
+}
+
 struct PencilHoverOverlay: View {
     @ObservedObject var contentState: ContentAreaState
     @ObservedObject private var state: PencilHoverOverlayState
@@ -424,6 +598,7 @@ struct PencilHoverOverlay: View {
             }
             ZStack {
                 if let pose {
+                    PencilReflectionShadow(pose: pose, viewSize: proxy.size)
                     // Hover and contact poses share the same azimuth convention.
                     // Do not transform the angle again: the release fade must
                     // retain exactly the same orientation.
@@ -431,6 +606,7 @@ struct PencilHoverOverlay: View {
                         pose: pose,
                         isTouching: state.isTouching
                     )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
