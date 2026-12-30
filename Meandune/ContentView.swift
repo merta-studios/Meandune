@@ -277,7 +277,7 @@ final class ContentFrameProbeView: UIView {
     }
 
     func refresh() {
-        guard let window, !updateScheduled else { return }
+        guard window != nil, !updateScheduled else { return }
         updateScheduled = true
         // Never publish a new frame from updateUIView/layoutSubviews itself.
         // The asynchronous callback reads the latest window and bounds instead.
