@@ -7,7 +7,7 @@ import UIKit
 enum AppTopBarLayout {
     // The top bar grows downward beneath the iPadOS status bar. The existing
     // concave lower contour remains unchanged and controls stay side by side.
-    static let height: CGFloat = 76
+    static let height: CGFloat = 60
     static let bottomCornerRadius: CGFloat = 20
     /// The straight lower border between the two rounded corners. Docking
     /// measurements use this line rather than the corners' lowest points.
@@ -134,7 +134,7 @@ struct AppTopBar: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 12)
-            .padding(.top, systemInsets.top + 18)
+            .padding(.top, systemInsets.top + 8)
         }
     }
 }
@@ -367,10 +367,6 @@ struct ContentView: View {
             let size = root.size
             let insets = systemInsets
             let contentTop = insets.top + AppTopBarLayout.dockingLineOffset
-            let contentHeight = AppTopBarLayout.visibleContentHeight(
-                for: size.height,
-                systemInsets: insets
-            )
             // The floating host uses the full window. The top inset preserves
             // the existing content-area docking geometry while allowing the
             // toolbar and Pencil overlay to travel over other app layers.
@@ -382,20 +378,13 @@ struct ContentView: View {
             )
 
             ZStack(alignment: .topLeading) {
-                // Keep the neutral window base behind every control. In
-                // particular, the bottom safe area must not become transparent
-                // black; this base is not a grouped-gray bar above the controls.
-                Color(.systemBackground)
+                // One continuous canvas background covers the safe area too.
+                // There is deliberately no separate bottom safe-area color or
+                // bar layer that could read as a gray/white strip over the app.
+                Color(.systemGroupedBackground)
                     .frame(width: size.width, height: size.height)
                     .allowsHitTesting(false)
                     .zIndex(0)
-                // Only the canvas receives the grouped background. The neutral
-                // base remains visible in the bottom safe area instead.
-                Color(.systemGroupedBackground)
-                    .frame(width: size.width, height: contentHeight)
-                    .offset(y: contentTop)
-                    .allowsHitTesting(false)
-                    .zIndex(1)
                 AppTopBar(systemInsets: insets)
                     .frame(
                         width: size.width,

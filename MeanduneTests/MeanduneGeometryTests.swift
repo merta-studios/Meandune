@@ -388,7 +388,8 @@ final class MeanduneGeometryTests: XCTestCase {
         )
 
         let insets = UIEdgeInsets(top: 20, left: 0, bottom: 34, right: 0)
-        XCTAssertEqual(AppTopBarLayout.contentHeight(for: 800, systemInsets: insets), 670)
+        // The top bar is 60 points high; safe-area insets remain subtracted.
+        XCTAssertEqual(AppTopBarLayout.contentHeight(for: 800, systemInsets: insets), 686)
         XCTAssertEqual(AppTopBarLayout.contentHeight(for: 100, systemInsets: insets), 0)
     }
 
@@ -586,6 +587,44 @@ final class MeanduneGeometryTests: XCTestCase {
             y: points.reduce(CGFloat(0)) { $0 + $1.y } / CGFloat(points.count)
         )
         assertPoint(mean, gripperCenter)
+    }
+
+    func testGripperInputOffsetRoundTripsThroughQuarterTurn() {
+        let container = CGSize(width: 1000, height: 600)
+        let localOffset = CGSize(width: 7, height: -11)
+        for dock in ToolbarDockSide.allCases {
+            let screenOffset = ToolbarDockGeometry.rotatedOffset(
+                localOffset,
+                dock: dock,
+                in: container
+            )
+            let restored = ToolbarDockGeometry.inverseRotatedOffset(
+                screenOffset,
+                dock: dock,
+                in: container
+            )
+            XCTAssertEqual(restored.width, localOffset.width, accuracy: 0.001)
+            XCTAssertEqual(restored.height, localOffset.height, accuracy: 0.001)
+        }
+    }
+
+    func testDockSelectionUsesMostGripperDotsInsteadOfCentroid() {
+        let container = CGSize(width: 1000, height: 600)
+        // Four dots are in the leading triangle and two in the trailing one.
+        // Their centroid is outside both triangles; counting only the centroid
+        // would incorrectly choose the top edge.
+        let points = [
+            CGPoint(x: 20, y: 100),
+            CGPoint(x: 20, y: 200),
+            CGPoint(x: 20, y: 300),
+            CGPoint(x: 20, y: 400),
+            CGPoint(x: 980, y: 100),
+            CGPoint(x: 980, y: 500)
+        ]
+        XCTAssertEqual(
+            ToolbarDockGeometry.dockSide(forGripperPoints: points, in: container),
+            .leading
+        )
     }
 
     func testPositionMemoryUsesNewSafeAreaInsets() {

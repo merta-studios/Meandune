@@ -30,7 +30,9 @@ final class PencilHoverOverlayState: ObservableObject {
     private var generation = 0
     private var sessionTransition = false
     private var pendingPose: PencilHoverPoseData?
-    private var estimatedPoses: [NSNumber: PencilHoverPoseData] = [:]
+    private var contactTouches: [ObjectIdentifier: UITouch] = [:]
+    private var contactOrder: [ObjectIdentifier] = []
+    private var estimatedPoses: [ObjectIdentifier: [NSNumber: PencilHoverPoseData]] = [:]
 
     private init() {}
 
@@ -106,28 +108,23 @@ final class PencilHoverOverlayState: ObservableObject {
         millimetersPerPoint: CGFloat = 1
     ) {
         guard !isTouching else { return }
-        // The hover recognizer needs the same calibrated quarter-turn that
-        // Version 16 applied visually. Contact poses already use the model's
-        // convention, so this conversion belongs only at the hover boundary.
-        // PencilHoverOverlay deliberately does not apply it a second time.
-        let studioPose = PencilHoverPoseData(
-            location: newPose.location,
-            altitude: newPose.altitude,
-            azimuth: newPose.azimuth - .pi / 2,
-            hoverDistance: newPose.hoverDistance,
-            roll: newPose.roll
-        )
-        show(studioPose, millimetersPerPoint: millimetersPerPoint)
+        // UITouch.azimuthAngle(in:) already describes the cap-end direction in
+        // the receiving view. Keep that convention identical for hover and
+        // contact; PencilReflectionTransform performs only the view-to-world y
+        // conversion. In particular, do not add a quarter- or half-turn here.
+        show(newPose, millimetersPerPoint: millimetersPerPoint)
     }
 
-    /// Hide only a hover session. An admitted contact must remain visible even
-    /// when a second, rejected input arrives in the same event.
+    /// Hide only a hover session. An active contact must remain visible even
+    /// when another input arrives in the same event.
     func hideHover() {
         guard !isTouching, pose != nil || visibility > 0 else { return }
         hide()
     }
 
     func hide() {
+        // Hover/finger cleanup must never hide another active Pencil contact.
+        guard contactTouches.isEmpty else { return }
         isTouching = false
         estimatedPoses.removeAll()
         generation += 1
@@ -144,6 +141,8 @@ final class PencilHoverOverlayState: ObservableObject {
 
     func reset() {
         isTouching = false
+        contactTouches.removeAll()
+        contactOrder.removeAll()
         estimatedPoses.removeAll()
         generation += 1
         sessionTransition = false
@@ -191,23 +190,40 @@ final class PencilHoverOverlayState: ObservableObject {
     /// the reflection follows a touching Pencil Pro instead of freezing at the
     /// last hover location.
     func updateTouch(_ touch: UITouch, in view: UIView) {
-        guard touch.type == .pencil,
-              SingleInputGate.shared.isAdmitted(touch) else { return }
+        guard touch.type == .pencil else { return }
+        let key = ObjectIdentifier(touch)
         if touch.phase == .ended || touch.phase == .cancelled {
-            hide()
+            contactTouches.removeValue(forKey: key)
+            contactOrder.removeAll { $0 == key }
+            estimatedPoses.removeValue(forKey: key)
+            // If another Pencil is still down, show that contact instead of
+            // hiding the overlay or leaving a stale pose behind.
+            if let remainingKey = contactOrder.last,
+               let remainingTouch = contactTouches[remainingKey] {
+                let pose = makePose(for: remainingTouch, in: view)
+                showTouch(pose, millimetersPerPoint: Self.millimetersPerPoint(for: view))
+            } else {
+                hide()
+            }
             return
         }
         guard touch.phase == .began || touch.phase == .moved || touch.phase == .stationary else {
             return
         }
+        contactTouches[key] = touch
+        if !contactOrder.contains(key) {
+            contactOrder.append(key)
+        }
         let newPose = makePose(for: touch, in: view)
         if let index = touch.estimationUpdateIndex {
             let expected = touch.estimatedPropertiesExpectingUpdates
+            var poses = estimatedPoses[key] ?? [:]
             if expected.contains(.azimuth) || expected.contains(.altitude) {
-                estimatedPoses[index] = newPose
+                poses[index] = newPose
             } else {
-                estimatedPoses.removeValue(forKey: index)
+                poses.removeValue(forKey: index)
             }
+            estimatedPoses[key] = poses
         }
         showTouch(newPose, millimetersPerPoint: Self.millimetersPerPoint(for: view))
     }
@@ -216,17 +232,16 @@ final class PencilHoverOverlayState: ObservableObject {
     /// event. The later values replace the cached estimates; the index only
     /// correlates the update with the touch that requested it.
     func updateEstimatedProperties(_ touch: UITouch, in view: UIView) {
-        guard touch.type == .pencil,
-              let index = touch.estimationUpdateIndex,
-              let previous = estimatedPoses[index],
-              SingleInputGate.shared.isAdmitted(touch) else {
-            if let index = touch.estimationUpdateIndex {
-                estimatedPoses.removeValue(forKey: index)
-            }
-            return
-        }
-        guard touch.phase != .ended, touch.phase != .cancelled else {
-            estimatedPoses.removeValue(forKey: index)
+        guard touch.type == .pencil else { return }
+        let key = ObjectIdentifier(touch)
+        guard let index = touch.estimationUpdateIndex else { return }
+        var poses = estimatedPoses[key] ?? [:]
+        guard contactTouches[key] != nil,
+              touch.phase != .ended,
+              touch.phase != .cancelled,
+              let previous = poses[index] else {
+            poses.removeValue(forKey: index)
+            estimatedPoses[key] = poses
             return
         }
         let current = makePose(for: touch, in: view)
@@ -239,12 +254,12 @@ final class PencilHoverOverlayState: ObservableObject {
             roll: current.roll
         )
         if expected.contains(.altitude) || expected.contains(.azimuth) {
-            estimatedPoses[index] = updated
+            poses[index] = updated
         } else {
-            estimatedPoses.removeValue(forKey: index)
+            poses.removeValue(forKey: index)
         }
-        // This callback belongs to a contact touch, not to hover. Hover has
-        // its own recognizer and must never be started by an unadmitted touch.
+        estimatedPoses[key] = poses
+        // This callback belongs to this contact, not to hover or another touch.
         showTouch(updated, millimetersPerPoint: Self.millimetersPerPoint(for: view))
     }
 
@@ -284,10 +299,8 @@ final class PencilHoverController: NSObject {
         guard let view = attachedView else { return }
         switch sender.state {
         case .began, .changed:
-            guard SingleInputGate.shared.canAcceptHover else {
-                state.hideHover()
-                return
-            }
+            // Hover and contact are independent input sources. A contact pose
+            // still wins, but an active finger must not disable Pencil hover.
             guard !state.isTouching else { return }
             let altitude: CGFloat
             let azimuth: CGFloat
@@ -362,8 +375,8 @@ struct PencilHoverOverlay: View {
             }
             ZStack {
                 if let pose {
-                    // Hover azimuth was normalized in showHover. Do not apply
-                    // another transform here: contact and the release fade must
+                    // Hover and contact poses share the same azimuth convention.
+                    // Do not transform the angle again: the release fade must
                     // retain exactly the same orientation.
                     PencilReflectionRepresentable(
                         pose: pose,
