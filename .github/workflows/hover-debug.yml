@@ -93,10 +93,26 @@ jobs:
       - name: Simulator-Hover-Test ausführen
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          log="$RUNNER_TEMP/hover-simulator.log"
           xcodebuild test \
             -project Meandune.xcodeproj \
             -scheme Meandune \
             -destination "platform=iOS Simulator,id=$DEVICE_ID" \
             -only-testing:MeanduneTests/MeanduneGeometryTests/testPencilHoverOverlaySmoke \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData"
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            > "$log" 2>&1
+          status=$?
+          echo "xcodebuild exit status: $status"
+          echo "::group::Relevante Simulator-Ausgabe"
+          grep -E 'error:|warning:|failed|FAIL|Crash|crash|signal|Exception|Test Suite|Test Case|xcodebuild:.*(error|failed)' "$log" | head -100 || true
+          echo "::endgroup::"
+          echo "::group::Letzte Logzeilen"
+          tail -100 "$log"
+          echo "::endgroup::"
+          if (( status != 0 )); then
+            while IFS= read -r line; do
+              [[ -n "$line" ]] && echo "::error::$line"
+            done < <(grep -E 'error:|failed|FAIL|Crash|crash|signal|Exception|Test Suite|Test Case' "$log" | head -60 || true)
+          fi
+          exit "$status"
