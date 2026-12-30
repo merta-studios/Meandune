@@ -230,6 +230,9 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$VERIFY_DIR/Payload/Meandune.app"
 
       - name: 🌟 Sideloadly-IPA als Artifact hochladen
+        # Validation tags may build and verify the IPA, but must not publish
+        # an artifact or create a release.
+        if: startsWith(github.ref, 'refs/tags/v0.0.0.')
         uses: actions/upload-artifact@v4
         with:
           name: Meandune-Sideloadly-Beta-${{ env.IPA_VERSION }}
@@ -238,7 +241,7 @@ jobs:
           retention-days: 30
 
       - name: Versionierten Release mit Sideloadly-IPA anlegen
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/v0.0.0.')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
