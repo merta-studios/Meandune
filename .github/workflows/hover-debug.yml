@@ -116,11 +116,11 @@ jobs:
           device_id = sys.argv[2]
           derived_data = str(runner_temp / "DerivedData")
 
-          def run(stage, action, timeout, extra):
-              command = [
-                  "xcodebuild", action,
-                  "-project", "Meandune.xcodeproj",
-                  "-scheme", "Meandune",
+          def run(stage, action, timeout, extra, use_project=True):
+              command = ["xcodebuild", action]
+              if use_project:
+                  command += ["-project", "Meandune.xcodeproj", "-scheme", "Meandune"]
+              command += [
                   "-destination", f"platform=iOS Simulator,id={device_id}",
                   "-derivedDataPath", derived_data,
               ] + extra
@@ -167,14 +167,20 @@ jobs:
           build_status = run("build", "build-for-testing", 600, [])
           if build_status != 0:
               sys.exit(build_status)
+          test_runs = list((runner_temp / "DerivedData" / "Build" / "Products").glob("*.xctestrun"))
+          if not test_runs:
+              print("::error::No xctestrun was produced by build-for-testing.")
+              sys.exit(1)
+          test_run = max(test_runs, key=lambda path: path.stat().st_mtime)
           test_status = run(
               "test",
-              "test",
+              "test-without-building",
               120,
               [
-                  "-skip-build",
+                  "-xctestrun", str(test_run),
                   "-only-testing:MeanduneTests/MeanduneGeometryTests/testPencilHoverOverlaySmoke",
               ],
+              use_project=False,
           )
           sys.exit(test_status)
           PY
