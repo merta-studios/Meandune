@@ -193,7 +193,9 @@ jobs:
           subprocess.run(
               ["xcrun", "simctl", "bootstatus", device_id, "-b"],
               check=True,
-              timeout=180,
+              # A fresh iOS 26 simulator can spend several minutes in Data
+              # Migration. Do not mistake that infrastructure delay for a test.
+              timeout=600,
           )
 
           test_status = run(
