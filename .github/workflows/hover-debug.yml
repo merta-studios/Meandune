@@ -24,6 +24,12 @@ jobs:
           fi
           sudo xcode-select --switch "$xcode_app"
           xcodebuild -version
+          xcodebuild -downloadComponent MetalToolchain
+          xcrun --kill-cache || true
+          if ! xcrun -sdk iphonesimulator metal --version; then
+            echo "::error::Metal Toolchain für den Simulator ist nicht verfügbar."
+            exit 1
+          fi
           xcodebuild -list -project Meandune.xcodeproj
           device_json="$(xcrun simctl list devices available --json)"
           device_id="$(DEVICE_JSON="$device_json" python3 - <<'PY'
