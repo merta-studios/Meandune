@@ -174,6 +174,9 @@ enum ToolbarLayout {
     static let gripperWidth: CGFloat = 40
     static let gripperGap: CGFloat = 2
     static let gripperPadding: CGFloat = 4
+    /// Extra local trailing space before the divider in a side dock. After
+    /// the quarter-turn this is the visible gap below Undo/Redo.
+    static let sideDockHistoryDividerGap: CGFloat = 8
     static let historyButtonSize: CGFloat = 40
     static let historySpacing: CGFloat = 2
     // The input anchor is the center of the six-dot glyph. Keeping this at
@@ -233,7 +236,8 @@ enum ToolbarLayout {
         // Its local width is therefore just one button, not the horizontal
         // pair's 82-point width; this removes the large empty end margins.
         let historyWidth = verticalDock ? historyButtonSize : historySectionWidth
-        return gripperWidth + gripperGap + historyWidth + (2 * gripperPadding)
+        let trailingGap = gripperPadding + (verticalDock ? sideDockHistoryDividerGap : 0)
+        return gripperWidth + gripperGap + historyWidth + gripperPadding + trailingGap
     }
 
     static var mainSectionWidth: CGFloat {
@@ -677,10 +681,11 @@ struct ToolbarView: View {
         impactIntensity: 0.18,
         releaseImpactIntensity: 0.08,
         cancelsOnMove: false,
-        // A weak down/up acknowledgement for the six-dot gripper. View
-        // disappearance calls end() without a touch location and stays silent.
-        canvasFeedbackEnabled: true,
-        releaseFeedbackEnabled: true
+        // Only a new drag gets the weak impact. In particular, releasing the
+        // gripper must stay completely silent; other controls keep their haptics.
+        canvasFeedbackEnabled: false,
+        releaseFeedbackEnabled: false,
+        feedbackOnlyOnFirstTouch: true
     )
     // Each control family owns its selection circle. A subtool or width change
     // must never move or clear the main-tool selection (and vice versa).
@@ -902,23 +907,47 @@ struct ToolbarView: View {
         }
         let onlyWidthChanged = oldSize == newSize && oldInsets == systemInsets
             && (positionMemory?.dock ?? toolbarDockSide) == toolbarDockSide
-        withAnimation(onlyWidthChanged ? pageAnimation : nil) {
+        let preservedGripper = onlyWidthChanged
+            ? currentGripperCenter(for: oldSize, contentWidth: oldNaturalWidth)
+            : nil
+        // Interpolating a center and a changing width would move the gripper
+        // even with a correct final anchor. Width-only changes are instantaneous.
+        withAnimation(nil) {
             let dock = positionMemory?.dock ?? toolbarDockSide
             let dockNaturalWidth = naturalWidth(for: dock)
-            let newCenter = positionMemory?.withNaturalWidth(dockNaturalWidth).center(
+            let newVisibleSize = ToolbarDockGeometry.visibleSize(
                 for: newSize,
-                safeAreaInsets: systemInsets
+                dock: dock,
+                safeAreaInsets: systemInsets,
+                naturalWidth: dockNaturalWidth
             )
-                ?? ToolbarDockGeometry.initialCenter(for: newSize, dock: dock, safeAreaInsets: systemInsets, naturalWidth: dockNaturalWidth)
+            let newCenter: CGPoint
+            if onlyWidthChanged, let memory = positionMemory {
+                newCenter = memory.centerPreservingGripper(
+                    for: dockNaturalWidth,
+                    gripperAnchor: preservedGripper
+                )
+            } else {
+                newCenter = positionMemory?.withNaturalWidth(dockNaturalWidth).center(
+                    for: newSize,
+                    safeAreaInsets: systemInsets
+                ) ?? ToolbarDockGeometry.initialCenter(
+                    for: newSize,
+                    dock: dock,
+                    safeAreaInsets: systemInsets,
+                    naturalWidth: dockNaturalWidth
+                )
+            }
             toolbarDockSide = dock
             toolbarCenter = newCenter
             positionMemory = ToolbarDockPositionMemory(
                 containerSize: newSize,
                 center: newCenter,
-                visibleSize: ToolbarDockGeometry.visibleSize(for: newSize, dock: dock, safeAreaInsets: systemInsets, naturalWidth: dockNaturalWidth),
+                visibleSize: newVisibleSize,
                 dock: dock,
                 safeAreaInsets: systemInsets,
-                naturalWidth: dockNaturalWidth
+                naturalWidth: dockNaturalWidth,
+                preserveCenter: onlyWidthChanged
             )
         }
     }
@@ -1015,7 +1044,8 @@ struct ToolbarView: View {
         .transaction { transaction in
             if isDragging { transaction.animation = nil }
         }
-        .animation(pageAnimation, value: naturalWidth)
+        // The gripper anchor, not a sliding center animation, owns width changes.
+        .animation(nil, value: naturalWidth)
     }
 
     private func toolPages() -> some View {
@@ -1165,7 +1195,10 @@ struct ToolbarView: View {
         return view.convert(globalLocation, from: window)
     }
 
-    private func currentGripperCenter(for size: CGSize) -> CGPoint {
+    private func currentGripperCenter(
+        for size: CGSize,
+        contentWidth: CGFloat? = nil
+    ) -> CGPoint {
         // The UIKit probe includes scrolling and the current rotation. Fall
         // back to pure geometry during the first layout pass or in previews.
         if let window = gripperInteractionTarget.window {
@@ -1177,7 +1210,12 @@ struct ToolbarView: View {
                 )
             }
         }
-        let visible = ToolbarDockGeometry.visibleSize(for: size, dock: toolbarDockSide, safeAreaInsets: systemInsets, naturalWidth: naturalWidth)
+        let visible = ToolbarDockGeometry.visibleSize(
+            for: size,
+            dock: toolbarDockSide,
+            safeAreaInsets: systemInsets,
+            naturalWidth: contentWidth ?? naturalWidth
+        )
         return ToolbarDockGeometry.gripperCenter(
             forToolbarCenter: toolbarCenter,
             visibleSize: visible,
@@ -1501,9 +1539,15 @@ struct ToolbarView: View {
         .contentShape(Rectangle())
         .highPriorityGesture(drag)
 
-        return HStack(spacing: ToolbarLayout.gripperGap) {
+        return HStack(spacing: 0) {
             gripperControls
+            Color.clear.frame(width: ToolbarLayout.gripperGap)
             historyControls()
+            if isSideDocked {
+                // This fixed spacer makes the post-rotation gap below Undo/Redo
+                // explicit instead of relying on HStack's default alignment.
+                Color.clear.frame(width: ToolbarLayout.sideDockHistoryDividerGap)
+            }
         }
         .padding(.horizontal, ToolbarLayout.gripperPadding)
         .frame(
@@ -2029,6 +2073,9 @@ final class ToolbarInteractionTarget: ObservableObject {
     /// usable touch location. Pencil button acknowledgements deliberately use
     /// the canvas generator; finger/trackpad input keeps impact/selection.
     let releaseFeedbackEnabled: Bool
+    /// The gripper acknowledges only its first contact. Other controls keep
+    /// independent feedback for every simultaneous touch.
+    let feedbackOnlyOnFirstTouch: Bool
     var onBegan: (() -> Void)?
     var onEnded: (() -> Void)?
 
@@ -2056,6 +2103,7 @@ final class ToolbarInteractionTarget: ObservableObject {
         cancelsOnMove: Bool = true,
         canvasFeedbackEnabled: Bool = true,
         releaseFeedbackEnabled: Bool = true,
+        feedbackOnlyOnFirstTouch: Bool = false,
         onBegan: (() -> Void)? = nil,
         onEnded: (() -> Void)? = nil
     ) {
@@ -2068,6 +2116,7 @@ final class ToolbarInteractionTarget: ObservableObject {
         self.cancelsOnMove = cancelsOnMove
         self.canvasFeedbackEnabled = canvasFeedbackEnabled
         self.releaseFeedbackEnabled = releaseFeedbackEnabled
+        self.feedbackOnlyOnFirstTouch = feedbackOnlyOnFirstTouch
         self.onBegan = onBegan
         self.onEnded = onEnded
     }
@@ -2143,12 +2192,14 @@ final class ToolbarInteractionTarget: ObservableObject {
         isTouching = true
         lastInputType = inputType
         if !wasTouching { onBegan?() }
-        playFeedback(
-            view: view,
-            location: location,
-            release: false,
-            inputType: inputType
-        )
+        if !feedbackOnlyOnFirstTouch || !wasTouching {
+            playFeedback(
+                view: view,
+                location: location,
+                release: false,
+                inputType: inputType
+            )
+        }
         return true
     }
 
@@ -2268,6 +2319,9 @@ final class ToolbarInteractionTarget: ObservableObject {
         release: Bool,
         inputType: UITouch.TouchType? = nil
     ) {
+        // Keep this guard at the feedback boundary as well as in end(), so a
+        // future lifecycle caller cannot accidentally synthesize a release.
+        if release && !releaseFeedbackEnabled { return }
         let feedbackView = resolvedFeedbackView(for: view)
         prepareGenerators(for: view)
         let point = feedbackLocation(location, in: view, to: feedbackView)
@@ -2532,17 +2586,17 @@ struct ToolbarButton<Content: View>: View {
         self.action = action
     }
 
-    private func triggerInteractionAnimation() {
-        // A re-click pulses both the persistent circle and its icon. The short
-        // release spring is deliberately faster than the selection movement.
+    private func triggerInteractionAnimation(scale: CGFloat = 1.08) {
+        // Every new press/release invalidates the previous reset. This keeps a
+        // fast second click from being erased by the first click's timer.
         selectionPulseGeneration += 1
         let generation = selectionPulseGeneration
-        withAnimation(.spring(response: 0.14, dampingFraction: 0.55)) {
-            selectionPulseScale = 1.12
+        withAnimation(.spring(response: 0.10, dampingFraction: 0.62)) {
+            selectionPulseScale = scale
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.07) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.055) {
             guard generation == selectionPulseGeneration else { return }
-            withAnimation(.spring(response: 0.16, dampingFraction: 0.70)) {
+            withAnimation(.spring(response: 0.12, dampingFraction: 0.70)) {
                 selectionPulseScale = 1
             }
         }
@@ -2552,9 +2606,9 @@ struct ToolbarButton<Content: View>: View {
         releaseFeedbackGeneration += 1
         let generation = releaseFeedbackGeneration
         releaseFeedback = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.045) {
             guard generation == releaseFeedbackGeneration else { return }
-            withAnimation(.easeOut(duration: 0.12)) {
+            withAnimation(.easeOut(duration: 0.08)) {
                 releaseFeedback = false
             }
         }
@@ -2588,40 +2642,22 @@ struct ToolbarButton<Content: View>: View {
     var body: some View {
         ZStack {
             Button {
-                // The disabled history item remains visually pressable, but its
-                // action is suppressed. No undo/redo behavior is introduced.
-                guard isEnabled else { return }
                 let wasSelected = isSelected
-                let isToolSelection = selectionNamespace != nil
                 let isColorControl = selectionStyle == .neutral
                     && selectionNamespace == nil
                     && size == ToolbarLayout.colorButtonSize
-                if wasSelected && isToolSelection {
-                    // The gray press layer stays away from the persistent
-                    // selection. Pulse that circle and the icon together.
-                    suppressInteractionBackground = true
+                // Use the same release acknowledgement for tools, Undo and the
+                // top bar. Colors additionally retain ColorButton's bounce.
+                suppressInteractionBackground = false
+                if isColorControl {
                     hideReleaseFeedback()
-                } else if !wasSelected && isToolSelection {
-                    // Do not paint a gray circle over the selection that is
-                    // just moving to this control. The persistent selection
-                    // and its pulse provide the release acknowledgement.
-                    withAnimation(nil) {
-                        selectionPulseGeneration += 1
-                        selectionPulseScale = 1
-                    }
-                    hideReleaseFeedback()
-                    suppressInteractionBackground = true
                 } else {
-                    // History and top-bar actions use the short generic
-                    // release acknowledgement. Colors use only their own
-                    // earlier bounce through ColorButton's action.
-                    suppressInteractionBackground = false
-                    if isColorControl {
-                        hideReleaseFeedback()
-                    } else {
-                        showReleaseFeedback()
-                    }
+                    showReleaseFeedback()
                 }
+                triggerInteractionAnimation(scale: 1.08)
+                // The disabled history item remains visually pressable, but its
+                // action is suppressed. No undo/redo behavior is introduced.
+                guard isEnabled else { return }
                 let window = interactionTarget.window
                 let anchorFrame = interactionTarget.frame(in: window)
                 // A first tap commits a new selection. Only re-clicking the
@@ -2709,17 +2745,17 @@ struct ToolbarButton<Content: View>: View {
             }
         }
         .onChange(of: interactionTarget.isTouching) { touching in
+            suppressInteractionBackground = false
             if touching {
-                let isColorControl = selectionStyle == .neutral
-                    && selectionNamespace == nil
-                    && size == ToolbarLayout.colorButtonSize
-                suppressInteractionBackground = isSelected && !isColorControl
-                if suppressInteractionBackground {
-                    // The persistent circle and its icon pulse on touch-down,
-                    // not only after the release action.
-                    triggerInteractionAnimation()
-                } else {
-                    hideReleaseFeedback()
+                hideReleaseFeedback()
+                triggerInteractionAnimation(scale: 0.94)
+            } else {
+                // The action can arrive in the same event loop. Its newer
+                // generation simply restarts this short release pulse.
+                triggerInteractionAnimation(scale: 1.08)
+                if !(selectionStyle == .neutral && selectionNamespace == nil
+                    && size == ToolbarLayout.colorButtonSize) {
+                    showReleaseFeedback()
                 }
             }
         }
@@ -2774,8 +2810,8 @@ struct ToolbarButtonStyle: ButtonStyle {
         let isColorControl = selectionStyle == .neutral
             && selectionNamespace == nil
             && size == ToolbarLayout.colorButtonSize
-        // Color dots keep their previous press/bounce path and do not inherit
-        // the generic post-release pulse used by the other controls.
+        // Color dots keep their previous press/bounce path. Other controls
+        // share one press/release pulse for both icon and background circle.
         let interactionActive = isColorControl
             ? pressed
             : pressed || releaseFeedback
@@ -2804,35 +2840,37 @@ struct ToolbarButtonStyle: ButtonStyle {
 
         let interactionColor: Color
         if interactionActive {
-            interactionColor = isThicknessControl
-                ? ToolbarColors.thicknessPressed(for: colorScheme)
-                : ToolbarColors.neutralPressed(for: colorScheme)
+            if isThicknessControl {
+                interactionColor = ToolbarColors.thicknessPressed(for: colorScheme)
+            } else if selectionStyle == .accent && (selected || interactionHighlighted) {
+                // A selected blue tool stays blue during its click pulse;
+                // a gray flash must not cover the persistent selection.
+                interactionColor = ToolbarColors.accentPressed(for: colorScheme)
+            } else {
+                interactionColor = ToolbarColors.neutralPressed(for: colorScheme)
+            }
         } else {
             interactionColor = ToolbarColors.hovered(for: colorScheme)
         }
 
-        // A newly selected control may show its short release feedback while
-        // the persistent selection animates. A re-clicking selected non-color
-        // control suppresses the transient layer; colors keep their own press
-        // treatment and never use the shared selection pulse.
-        let selectedInteractionAllowed = isColorControl || interactionActive
+        // The persistent selection stays visible while a tool is clicked.
+        // Its transient layer uses the same blue pressed color where needed.
         let interactionVisible: Bool = suppressInteractionBackground
             ? false
-            : selected && !selectedInteractionAllowed
+            : selected && !interactionActive && !isColorControl
                 ? false
                 : interactionActive || hovered || interactionHighlighted
-        // The previous color animation has no generic background growth.
+        // Non-color icons and circles use exactly the same click scale. The
+        // color dot deliberately keeps its historical contentScale bounce.
         let circlePressScale: CGFloat = isColorControl
             ? 1
-            : (interactionActive ? 1.18 : 1)
-        let labelSelectionPulseScale = selected && !isColorControl
-            ? selectionPulseScale
-            : 1
+            : selectionPulseScale * selectionScale
+        let labelSelectionPulseScale = isColorControl ? 1 : selectionPulseScale
         let labelInteractionScale: CGFloat
         if isColorControl {
             labelInteractionScale = pressed ? 0.94 : selectionScale
         } else {
-            labelInteractionScale = interactionActive ? 0.88 : selectionScale
+            labelInteractionScale = selectionScale
         }
         let backgroundSize = max(
             0,
@@ -2840,12 +2878,12 @@ struct ToolbarButtonStyle: ButtonStyle {
         )
         let interactionAnimation: Animation? = suppressInteractionBackground
             ? nil
-            : .easeOut(duration: 0.18)
+            : .easeOut(duration: 0.08)
         return ZStack {
             ZStack {
                 selectionBackground(
                     for: selectionColor,
-                    pulseScale: selectionPulseScale,
+                    pulseScale: circlePressScale,
                     backgroundSize: backgroundSize
                 )
                 interactionBackground(
@@ -2869,15 +2907,15 @@ struct ToolbarButtonStyle: ButtonStyle {
                 .offset(labelMagneticOffset)
         }
         .frame(width: size, height: size)
-        .animation(.spring(response: 0.18, dampingFraction: 0.45), value: pressed)
+        .animation(.spring(response: 0.10, dampingFraction: 0.60), value: pressed)
         .animation(.spring(response: 0.30, dampingFraction: 0.65), value: contentScale)
         .animation(.easeOut(duration: 0.15), value: hovered)
         .animation(interactionAnimation, value: interactionVisible)
         .animation(nil, value: suppressInteractionBackground)
-        // The persistent selection circle uses the slower spring for every
-        // tool family. A re-click pulses this circle, not the gray layer.
+        // Selection movement keeps its established spring; the click pulse
+        // itself is shorter so release does not lag behind a fast click.
         .animation(.spring(response: 0.42, dampingFraction: 0.78), value: selectionHighlighted)
-        .animation(.spring(response: 0.30, dampingFraction: 0.65), value: selectionPulseScale)
+        .animation(.spring(response: 0.10, dampingFraction: 0.65), value: selectionPulseScale)
     }
 
     @ViewBuilder

@@ -512,7 +512,8 @@ struct FloatingWindowHost: View {
 }
 
 struct LiquidGlassCloseButton: View {
-    private static let buttonSize: CGFloat = 48
+    private static let buttonSize: CGFloat = 32
+    private static let closeIconSize: CGFloat = 22
 
     @Environment(\.colorScheme) private var colorScheme
     @StateObject private var interactionTarget = ToolbarInteractionTarget(
@@ -528,7 +529,7 @@ struct LiquidGlassCloseButton: View {
             Image("kreuz")
                 .renderingMode(.template)
                 .resizable()
-                .frame(width: 20, height: 20)
+                .frame(width: Self.closeIconSize, height: Self.closeIconSize)
                 .foregroundStyle(ToolbarColors.icon(for: colorScheme))
         }
         // The glass style uses the label's ideal size. Establish the full
@@ -651,7 +652,7 @@ struct FloatingWindow: View {
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 Text(configuration.title)
-                    .font(AppTypography.floatingWindowTitleFont(size: 16, emphasized: false))
+                    .font(AppTypography.floatingWindowTitleFont(size: 18, emphasized: false))
                     .foregroundStyle(ToolbarColors.icon(for: colorScheme))
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.horizontal, 88)

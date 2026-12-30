@@ -261,7 +261,8 @@ final class MeanduneGeometryTests: XCTestCase {
         XCTAssertEqual(center.y, sample.tip.y, accuracy: 0.001)
         XCTAssertEqual(
             center.z,
-            sample.tip.z + PencilReflectionTransform.modelScale
+            sample.tip.z + PencilReflectionTransform.tipGapMillimeters
+                + PencilReflectionTransform.modelScale
                 * PencilReflectionTransform.sphereRadius,
             accuracy: 0.001
         )
@@ -333,7 +334,9 @@ final class MeanduneGeometryTests: XCTestCase {
     func testPencilReflectionFogAndRollIndependence() {
         XCTAssertEqual(PencilReflectionTransform.hidden(for: 0), 0, accuracy: 0.0001)
         XCTAssertEqual(PencilReflectionTransform.hidden(for: 20), 0, accuracy: 0.0001)
-        XCTAssertEqual(PencilReflectionTransform.hidden(for: 160), 1, accuracy: 0.0001)
+        // Ordinary pencil geometry must not disappear through distance fog.
+        XCTAssertEqual(PencilReflectionTransform.hidden(for: 160), 0, accuracy: 0.0001)
+        XCTAssertEqual(PencilReflectionTransform.hidden(for: 1200), 1, accuracy: 0.0001)
         let pose = PencilHoverPoseData(
             location: .zero,
             altitude: .pi / 3,
@@ -362,6 +365,33 @@ final class MeanduneGeometryTests: XCTestCase {
         XCTAssertEqual(first.lean.z, second.lean.z, accuracy: 0.0001)
     }
 
+    func testPencilReflectionFlatSideStaysUp() {
+        let axes = [
+            SIMD3<Float>(x: 0.4, y: -0.2, z: 0.8),
+            SIMD3<Float>(x: -0.5, y: 0.3, z: 0.7),
+            SIMD3<Float>(x: 0.2, y: 0.6, z: 0.4)
+        ]
+        for rawAxis in axes {
+            let sample = PencilReflectionSample(
+                tip: .zero,
+                lean: rawAxis,
+                height: 0
+            )
+            let world = PencilReflectionTransform.worldFromModel(for: sample)
+            let x = SIMD3<Float>(
+                x: world.columns.0.x,
+                y: world.columns.0.y,
+                z: world.columns.0.z
+            )
+            let length = sqrt(x.x * x.x + x.y * x.y + x.z * x.z)
+            XCTAssertGreaterThan(length, 0)
+            // Local -x is the model's flat side. Its screen-up component must
+            // not flip when the pencil changes heading.
+            let flatSideY = -x.y / length
+            XCTAssertGreaterThanOrEqual(flatSideY, -0.0001)
+        }
+    }
+
     func testMagneticHoverLimitsAndTopBarContentHeight() {
         let size = CGSize(width: 40, height: 40)
         XCTAssertEqual(
@@ -388,8 +418,8 @@ final class MeanduneGeometryTests: XCTestCase {
         )
 
         let insets = UIEdgeInsets(top: 20, left: 0, bottom: 34, right: 0)
-        // The top bar is 60 points high; safe-area insets remain subtracted.
-        XCTAssertEqual(AppTopBarLayout.contentHeight(for: 800, systemInsets: insets), 686)
+        // The top bar is 48 points high; safe-area insets remain subtracted.
+        XCTAssertEqual(AppTopBarLayout.contentHeight(for: 800, systemInsets: insets), 698)
         XCTAssertEqual(AppTopBarLayout.contentHeight(for: 100, systemInsets: insets), 0)
     }
 
@@ -687,7 +717,8 @@ final class MeanduneGeometryTests: XCTestCase {
         let sideWidth = ToolbarLayout.gripperSectionWidth(for: true)
         XCTAssertEqual(
             horizontalWidth - sideWidth,
-            ToolbarLayout.historySectionWidth - ToolbarLayout.historyButtonSize,
+            ToolbarLayout.historySectionWidth - ToolbarLayout.historyButtonSize
+                + ToolbarLayout.sideDockHistoryDividerGap,
             accuracy: 0.01
         )
         XCTAssertEqual(ToolbarLayout.gripperSectionWidth, horizontalWidth)
@@ -736,6 +767,52 @@ final class MeanduneGeometryTests: XCTestCase {
             visibleSize: newVisible
         )
         assertPoint(memory.withNaturalWidth(newWidth).center(for: container), expected)
+    }
+
+    func testWidthChangesKeepGripperAnchor() {
+        let container = CGSize(width: 1000, height: 1000)
+        let oldNaturalWidth = ToolbarLayout.naturalWidth
+        for dock in ToolbarDockSide.allCases {
+            let oldVisible = ToolbarDockGeometry.visibleSize(
+                for: container,
+                dock: dock,
+                naturalWidth: oldNaturalWidth
+            )
+            let oldCenter = ToolbarDockGeometry.settledCenter(
+                CGPoint(x: 500, y: 500),
+                for: container,
+                visibleSize: oldVisible,
+                dock: dock
+            )
+            let oldGripper = ToolbarDockGeometry.gripperCenter(
+                forToolbarCenter: oldCenter,
+                visibleSize: oldVisible,
+                dock: dock,
+                in: container
+            )
+            let memory = ToolbarDockPositionMemory(
+                containerSize: container,
+                center: oldCenter,
+                visibleSize: oldVisible,
+                dock: dock,
+                naturalWidth: oldNaturalWidth
+            )
+            for newWidth in [oldNaturalWidth - 120, oldNaturalWidth + 120] {
+                let newVisible = ToolbarDockGeometry.visibleSize(
+                    for: container,
+                    dock: dock,
+                    naturalWidth: newWidth
+                )
+                let newCenter = memory.centerPreservingGripper(for: newWidth)
+                let newGripper = ToolbarDockGeometry.gripperCenter(
+                    forToolbarCenter: newCenter,
+                    visibleSize: newVisible,
+                    dock: dock,
+                    in: container
+                )
+                assertPoint(newGripper, oldGripper)
+            }
+        }
     }
 
 }

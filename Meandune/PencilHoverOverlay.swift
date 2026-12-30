@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 
 /// UIKit's azimuth unit vector is expressed in the receiving view's
-/// coordinates. Converting the vector once gives hover and contact exactly the
-/// same angle convention, including diagonal directions.
+/// coordinates. Convert the vector once at each input boundary; the hover-only
+/// calibration is applied later, after contact and hover have their own poses.
 private func pencilAzimuth(from vector: CGVector, fallback: CGFloat) -> CGFloat {
     let lengthSquared = vector.dx * vector.dx + vector.dy * vector.dy
     guard vector.dx.isFinite, vector.dy.isFinite, lengthSquared > 0.000001 else {
@@ -33,6 +33,8 @@ final class PencilHoverOverlayState: ObservableObject {
     private var contactTouches: [ObjectIdentifier: UITouch] = [:]
     private var contactOrder: [ObjectIdentifier] = []
     private var estimatedPoses: [ObjectIdentifier: [NSNumber: PencilHoverPoseData]] = [:]
+    private var hoverRecognizerActive = false
+    private var suppressHoverUntilExit = false
 
     private init() {}
 
@@ -42,6 +44,24 @@ final class PencilHoverOverlayState: ObservableObject {
             nativeScale: screen.nativeScale,
             pixelSize: screen.nativeBounds.size
         )
+    }
+
+    /// The recognizer is a session, not a stream of independent hover poses.
+    /// Remember its lifetime so a contact can suppress the rest of that session.
+    func hoverBegan() {
+        hoverRecognizerActive = true
+        if isTouching {
+            suppressHoverUntilExit = true
+        }
+    }
+
+    func hoverEnded() {
+        hoverRecognizerActive = false
+        suppressHoverUntilExit = false
+    }
+
+    var shouldSuppressHover: Bool {
+        isTouching || suppressHoverUntilExit
     }
 
     func show(
@@ -92,6 +112,11 @@ final class PencilHoverOverlayState: ObservableObject {
         millimetersPerPoint: CGFloat = 1
     ) {
         guard newPose.location.x.isFinite, newPose.location.y.isFinite else { return }
+        // If hover was already active, keep that exact recognizer suppressed
+        // through contact and until its exit. A later new hover can start again.
+        if !isTouching && hoverRecognizerActive {
+            suppressHoverUntilExit = true
+        }
         isTouching = true
         generation += 1
         sessionTransition = false
@@ -107,12 +132,18 @@ final class PencilHoverOverlayState: ObservableObject {
         _ newPose: PencilHoverPoseData,
         millimetersPerPoint: CGFloat = 1
     ) {
-        guard !isTouching else { return }
-        // UITouch.azimuthAngle(in:) already describes the cap-end direction in
-        // the receiving view. Keep that convention identical for hover and
-        // contact; PencilReflectionTransform performs only the view-to-world y
-        // conversion. In particular, do not add a quarter- or half-turn here.
-        show(newPose, millimetersPerPoint: millimetersPerPoint)
+        guard !shouldSuppressHover else { return }
+        // The hover recognizer reports a different sensor-frame azimuth than
+        // contact touches. Apply the calibrated quarter-turn only at this
+        // boundary; contact and the release fade retain the same orientation.
+        let studioPose = PencilHoverPoseData(
+            location: newPose.location,
+            altitude: newPose.altitude,
+            azimuth: newPose.azimuth - .pi / 2,
+            hoverDistance: newPose.hoverDistance,
+            roll: newPose.roll
+        )
+        show(studioPose, millimetersPerPoint: millimetersPerPoint)
     }
 
     /// Hide only a hover session. An active contact must remain visible even
@@ -126,6 +157,9 @@ final class PencilHoverOverlayState: ObservableObject {
         // Hover/finger cleanup must never hide another active Pencil contact.
         guard contactTouches.isEmpty else { return }
         isTouching = false
+        if !hoverRecognizerActive {
+            suppressHoverUntilExit = false
+        }
         estimatedPoses.removeAll()
         generation += 1
         let token = generation
@@ -141,6 +175,8 @@ final class PencilHoverOverlayState: ObservableObject {
 
     func reset() {
         isTouching = false
+        hoverRecognizerActive = false
+        suppressHoverUntilExit = false
         contactTouches.removeAll()
         contactOrder.removeAll()
         estimatedPoses.removeAll()
@@ -271,6 +307,7 @@ final class PencilHoverController: NSObject {
     let state: PencilHoverOverlayState
     private let recognizer: UIHoverGestureRecognizer
     private weak var attachedView: UIView?
+    private var hoverSessionActive = false
 
     init(state: PencilHoverOverlayState) {
         self.state = state
@@ -292,56 +329,68 @@ final class PencilHoverController: NSObject {
     func detach() {
         attachedView?.removeGestureRecognizer(recognizer)
         attachedView = nil
+        hoverSessionActive = false
         state.reset()
     }
 
     @objc private func handleHover(_ sender: UIHoverGestureRecognizer) {
         guard let view = attachedView else { return }
         switch sender.state {
-        case .began, .changed:
-            // Hover and contact are independent input sources. A contact pose
-            // still wins, but an active finger must not disable Pencil hover.
-            guard !state.isTouching else { return }
-            let altitude: CGFloat
-            let azimuth: CGFloat
-            if #available(iOS 16.4, *) {
-                altitude = sender.altitudeAngle
-                let vector = sender.azimuthUnitVector(in: view)
-                azimuth = pencilAzimuth(
-                    from: vector,
-                    fallback: sender.azimuthAngle(in: view)
-                )
-            } else {
-                altitude = .pi / 3
-                azimuth = 0
-            }
-            let hoverDistance: CGFloat
-            if #available(iOS 16.1, *) {
-                hoverDistance = sender.zOffset
-            } else {
-                hoverDistance = 0
-            }
-            let roll: CGFloat
-            if #available(iOS 17.5, *) {
-                roll = sender.rollAngle
-            } else {
-                roll = 0
-            }
-            state.showHover(
-                PencilHoverPoseData(
-                    location: sender.location(in: view),
-                    altitude: altitude,
-                    azimuth: azimuth,
-                    hoverDistance: hoverDistance,
-                    roll: roll
-                ),
-                millimetersPerPoint: PencilHoverOverlayState.millimetersPerPoint(for: view)
-            )
+        case .began:
+            hoverSessionActive = true
+            state.hoverBegan()
+            updateHover(sender, in: view)
+        case .changed:
+            guard hoverSessionActive else { return }
+            updateHover(sender, in: view)
         case .ended, .cancelled, .failed:
+            hoverSessionActive = false
+            state.hoverEnded()
             state.hideHover()
         default:
             break
         }
+    }
+
+    private func updateHover(_ sender: UIHoverGestureRecognizer, in view: UIView) {
+        // A contact owns the reflection until this recognizer exits. In
+        // particular, do not resurrect its old pose after Pencil release.
+        guard !state.shouldSuppressHover else { return }
+        let altitude: CGFloat
+        let azimuth: CGFloat
+        if #available(iOS 16.4, *) {
+            altitude = sender.altitudeAngle
+            let vector = sender.azimuthUnitVector(in: view)
+            azimuth = pencilAzimuth(
+                from: vector,
+                fallback: sender.azimuthAngle(in: view)
+            )
+        } else {
+            altitude = .pi / 3
+            azimuth = 0
+        }
+        let hoverDistance: CGFloat
+        if #available(iOS 16.1, *) {
+            hoverDistance = sender.zOffset
+        } else {
+            hoverDistance = 0
+        }
+        let roll: CGFloat
+        if #available(iOS 17.5, *) {
+            roll = sender.rollAngle
+        } else {
+            roll = 0
+        }
+        state.showHover(
+            PencilHoverPoseData(
+                location: sender.location(in: view),
+                altitude: altitude,
+                azimuth: azimuth,
+                hoverDistance: hoverDistance,
+                roll: roll
+            ),
+            millimetersPerPoint: PencilHoverOverlayState.millimetersPerPoint(for: view)
+        )
     }
 }
 

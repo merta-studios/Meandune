@@ -97,6 +97,8 @@ fragment float4 pencilFragmentShader(
     float slotDistance = abs(input.modelPosition.z + 74.48);
     float slot = 1.0 - smoothstep(0.04, 0.28, slotDistance);
     color *= 1.0 - 0.62 * slot;
+    // settings.w is the shared CPU/Metal shadow tint, not an alpha change.
+    color *= settings.w;
 
     // The scene pass writes unpremultiplied color and the coverage of the
     // nearest visible fragment. The final pass applies this coverage to the

@@ -30,7 +30,7 @@ enum AppTypography {
     }
 
     static func floatingWindowTitleFont(
-        size: CGFloat = 16,
+        size: CGFloat = 18,
         emphasized: Bool = false
     ) -> Font {
         font(size: size, emphasized: false)

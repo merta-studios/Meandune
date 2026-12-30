@@ -480,7 +480,7 @@ final class PencilReflectionMetalRenderer {
                 x: PencilReflectionTransform.fogStart,
                 y: PencilReflectionTransform.fogEnd,
                 z: Self.baseOpacity,
-                w: 0
+                w: PencilReflectionTransform.shadowColorScale
             ),
             into: settingsBuffer
         )

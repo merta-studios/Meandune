@@ -132,8 +132,15 @@ enum PencilReflectionTransform {
     static let maximumHoverHeight: Float = 20
     static let sphereCenterZ: Float = -82.32
     static let sphereRadius: Float = 0.68
-    static let fogStart: Float = 20
-    static let fogEnd: Float = 160
+    /// A small physical separation between the touch point and reflected tip.
+    /// Keep this subtle; the reflection should not look detached from the Pencil.
+    static let tipGapMillimeters: Float = 0.35
+    // Keep the complete pencil visible throughout the canvas. Fog is only a
+    // safeguard beyond the useful reflection range, not a reason for the
+    // shaft or tip to disappear at ordinary hover heights.
+    static let fogStart: Float = 1000
+    static let fogEnd: Float = 1200
+    static let shadowColorScale: Float = 0.72
     static let sessionJumpMillimeters: Float = 45
 
     static func ppi(for pixelSize: CGSize) -> CGFloat {
@@ -186,8 +193,8 @@ enum PencilReflectionTransform {
         // sin(90° - altitude), hence cos(altitude), and is zero perpendicular.
         let leanLength = cos(altitude)
         // UIKit's azimuth is clockwise in view coordinates. World y points
-        // up, so the same signed angle gives the cap direction in both hover
-        // and contact; no additional quarter-turn is applied.
+        // up, so the calibrated pose's signed angle gives the cap direction;
+        // this transform applies no additional quarter-turn.
         var lean = SIMD3<Float>(
             x: leanLength * cos(azimuth),
             y: -leanLength * sin(azimuth),
@@ -210,21 +217,15 @@ enum PencilReflectionTransform {
     /// Build a stable orthonormal basis without searching for a heading. The
     /// model's flat side is local -x. Project screen-up onto the plane normal
     /// to the pencil and negate it for local +x, keeping -x toward screen-up.
-    /// If that normal points away from the camera, tilt it toward the eye so
-    /// the flat face remains visible instead of showing only the round back.
+    /// Do not tilt this basis toward the eye: doing so can turn the flat side
+    /// away from screen-up. The singular screen-vertical case uses the eye
+    /// direction only because screen-up has no perpendicular projection there.
     private static func modelXAxis(for axis: SIMD3<Float>) -> SIMD3<Float> {
         let screenUp = SIMD3<Float>(x: 0, y: 1, z: 0)
         let towardEye = SIMD3<Float>(x: 0, y: 0, z: -1)
         var flatUp = screenUp - simd_dot(screenUp, axis) * axis
-        let eyeFlat = towardEye - simd_dot(towardEye, axis) * axis
         if simd_length(flatUp) < 0.0001 {
-            // A screen-vertical pencil has no screen-up projection. Face the
-            // flat side toward the eye deterministically in this singular case.
-            flatUp = eyeFlat
-        }
-        if flatUp.z > 0.0001, simd_length(eyeFlat) > 0.0001 {
-            let blended = normalized(flatUp + normalized(eyeFlat))
-            flatUp = blended.z <= 0 ? blended : normalized(eyeFlat)
+            flatUp = towardEye - simd_dot(towardEye, axis) * axis
         }
         guard simd_length(flatUp) > 0.0001 else {
             return SIMD3<Float>(x: -1, y: 0, z: 0)
@@ -238,7 +239,7 @@ enum PencilReflectionTransform {
         let axis = normalized(sample.lean)
         let x = modelXAxis(for: axis)
         let y = normalized(simd_cross(axis, x))
-        let center = sample.tip + SIMD3<Float>(
+        let center = sample.tip + axis * tipGapMillimeters + SIMD3<Float>(
             x: 0,
             y: 0,
             z: modelScale * sphereRadius
@@ -405,7 +406,9 @@ enum PencilReflectionTransform {
         let slotDistance = abs(modelPosition.z + 74.48)
         let slot = 1 - smoothstep(0.04, 0.28, slotDistance)
         color *= 1 - 0.62 * slot
-        return color
+        // Match the Metal shader's restrained shadow tint. This darkens the
+        // reflection without changing its coverage or making it transparent.
+        return color * shadowColorScale
     }
 }
 

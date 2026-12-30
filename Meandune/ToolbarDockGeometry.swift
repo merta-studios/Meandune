@@ -270,6 +270,42 @@ enum ToolbarDockGeometry {
         return CGPoint(x: center.x + offset.width, y: center.y + offset.height)
     }
 
+    /// Recompute a toolbar center without moving the gripper along the bar's
+    /// long axis. Only the cross axis is clamped: growing a bar at an edge must
+    /// not recenter it and make the six dots slide sideways.
+    static func centerPreservingGripper(
+        gripper: CGPoint,
+        for container: CGSize,
+        visibleSize: CGSize,
+        dock: ToolbarDockSide,
+        safeAreaInsets: UIEdgeInsets = .zero
+    ) -> CGPoint {
+        let offset = gripperOffset(for: visibleSize, dock: dock, in: container)
+        var center = CGPoint(
+            x: gripper.x - offset.width,
+            y: gripper.y - offset.height
+        )
+        let bounds = boundsSize(for: visibleSize, dock: dock, in: container)
+        switch dock {
+        case .leading, .trailing:
+            let range = horizontalRange(
+                for: bounds,
+                in: container,
+                safeAreaInsets: safeAreaInsets
+            )
+            center.x = clamp(center.x, in: range)
+        case .top, .bottom:
+            let range = verticalRange(
+                for: bounds,
+                in: container,
+                safeAreaInsets: safeAreaInsets,
+                additionalTopClearance: requiresTopBarClearance(dock) ? AppTopBarLayout.height : 0
+            )
+            center.y = clamp(center.y, in: range)
+        }
+        return center
+    }
+
     /// Rotate a local offset into screen coordinates. SwiftUI's positive
     /// quarter-turn maps local `(x, y)` to screen `(-y, x)`.
     static func rotatedOffset(
@@ -612,6 +648,7 @@ struct ToolbarDockPositionMemory {
     let safeAreaInsets: UIEdgeInsets
     private(set) var naturalWidth: CGFloat
     private let travelRatio: CGFloat
+    private let gripperAnchor: CGPoint
 
     init(
         containerSize: CGSize,
@@ -619,18 +656,27 @@ struct ToolbarDockPositionMemory {
         visibleSize: CGSize,
         dock: ToolbarDockSide,
         safeAreaInsets: UIEdgeInsets = .zero,
-        naturalWidth: CGFloat = ToolbarLayout.naturalWidth
+        naturalWidth: CGFloat = ToolbarLayout.naturalWidth,
+        preserveCenter: Bool = false
     ) {
         self.containerSize = containerSize
         self.dock = dock
         self.safeAreaInsets = safeAreaInsets
         self.naturalWidth = naturalWidth
-        let settled = ToolbarDockGeometry.settledCenter(
+        // A width-only anchor may intentionally overhang the long edge to keep
+        // the gripper fixed. Ordinary memory still stores the settled center.
+        let settled = preserveCenter ? center : ToolbarDockGeometry.settledCenter(
             center,
             for: containerSize,
             visibleSize: visibleSize,
             dock: dock,
             safeAreaInsets: safeAreaInsets
+        )
+        self.gripperAnchor = ToolbarDockGeometry.gripperCenter(
+            forToolbarCenter: settled,
+            visibleSize: visibleSize,
+            dock: dock,
+            in: containerSize
         )
         self.travelRatio = ToolbarDockGeometry.travelRatio(
             for: settled,
@@ -645,6 +691,28 @@ struct ToolbarDockPositionMemory {
         var copy = self
         copy.naturalWidth = newNaturalWidth
         return copy
+    }
+
+    /// Anchor a pure content-width change to the current six-dot center. The
+    /// optional probe value includes an existing ScrollView displacement;
+    /// geometry is the fallback before the probe has a window.
+    func centerPreservingGripper(
+        for newNaturalWidth: CGFloat,
+        gripperAnchor requestedAnchor: CGPoint? = nil
+    ) -> CGPoint {
+        let visible = ToolbarDockGeometry.visibleSize(
+            for: containerSize,
+            dock: dock,
+            safeAreaInsets: safeAreaInsets,
+            naturalWidth: newNaturalWidth
+        )
+        return ToolbarDockGeometry.centerPreservingGripper(
+            gripper: requestedAnchor ?? gripperAnchor,
+            for: containerSize,
+            visibleSize: visible,
+            dock: dock,
+            safeAreaInsets: safeAreaInsets
+        )
     }
 
     func center(
