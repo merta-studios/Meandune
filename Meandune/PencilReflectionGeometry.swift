@@ -155,7 +155,11 @@ enum PencilReflectionTransform {
         nativeScale: CGFloat,
         pixelSize: CGSize
     ) -> CGFloat {
-        25.4 * nativeScale / ppi(for: pixelSize)
+        guard nativeScale.isFinite, nativeScale > 0,
+              pixelSize.width.isFinite, pixelSize.height.isFinite,
+              pixelSize.width > 0, pixelSize.height > 0 else { return 1 }
+        let value = 25.4 * nativeScale / ppi(for: pixelSize)
+        return value.isFinite && value > 0 ? value : 1
     }
 
     private static func clamp(_ value: Float, lower: Float, upper: Float) -> Float {
@@ -184,37 +188,69 @@ enum PencilReflectionTransform {
         nativeScale: CGFloat,
         pixelSize: CGSize
     ) -> PencilReflectionSample {
+        let viewWidth = viewSize.width.isFinite && viewSize.width > 0 ? viewSize.width : 0
+        let viewHeight = viewSize.height.isFinite && viewSize.height > 0 ? viewSize.height : 0
         let mmPerPoint = millimetersPerPoint(
             nativeScale: nativeScale,
             pixelSize: pixelSize
         )
-        let height = clamp(Float(pose.hoverDistance), lower: 0, upper: 1) * maximumHoverHeight
-        let centeredX = (pose.location.x - viewSize.width / 2) * mmPerPoint
-        let centeredY = (viewSize.height / 2 - pose.location.y) * mmPerPoint
-        let altitude = min(max(Float(pose.altitude), 0), Float.pi / 2)
-        let azimuth = pose.azimuth.isFinite ? Float(pose.azimuth) : 0
+        func finiteFloat(_ value: CGFloat, fallback: Float = 0) -> Float {
+            guard value.isFinite else { return fallback }
+            let converted = Float(value)
+            return converted.isFinite ? converted : fallback
+        }
+
+        // A missing sensor value must not become a NaN matrix or a NaN
+        // SwiftUI offset. The location fallback is the center of the canvas.
+        let locationX = pose.location.x.isFinite ? pose.location.x : viewWidth / 2
+        let locationY = pose.location.y.isFinite ? pose.location.y : viewHeight / 2
+        let centeredX = (locationX - viewWidth / 2) * mmPerPoint
+        let centeredY = (viewHeight / 2 - locationY) * mmPerPoint
+        // Finite but enormous values can still overflow a Float during the
+        // conversion. Keep malformed input bounded without affecting normal
+        // canvas coordinates.
+        let coordinateLimit: Float = 1_000_000
+        let tipX = min(max(finiteFloat(centeredX), -coordinateLimit), coordinateLimit)
+        let tipY = min(max(finiteFloat(centeredY), -coordinateLimit), coordinateLimit)
+
+        let hoverValue = Float(pose.hoverDistance)
+        let normalizedHeight = hoverValue.isFinite
+            ? min(max(hoverValue, 0), 1)
+            : 0
+        let hoverHeight = normalizedHeight * maximumHoverHeight
+        let altitudeValue = Float(pose.altitude)
+        let altitude = altitudeValue.isFinite
+            ? min(max(altitudeValue, 0), Float.pi / 2)
+            : Float.pi / 3
+        let azimuthValue = Float(pose.azimuth)
+        let azimuth = azimuthValue.isFinite ? azimuthValue : 0
         // UIKit altitude is measured from the screen plane. lean.length is
         // sin(90° - altitude), hence cos(altitude), and is zero perpendicular.
         let leanLength = cos(altitude)
         // UIKit's azimuth is clockwise in view coordinates. World y points
         // up, so the calibrated pose's signed angle gives the cap direction;
         // this transform applies no additional quarter-turn.
+        let leanX = leanLength * cos(azimuth)
+        let leanY = -leanLength * sin(azimuth)
         var lean = SIMD3<Float>(
-            x: leanLength * cos(azimuth),
-            y: -leanLength * sin(azimuth),
+            x: leanX.isFinite ? leanX : 0,
+            y: leanY.isFinite ? leanY : 0,
             z: 0
         )
         let leanLengthSquared = lean.x * lean.x + lean.y * lean.y
-        if leanLengthSquared > 0.999 * 0.999 {
+        if leanLengthSquared.isFinite, leanLengthSquared > 0.999 * 0.999 {
             let factor = 0.999 / sqrt(leanLengthSquared)
             lean.x *= factor
             lean.y *= factor
+        } else if !leanLengthSquared.isFinite {
+            lean = SIMD3<Float>(x: 0, y: 0, z: 1)
         }
-        lean.z = sqrt(max(0, 1 - (lean.x * lean.x + lean.y * lean.y)))
+        let remainingLean = 1 - (lean.x * lean.x + lean.y * lean.y)
+        lean.z = remainingLean.isFinite ? sqrt(max(0, remainingLean)) : 1
         return PencilReflectionSample(
-            tip: SIMD3<Float>(x: Float(centeredX), y: Float(centeredY), z: height),
+            tip: SIMD3<Float>(x: tipX, y: tipY, z: hoverHeight),
             lean: lean,
-            height: height
+            height: hoverHeight
         )
     }
 
@@ -288,7 +324,10 @@ enum PencilReflectionTransform {
     ) -> simd_float4x4 {
         let sx = Float(viewSize.width * millimetersPerPoint)
         let sy = Float(viewSize.height * millimetersPerPoint)
-        guard sx > 0, sy > 0 else { return simd_float4x4() }
+        guard sx.isFinite, sy.isFinite, sx > 0, sy > 0,
+              sample.tip.x.isFinite, sample.tip.y.isFinite, sample.tip.z.isFinite,
+              sample.lean.x.isFinite, sample.lean.y.isFinite, sample.lean.z.isFinite,
+              sample.height.isFinite else { return simd_float4x4() }
         // eyeHeight is a positive distance. The actual eye used by both
         // renderers is at z = -eyeHeight; this sign is easy to lose in the
         // perspective divide, so keep the distance explicit here.
@@ -333,13 +372,17 @@ enum PencilReflectionTransform {
         for clip: SIMD4<Float>,
         viewSize: CGSize
     ) -> CGPoint {
-        guard abs(clip.w) > 0.000001 else { return .zero }
+        guard clip.x.isFinite, clip.y.isFinite, clip.z.isFinite,
+              clip.w.isFinite, abs(clip.w) > 0.000001 else { return .zero }
         let ndcX = CGFloat(clip.x / clip.w)
         let ndcY = CGFloat(clip.y / clip.w)
-        return CGPoint(
+        guard ndcX.isFinite, ndcY.isFinite else { return .zero }
+        let point = CGPoint(
             x: (ndcX * 0.5 + 0.5) * viewSize.width,
             y: (0.5 - ndcY * 0.5) * viewSize.height
         )
+        guard point.x.isFinite, point.y.isFinite else { return .zero }
+        return point
     }
 
     static func hidden(for worldHeight: Float) -> Float {
@@ -665,6 +708,12 @@ final class PencilReflectionView: UIView {
     /// a new reflection session even when the Pencil has not moved; leaving
     /// contact keeps the filter alive for the release fade.
     func update(pose newPose: PencilHoverPoseData, isTouching newIsTouching: Bool) {
+        // Never initialize the smoothing state or Metal renderer with an
+        // invalid sensor sample. The overlay normally supplies sanitized
+        // values; this guard also covers direct UIKit/SwiftUI callers.
+        guard newPose.location.x.isFinite, newPose.location.y.isFinite,
+              newPose.altitude.isFinite, newPose.azimuth.isFinite,
+              newPose.hoverDistance.isFinite, newPose.roll.isFinite else { return }
         if newIsTouching && !isTouching {
             contactTransitionPending = true
         }

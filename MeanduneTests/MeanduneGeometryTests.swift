@@ -365,6 +365,42 @@ final class MeanduneGeometryTests: XCTestCase {
         XCTAssertEqual(first.lean.z, second.lean.z, accuracy: 0.0001)
     }
 
+    func testPencilReflectionSampleSanitizesInvalidHoverGeometry() {
+        let invalidPose = PencilHoverPoseData(
+            location: CGPoint(x: .nan, y: .infinity),
+            altitude: .nan,
+            azimuth: .infinity,
+            hoverDistance: .nan,
+            roll: .infinity
+        )
+        let safePose = invalidPose.sanitizedForRendering
+        XCTAssertTrue(safePose.altitude.isFinite)
+        XCTAssertTrue(safePose.azimuth.isFinite)
+        XCTAssertTrue(safePose.hoverDistance.isFinite)
+        XCTAssertTrue(safePose.roll.isFinite)
+
+        let viewSize = CGSize(width: 400, height: 800)
+        let sample = PencilReflectionTransform.sample(
+            for: invalidPose,
+            viewSize: viewSize,
+            nativeScale: 2,
+            pixelSize: CGSize(width: 800, height: 1600)
+        )
+        XCTAssertTrue(sample.tip.x.isFinite)
+        XCTAssertTrue(sample.tip.y.isFinite)
+        XCTAssertTrue(sample.tip.z.isFinite)
+        XCTAssertTrue(sample.lean.x.isFinite)
+        XCTAssertTrue(sample.lean.y.isFinite)
+        XCTAssertTrue(sample.lean.z.isFinite)
+        XCTAssertEqual(sample.height, 0, accuracy: 0.0001)
+
+        let invalidClip = SIMD4<Float>(x: .nan, y: 0, z: 0, w: 1)
+        XCTAssertEqual(
+            PencilReflectionTransform.screenPoint(for: invalidClip, viewSize: viewSize),
+            .zero
+        )
+    }
+
     func testPencilReflectionFlatSideStaysUp() {
         let axes = [
             SIMD3<Float>(x: 0.4, y: -0.2, z: 0.8),
