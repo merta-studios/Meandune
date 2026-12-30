@@ -472,7 +472,12 @@ private struct PencilReflectionShadow: View {
             .frame(width: safeLength, height: safeThickness)
             .rotationEffect(safeAngle)
             .offset(safeOffset)
-            .blur(radius: safeBlur)
+            .shadow(
+                color: Color.black.opacity(safeOpacity * 0.65),
+                radius: safeBlur,
+                x: 0,
+                y: 0
+            )
     }
 
     var body: some View {
@@ -579,29 +584,10 @@ private struct PencilReflectionShadow: View {
         )
         let radians = atan2(Double(axis.y), Double(axis.x))
         let angle = Angle(radians: radians.isFinite ? radians : 0)
-        let ambientXValue = center.x / viewSize.width
-        let ambientYValue = center.y / viewSize.height
-        let ambientX = ambientXValue.isFinite ? min(max(ambientXValue, 0), 1) : 0.5
-        let ambientY = ambientYValue.isFinite ? min(max(ambientYValue, 0), 1) : 0.5
-        let calculatedGradientRadius = max(viewSize.width, viewSize.height) * 0.55
-        let gradientRadius = calculatedGradientRadius.isFinite && calculatedGradientRadius > 0
-            ? calculatedGradientRadius
-            : 1
         return AnyView(
             ZStack(alignment: .center) {
-                // A broad, very subtle ambient/rim wash follows the pencil;
-                // it is not a fixed screen-space lighting overlay.
-                RadialGradient(
-                    gradient: Gradient(colors: [
-                        Color.white.opacity(0.10),
-                        Color.white.opacity(0.025),
-                        Color.clear
-                    ]),
-                    center: UnitPoint(x: ambientX, y: ambientY),
-                    startRadius: 0,
-                    endRadius: gradientRadius
-                )
-                .frame(width: viewSize.width, height: viewSize.height)
+                // Native shadows avoid the SwiftUI blur/radial-gradient path
+                // that can fail while a Pencil hover is being laid out.
                 // Layered soft ambient/drop shadows, from broad to precise.
                 layer(
                     length: length + 30,
@@ -633,7 +619,12 @@ private struct PencilReflectionShadow: View {
                     .frame(width: 12 + 5 * height, height: 7 + 3 * height)
                     .rotationEffect(angle)
                     .offset(contactOffset)
-                    .blur(radius: 1.5)
+                    .shadow(
+                        color: Color.black.opacity(0.12),
+                        radius: 2,
+                        x: 0,
+                        y: 1
+                    )
             }
             .frame(width: viewSize.width, height: viewSize.height)
             .allowsHitTesting(false)
@@ -656,6 +647,12 @@ struct PencilHoverOverlay: View {
 
     var body: some View {
         GeometryReader { proxy in
+            let overlaySize = proxy.size
+            let hasValidOverlaySize = overlaySize.width.isFinite
+                && overlaySize.height.isFinite
+                && overlaySize.width > 0
+                && overlaySize.height > 0
+            let safeOverlaySize = hasValidOverlaySize ? overlaySize : .zero
             let windowFrame = contentState.frameInWindow == .zero
                 ? proxy.frame(in: .global)
                 : contentState.frameInWindow
@@ -675,19 +672,22 @@ struct PencilHoverOverlay: View {
                 ).sanitizedForRendering
             }
             ZStack {
-                if let pose, pose.location.x.isFinite, pose.location.y.isFinite {
-                    PencilReflectionShadow(pose: pose, viewSize: proxy.size)
+                if hasValidOverlaySize,
+                   let pose, pose.location.x.isFinite, pose.location.y.isFinite {
+                    PencilReflectionShadow(pose: pose, viewSize: overlaySize)
                     // Hover and contact poses share the same azimuth convention.
                     // Do not transform the angle again: the release fade must
-                    // retain exactly the same orientation.
+                    // retain exactly the same orientation. Use the concrete
+                    // GeometryReader size: an infinite child frame inside this
+                    // reader can feed an invalid size back into the layout.
                     PencilReflectionRepresentable(
                         pose: pose,
                         isTouching: state.isTouching
                     )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(width: safeOverlaySize.width, height: safeOverlaySize.height)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(width: safeOverlaySize.width, height: safeOverlaySize.height)
             .clipped()
             .opacity(state.visibility)
             .animation(.linear(duration: state.fadeDuration), value: state.visibility)

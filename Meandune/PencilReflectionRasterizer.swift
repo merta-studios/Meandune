@@ -147,6 +147,8 @@ final class PencilReflectionRasterizer {
                       let c = vertices[Int(mesh.indices[start + 2])] else {
                     continue
                 }
+                guard a.worldHeight.isFinite, b.worldHeight.isFinite,
+                      c.worldHeight.isFinite else { continue }
                 triangles.append(Triangle(
                     a: a,
                     b: b,
@@ -200,12 +202,30 @@ final class PencilReflectionRasterizer {
         let a = triangle.a
         let b = triangle.b
         let c = triangle.c
+        func finiteVertex(_ vertex: Vertex) -> Bool {
+            vertex.point.x.isFinite && vertex.point.y.isFinite
+                && vertex.inverseW.isFinite
+                && vertex.color.x.isFinite && vertex.color.y.isFinite
+                && vertex.color.z.isFinite && vertex.worldHeight.isFinite
+        }
+        guard finiteVertex(a), finiteVertex(b), finiteVertex(c) else { return }
         let area = edge(a.point, b.point, c.point)
-        guard abs(area) > 0.0001 else { return }
-        let minX = max(0, Int(floor(min(a.point.x, min(b.point.x, c.point.x)))))
-        let maxX = min(width - 1, Int(ceil(max(a.point.x, max(b.point.x, c.point.x)))))
-        let minY = max(0, Int(floor(min(a.point.y, min(b.point.y, c.point.y)))))
-        let maxY = min(height - 1, Int(ceil(max(a.point.y, max(b.point.y, c.point.y)))))
+        guard area.isFinite, abs(area) > 0.0001 else { return }
+        // Never convert an unbounded floating-point coordinate to Int. The
+        // rasterizer only needs bounds in the destination image; clamping here
+        // also prevents huge offscreen triangles from causing a trap.
+        let minXValue = min(a.point.x, min(b.point.x, c.point.x))
+        let maxXValue = max(a.point.x, max(b.point.x, c.point.x))
+        let minYValue = min(a.point.y, min(b.point.y, c.point.y))
+        let maxYValue = max(a.point.y, max(b.point.y, c.point.y))
+        let safeMinX = min(max(minXValue, -1), Float(width))
+        let safeMaxX = min(max(maxXValue, -1), Float(width))
+        let safeMinY = min(max(minYValue, -1), Float(height))
+        let safeMaxY = min(max(maxYValue, -1), Float(height))
+        let minX = max(0, Int(floor(safeMinX)))
+        let maxX = min(width - 1, Int(ceil(safeMaxX)))
+        let minY = max(0, Int(floor(safeMinY)))
+        let maxY = min(height - 1, Int(ceil(safeMaxY)))
         guard minX <= maxX, minY <= maxY else { return }
 
         for y in minY...maxY {
