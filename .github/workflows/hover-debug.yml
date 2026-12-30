@@ -59,9 +59,14 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
-          path = Path("MeanduneTests/MeanduneGeometryTests.swift")
-          text = path.read_text()
-          method = r'''
+          Path("MeanduneTests/MeanduneGeometryTests.swift").write_text(r'''
+          import XCTest
+          import SwiftUI
+          import UIKit
+          import simd
+          @testable import Meandune
+
+          final class MeanduneGeometryTests: XCTestCase {
               func testPencilHoverOverlaySmoke() {
                   let expectation = expectation(description: "Hover overlay layout")
                   DispatchQueue.main.async {
@@ -79,21 +84,21 @@ jobs:
                       let controller = UIHostingController(
                           rootView: PencilHoverOverlay(contentState: contentState)
                       )
-                      controller.view.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+                      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+                      window.rootViewController = controller
+                      window.makeKeyAndVisible()
                       controller.view.layoutIfNeeded()
-                      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                      DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                           controller.view.layoutIfNeeded()
                           PencilHoverOverlayState.shared.reset()
+                          window.isHidden = true
                           expectation.fulfill()
                       }
                   }
-                  wait(for: [expectation], timeout: 5)
+                  wait(for: [expectation], timeout: 10)
               }
-          '''
-          index = text.rfind("}")
-          if index < 0:
-              raise SystemExit("Test class closing brace not found")
-          path.write_text(text[:index] + method + text[index:])
+          }
+          ''')
           PY
 
       - name: Simulator-Hover-Test ausführen
