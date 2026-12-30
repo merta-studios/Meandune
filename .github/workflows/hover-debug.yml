@@ -4,7 +4,6 @@ on:
   push:
     tags:
       - "hover-debug-*"
-  workflow_dispatch:
 
 jobs:
   hover-smoke:
@@ -28,23 +27,23 @@ jobs:
           xcodebuild -list -project Meandune.xcodeproj
           device_json="$(xcrun simctl list devices available --json)"
           device_id="$(DEVICE_JSON="$device_json" python3 - <<'PY'
-import json, os
-root = json.loads(os.environ["DEVICE_JSON"])
-devices = []
-for runtime in root.get("devices", {}).values():
-    for device in runtime:
-        if device.get("isAvailable") and device.get("name", "").startswith("iPad"):
-            devices.append(device)
-if not devices:
-    for runtime in root.get("devices", {}).values():
-        for device in runtime:
-            if device.get("isAvailable") and device.get("name", "").startswith("iPhone"):
-                devices.append(device)
-if not devices:
-    raise SystemExit("Kein verfügbarer iOS-Simulator gefunden.")
-print(devices[-1]["udid"])
-PY
-)"
+          import json, os
+          root = json.loads(os.environ["DEVICE_JSON"])
+          devices = []
+          for runtime in root.get("devices", {}).values():
+              for device in runtime:
+                  if device.get("isAvailable") and device.get("name", "").startswith("iPad"):
+                      devices.append(device)
+          if not devices:
+              for runtime in root.get("devices", {}).values():
+                  for device in runtime:
+                      if device.get("isAvailable") and device.get("name", "").startswith("iPhone"):
+                          devices.append(device)
+          if not devices:
+              raise SystemExit("Kein verfügbarer iOS-Simulator gefunden.")
+          print(devices[-1]["udid"])
+          PY
+          )"
           echo "Simulator: $device_id"
           echo "DEVICE_ID=$device_id" >> "$GITHUB_ENV"
 
@@ -53,42 +52,43 @@ PY
         run: |
           set -euo pipefail
           python3 - <<'PY'
-from pathlib import Path
-path = Path("MeanduneTests/MeanduneGeometryTests.swift")
-text = path.read_text()
-method = r'''
-    func testPencilHoverOverlaySmoke() {
-        let expectation = expectation(description: "Hover overlay layout")
-        DispatchQueue.main.async {
-            let contentState = ContentAreaState()
-            contentState.frameInWindow = CGRect(x: 0, y: 0, width: 400, height: 800)
-            let pose = PencilHoverPoseData(
-                location: CGPoint(x: 200, y: 400),
-                altitude: .pi / 3,
-                azimuth: 0.4,
-                hoverDistance: 0.5,
-                roll: 0
-            )
-            PencilHoverOverlayState.shared.reset()
-            PencilHoverOverlayState.shared.show(pose)
-            let controller = UIHostingController(
-                rootView: PencilHoverOverlay(contentState: contentState)
-            )
-            controller.view.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
-            controller.view.layoutIfNeeded()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                controller.view.layoutIfNeeded()
-                PencilHoverOverlayState.shared.reset()
-                expectation.fulfill()
-            }
-        }
-        wait(for: [expectation], timeout: 5)
-    }
-'''
-        index = text.rfind("}")
-        if index < 0:
-            raise SystemExit("Test class closing brace not found")
-        path.write_text(text[:index] + method + text[index:])
+          from pathlib import Path
+          path = Path("MeanduneTests/MeanduneGeometryTests.swift")
+          text = path.read_text()
+          method = r'''
+              func testPencilHoverOverlaySmoke() {
+                  let expectation = expectation(description: "Hover overlay layout")
+                  DispatchQueue.main.async {
+                      let contentState = ContentAreaState()
+                      contentState.frameInWindow = CGRect(x: 0, y: 0, width: 400, height: 800)
+                      let pose = PencilHoverPoseData(
+                          location: CGPoint(x: 200, y: 400),
+                          altitude: .pi / 3,
+                          azimuth: 0.4,
+                          hoverDistance: 0.5,
+                          roll: 0
+                      )
+                      PencilHoverOverlayState.shared.reset()
+                      PencilHoverOverlayState.shared.show(pose)
+                      let controller = UIHostingController(
+                          rootView: PencilHoverOverlay(contentState: contentState)
+                      )
+                      controller.view.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+                      controller.view.layoutIfNeeded()
+                      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                          controller.view.layoutIfNeeded()
+                          PencilHoverOverlayState.shared.reset()
+                          expectation.fulfill()
+                      }
+                  }
+                  wait(for: [expectation], timeout: 5)
+              }
+          '''
+          index = text.rfind("}")
+          if index < 0:
+              raise SystemExit("Test class closing brace not found")
+          path.write_text(text[:index] + method + text[index:])
+          PY
 
       - name: Simulator-Hover-Test ausführen
         shell: bash
