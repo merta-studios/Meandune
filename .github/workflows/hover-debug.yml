@@ -7,7 +7,7 @@ on:
 
 jobs:
   hover-smoke:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - name: Repository auschecken
@@ -50,8 +50,14 @@ jobs:
           print(devices[-1]["udid"])
           PY
           )"
-          echo "Simulator: $device_id"
+          case "$(uname -m)" in
+            arm64) simulator_arch="arm64" ;;
+            x86_64) simulator_arch="x86_64" ;;
+            *) echo "::error::Nicht unterstützte Runner-Architektur: $(uname -m)"; exit 1 ;;
+          esac
+          echo "Simulator: $device_id ($simulator_arch)"
           echo "DEVICE_ID=$device_id" >> "$GITHUB_ENV"
+          echo "SIMULATOR_ARCH=$simulator_arch" >> "$GITHUB_ENV"
 
       - name: Hover-Smoke-Test injizieren
         shell: bash
@@ -122,7 +128,10 @@ jobs:
               if use_project:
                   command += ["-project", "Meandune.xcodeproj", "-scheme", "Meandune"]
               command += [
-                  "-destination", f"platform=iOS Simulator,arch=arm64,id={device_id}",
+                  "-destination", (
+                      f"platform=iOS Simulator,arch={os.environ['SIMULATOR_ARCH']},"
+                      f"id={device_id}"
+                  ),
                   "-derivedDataPath", derived_data,
               ] + extra
               process = subprocess.Popen(
