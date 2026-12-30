@@ -666,6 +666,7 @@ struct ToolbarView: View {
     @State private var dragStartLocalPointerOffset = CGSize.zero
     @State private var dragStartScrollOffset = CGSize.zero
     @State private var dragStartTranslation = CGSize.zero
+    @State private var hasDraggedToolbar = false
     @State private var dragSafetyCircleExpired = false
     @State private var lastDragTranslation = CGSize.zero
     @State private var isDragging = false
@@ -1368,6 +1369,7 @@ struct ToolbarView: View {
                     // The first callback may already have a translation. Use
                     // it as the baseline so the bar does not jump on entry.
                     dragStartTranslation = value.translation
+                    hasDraggedToolbar = false
                     dragSafetyCircleExpired = false
                 }
                 lastDragTranslation = value.translation
@@ -1461,6 +1463,7 @@ struct ToolbarView: View {
                 dragStartLocalPointerOffset = .zero
                 dragStartScrollOffset = .zero
                 dragStartTranslation = .zero
+                hasDraggedToolbar = false
                 dragSafetyCircleExpired = false
                 lastDragTranslation = .zero
                 isDragging = false
