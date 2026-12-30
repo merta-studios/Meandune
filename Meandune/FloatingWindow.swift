@@ -121,6 +121,9 @@ struct FloatingWindowConfiguration {
     let title: String
     let size: CGSize
     let direction: FloatingWindowDirection
+    // The toolbar supplies its current dock so a generous popup opens into
+    // the canvas rather than back toward a left/right screen edge.
+    let dockSide: ToolbarDockSide?
     let content: AnyView?
 
     static let standardWidth: CGFloat = 320
@@ -131,12 +134,14 @@ struct FloatingWindowConfiguration {
         title: String,
         size: CGSize = defaultSize,
         direction: FloatingWindowDirection = .generous,
+        dockSide: ToolbarDockSide? = nil,
         content: AnyView? = nil
     ) {
         self.identifier = identifier ?? title
         self.title = title
         self.size = size
         self.direction = direction
+        self.dockSide = dockSide
         self.content = content
     }
 }
@@ -368,6 +373,7 @@ enum FloatingWindowGeometry {
         )
         let direction = resolvedDirection(
             configuration.direction,
+            dockSide: configuration.dockSide,
             anchor: anchor,
             size: size,
             container: container
@@ -425,26 +431,24 @@ enum FloatingWindowGeometry {
 
     private static func resolvedDirection(
         _ requested: FloatingWindowDirection,
+        dockSide: ToolbarDockSide?,
         anchor: CGRect,
         size: CGSize,
         container: CGSize
     ) -> FloatingWindowDirection {
         guard case .generous = requested else { return requested }
+        // A vertical toolbar has its usable space beside it, not above/below.
+        // Choose the inward horizontal direction; this also gives the tail the
+        // correct left/right orientation through the resulting frame.
+        switch dockSide {
+        case .some(.leading): return .trailing
+        case .some(.trailing): return .leading
+        case .some(.top), .some(.bottom), nil: break
+        }
         let above = anchor.minY - gap - margin
         let below = container.height - anchor.maxY - gap - margin
-        let left = anchor.minX - gap - margin
-        let right = container.width - anchor.maxX - gap - margin
-        // Prefer a vertical opening when it fits, but use the generous horizontal
-        // space beside a left/right docked toolbar instead of forcing top/bottom.
         if below >= size.height || below >= above { return .bottom }
-        if above >= size.height { return .top }
-        if right >= size.width || right >= left { return .trailing }
-        if left >= size.width { return .leading }
-        let vertical = below >= above ? FloatingWindowDirection.bottom : .top
-        let horizontal = right >= left ? FloatingWindowDirection.trailing : .leading
-        let verticalSpace = max(above, below)
-        let horizontalSpace = max(left, right)
-        return horizontalSpace > verticalSpace ? horizontal : vertical
+        return .top
     }
 
     private static func clamp(_ value: CGFloat, lower: CGFloat, upper: CGFloat) -> CGFloat {
@@ -507,58 +511,83 @@ struct FloatingWindowHost: View {
     }
 }
 
-struct LiquidGlassCloseIcon: View {
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        // A custom cross, not an Apple/SF Symbol or the rounded placeholder.
-        Path { path in
-            path.move(to: CGPoint(x: 4, y: 4))
-            path.addLine(to: CGPoint(x: 14, y: 14))
-            path.move(to: CGPoint(x: 14, y: 4))
-            path.addLine(to: CGPoint(x: 4, y: 14))
-        }
-        .stroke(
-            ToolbarColors.icon(for: colorScheme),
-            style: StrokeStyle(lineWidth: 2, lineCap: .round)
-        )
-        .frame(width: 18, height: 18)
-    }
-}
-
 struct LiquidGlassCloseButton: View {
+    private static let buttonSize: CGFloat = 32
+    private static let closeIconSize: CGFloat = 22
+
     @Environment(\.colorScheme) private var colorScheme
+    @StateObject private var interactionTarget = ToolbarInteractionTarget(
+        hapticStyle: .impact,
+        impactIntensity: 0.35,
+        releaseImpactIntensity: 0.15,
+        allowsInsideFloatingWindow: true,
+        cancelsOnMove: false
+    )
 
-    var body: some View {
-        Button {
-            FloatingWindowManager.shared.dismiss()
-        } label: {
-            LiquidGlassCloseIcon()
+    private var closeIcon: some View {
+        ZStack {
+            Image("kreuz")
+                .renderingMode(.template)
+                .resizable()
+                .frame(width: Self.closeIconSize, height: Self.closeIconSize)
+                .foregroundStyle(ToolbarColors.icon(for: colorScheme))
         }
-        .buttonStyle(.plain)
-        .frame(width: 40, height: 40)
+        // The glass style uses the label's ideal size. Establish the full
+        // circle here so the native material and hit area actually grow;
+        // merely offsetting a small button would not satisfy the request.
+        .frame(width: Self.buttonSize, height: Self.buttonSize)
         .contentShape(Circle())
-        .accessibilityLabel("Fenster schließen")
-        .magneticHover(maximumOffset: 4, isEnabled: true)
-        .glassCloseButtonBackground(for: colorScheme)
     }
-}
 
-private extension View {
-    func glassCloseButtonBackground(for colorScheme: ColorScheme?) -> some View {
+    @ViewBuilder
+    private var nativeButton: some View {
         if #available(iOS 26.0, *) {
-            // A single circular shape gets the real interactive Liquid Glass
-            // material on iOS 26, including refraction and touch response.
-            return self.glassEffect(.regular.interactive(), in: Circle())
+            Button {
+                FloatingWindowManager.shared.dismiss()
+            } label: {
+                closeIcon
+            }
+            .labelStyle(.iconOnly)
+            // Let the system own the material, shape and press animation.
+            // Adding glassEffect or a custom clip here creates a second shape.
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .frame(width: Self.buttonSize, height: Self.buttonSize)
         } else {
-            // Keep the same round hit target and own placeholder icon on older
-            // systems; no SF Symbol or Apple-provided icon is substituted.
-            return self.background(
+            Button {
+                FloatingWindowManager.shared.dismiss()
+            } label: {
+                closeIcon
+            }
+            .buttonStyle(.plain)
+            .frame(width: Self.buttonSize, height: Self.buttonSize)
+            .contentShape(Circle())
+            .background(
                 Circle()
                     .fill(colorScheme == .dark
                         ? Color.white.opacity(0.16)
                         : Color.gray.opacity(0.16))
             )
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            nativeButton
+                .accessibilityLabel("Fenster schließen")
+
+            // This transparent probe only supplies input geometry and haptics.
+            // It does not implement a second visual or magnetic animation.
+            ToolbarInteractionProbe(
+                target: interactionTarget,
+                size: CGSize(width: Self.buttonSize, height: Self.buttonSize)
+            )
+            .frame(width: Self.buttonSize, height: Self.buttonSize)
+            .allowsHitTesting(false)
+        }
+        .frame(width: Self.buttonSize, height: Self.buttonSize)
+        .onDisappear {
+            interactionTarget.end()
         }
     }
 }
@@ -623,10 +652,10 @@ struct FloatingWindow: View {
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 Text(configuration.title)
-                    .font(AppTypography.floatingWindowTitleFont(size: 16, emphasized: false))
+                    .font(AppTypography.floatingWindowTitleFont(size: 18, emphasized: false))
                     .foregroundStyle(ToolbarColors.icon(for: colorScheme))
                     .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.horizontal, 52)
+                    .padding(.horizontal, 88)
                     .padding(.top, 18)
                 if let content = configuration.content {
                     content
@@ -641,8 +670,8 @@ struct FloatingWindow: View {
         }
         .overlay(alignment: .topTrailing) {
             LiquidGlassCloseButton()
-                .padding(.top, 10)
-                .padding(.trailing, 10)
+                .padding(.top, 4)
+                .padding(.trailing, 6)
         }
         .scaleEffect(appeared ? 1 : FloatingWindowAnimation.openingScale, anchor: animationAnchor)
         .opacity(appeared ? 1 : 0)

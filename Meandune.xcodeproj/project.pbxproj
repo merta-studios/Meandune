@@ -15,13 +15,13 @@
 		00000000000000000000001A /* FloatingWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000021 /* FloatingWindow.swift */; };
 		00000000000000000000001B /* AppTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000022 /* AppTypography.swift */; };
 		00000000000000000000001C /* PencilHoverOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000023 /* PencilHoverOverlay.swift */; };
-		00000000000000000000003A /* ToolbarDockGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000037 /* ToolbarDockGeometry.swift */; };
-		00000000000000000000003B /* PencilReflectionTip.bin in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000038 /* PencilReflectionTip.bin */; };
-		00000000000000000000003C /* PencilReflectionShaft.bin in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000039 /* PencilReflectionShaft.bin */; };
-		00000000000000000000003E /* PencilReflectionGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000003D /* PencilReflectionGeometry.swift */; };
-		000000000000000000000041 /* PencilReflectionRasterizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000040 /* PencilReflectionRasterizer.swift */; };
 		00000000000000000000002F /* MeanduneGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000025 /* MeanduneGeometryTests.swift */; };
-		000000000000000000000033 /* apple_pencil_pro_albedo.png in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000035 /* apple_pencil_pro_albedo.png */; };
+		000000000000000000000038 /* ToolbarDockGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000037 /* ToolbarDockGeometry.swift */; };
+		000000000000000000000051 /* PencilReflectionTip.bin in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000055 /* PencilReflectionTip.bin */; };
+		000000000000000000000052 /* PencilReflectionShaft.bin in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000056 /* PencilReflectionShaft.bin */; };
+		000000000000000000000053 /* PencilReflectionGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000057 /* PencilReflectionGeometry.swift */; };
+		000000000000000000000054 /* PencilReflectionRasterizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000058 /* PencilReflectionRasterizer.swift */; };
+		000000000000000000000061 /* PencilReflection.metal in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000060 /* PencilReflection.metal */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -35,14 +35,15 @@
 		000000000000000000000021 /* FloatingWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingWindow.swift; sourceTree = "<group>"; };
 		000000000000000000000022 /* AppTypography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTypography.swift; sourceTree = "<group>"; };
 		000000000000000000000023 /* PencilHoverOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilHoverOverlay.swift; sourceTree = "<group>"; };
-		000000000000000000000037 /* ToolbarDockGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolbarDockGeometry.swift; sourceTree = "<group>"; };
-		000000000000000000000038 /* PencilReflectionTip.bin */ = {isa = PBXFileReference; lastKnownFileType = file; path = PencilReflectionTip.bin; sourceTree = "<group>"; };
-		000000000000000000000039 /* PencilReflectionShaft.bin */ = {isa = PBXFileReference; lastKnownFileType = file; path = PencilReflectionShaft.bin; sourceTree = "<group>"; };
-		000000000000000000000003D /* PencilReflectionGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilReflectionGeometry.swift; sourceTree = "<group>"; };
-		000000000000000000000040 /* PencilReflectionRasterizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilReflectionRasterizer.swift; sourceTree = "<group>"; };
 		000000000000000000000025 /* MeanduneGeometryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeanduneGeometryTests.swift; sourceTree = "<group>"; };
-		000000000000000000000035 /* apple_pencil_pro_albedo.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = apple_pencil_pro_albedo.png; sourceTree = "<group>"; };
+		000000000000000000000037 /* ToolbarDockGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolbarDockGeometry.swift; sourceTree = "<group>"; };
 		000000000000000000000028 /* MeanduneTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MeanduneTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000055 /* PencilReflectionTip.bin */ = {isa = PBXFileReference; lastKnownFileType = file; path = PencilReflectionTip.bin; sourceTree = "<group>"; };
+		000000000000000000000056 /* PencilReflectionShaft.bin */ = {isa = PBXFileReference; lastKnownFileType = file; path = PencilReflectionShaft.bin; sourceTree = "<group>"; };
+		000000000000000000000057 /* PencilReflectionGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilReflectionGeometry.swift; sourceTree = "<group>"; };
+		000000000000000000000058 /* PencilReflectionRasterizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilReflectionRasterizer.swift; sourceTree = "<group>"; };
+		000000000000000000000059 /* Apple_Pencil_Pro.original.fbx */ = {isa = PBXFileReference; lastKnownFileType = file; path = Apple_Pencil_Pro.original.fbx; sourceTree = "<group>"; };
+		000000000000000000000060 /* PencilReflection.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = PencilReflection.metal; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -96,13 +97,14 @@
 				000000000000000000000005 /* MeanduneApp.swift */,
 				000000000000000000000006 /* ContentView.swift */,
 				000000000000000000000018 /* ToolbarView.swift */,
-				000000000000000000000037 /* ToolbarDockGeometry.swift */,
 				000000000000000000000020 /* MagneticHover.swift */,
 				000000000000000000000021 /* FloatingWindow.swift */,
 				000000000000000000000022 /* AppTypography.swift */,
 				000000000000000000000023 /* PencilHoverOverlay.swift */,
-				000000000000000000000003D /* PencilReflectionGeometry.swift */,
-				000000000000000000000040 /* PencilReflectionRasterizer.swift */,
+				000000000000000000000057 /* PencilReflectionGeometry.swift */,
+				000000000000000000000058 /* PencilReflectionRasterizer.swift */,
+				000000000000000000000060 /* PencilReflection.metal */,
+				000000000000000000000037 /* ToolbarDockGeometry.swift */,
 				000000000000000000000036 /* PencilPro */,
 				000000000000000000000017 /* Assets.xcassets */,
 				000000000000000000000007 /* Info.plist */,
@@ -113,9 +115,9 @@
 		000000000000000000000036 /* PencilPro */ = {
 			isa = PBXGroup;
 			children = (
-				000000000000000000000035 /* apple_pencil_pro_albedo.png */,
-				000000000000000000000038 /* PencilReflectionTip.bin */,
-				000000000000000000000039 /* PencilReflectionShaft.bin */,
+				000000000000000000000055 /* PencilReflectionTip.bin */,
+				000000000000000000000056 /* PencilReflectionShaft.bin */,
+				000000000000000000000059 /* Apple_Pencil_Pro.original.fbx */,
 			);
 			path = PencilPro;
 			sourceTree = "<group>";
@@ -219,9 +221,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				000000000000000000000016 /* Assets.xcassets in Resources */,
-				000000000000000000000033 /* apple_pencil_pro_albedo.png in Resources */,
-				00000000000000000000003B /* PencilReflectionTip.bin in Resources */,
-				00000000000000000000003C /* PencilReflectionShaft.bin in Resources */,
+				000000000000000000000051 /* PencilReflectionTip.bin in Resources */,
+				000000000000000000000052 /* PencilReflectionShaft.bin in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -242,13 +243,14 @@
 				000000000000000000000009 /* MeanduneApp.swift in Sources */,
 				00000000000000000000000A /* ContentView.swift in Sources */,
 				000000000000000000000015 /* ToolbarView.swift in Sources */,
-				00000000000000000000003A /* ToolbarDockGeometry.swift in Sources */,
 				000000000000000000000019 /* MagneticHover.swift in Sources */,
 				00000000000000000000001A /* FloatingWindow.swift in Sources */,
 				00000000000000000000001B /* AppTypography.swift in Sources */,
 				00000000000000000000001C /* PencilHoverOverlay.swift in Sources */,
-				00000000000000000000003E /* PencilReflectionGeometry.swift in Sources */,
-				000000000000000000000041 /* PencilReflectionRasterizer.swift in Sources */,
+				000000000000000000000053 /* PencilReflectionGeometry.swift in Sources */,
+				000000000000000000000054 /* PencilReflectionRasterizer.swift in Sources */,
+				000000000000000000000061 /* PencilReflection.metal in Sources */,
+				000000000000000000000038 /* ToolbarDockGeometry.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -310,7 +312,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 11;
+				CURRENT_PROJECT_VERSION = 19;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -319,7 +321,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.0.11;
+				MARKETING_VERSION = 0.0.0.19;
 				PRODUCT_BUNDLE_IDENTIFIER = com.merta-studios.Meandune;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = NO;
@@ -331,7 +333,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 11;
+				CURRENT_PROJECT_VERSION = 19;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -340,7 +342,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.0.11;
+				MARKETING_VERSION = 0.0.0.19;
 				PRODUCT_BUNDLE_IDENTIFIER = com.merta-studios.Meandune;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = NO;

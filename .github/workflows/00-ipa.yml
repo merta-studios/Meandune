@@ -19,10 +19,10 @@ permissions:
 jobs:
   build-ipa:
     name: Ad-hoc-signierte Beta-IPA für Sideloadly
-    # Xcode 26 is available on the Intel pool. The arm64 pool currently
-    # reports capacity constraints and leaves IPA jobs queued before startup.
+    # Use an available Intel image with the Xcode 26 toolchain. The macOS 26
+    # image is currently capacity-constrained for this workflow.
     runs-on: macos-15-intel
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       APPLE_BUNDLE_ID: ${{ vars.APPLE_BUNDLE_ID || 'com.merta-studios.Meandune' }}
     steps:
@@ -40,6 +40,21 @@ jobs:
           fi
           sudo xcode-select --switch "$xcode_app"
           xcodebuild -version
+          xcodebuild -downloadComponent MetalToolchain
+          xcrun --kill-cache || true
+          metal_ready=false
+          for _ in {1..6}; do
+            if xcrun -sdk iphoneos metal --version; then
+              metal_ready=true
+              break
+            fi
+            xcrun --kill-cache || true
+            sleep 10
+          done
+          if [[ "$metal_ready" != true ]]; then
+            xcodebuild -showComponent MetalToolchain
+            exit 1
+          fi
 
       - name: 🌟 Beta-Version für diese IPA festlegen
         shell: bash
@@ -64,6 +79,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          archive_log="$RUNNER_TEMP/xcodebuild-archive.log"
+          set +e
           xcodebuild archive \
             -project Meandune.xcodeproj \
             -scheme Meandune \
@@ -77,7 +94,24 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
             PROVISIONING_PROFILE_SPECIFIER="" \
-            PRODUCT_BUNDLE_IDENTIFIER="$APPLE_BUNDLE_ID"
+            PRODUCT_BUNDLE_IDENTIFIER="$APPLE_BUNDLE_ID" \
+            > "$archive_log" 2>&1
+          archive_status=$?
+          set -e
+          if (( archive_status != 0 )); then
+            echo "::error::xcodebuild archive exited with status $archive_status"
+            grep -E 'error:|warning:|type checker|too complex|Expression was|Segmentation fault|signal' \
+              "$archive_log" | head -80 > "$RUNNER_TEMP/archive-errors.log" || true
+            if [[ ! -s "$RUNNER_TEMP/archive-errors.log" ]]; then
+              tail -80 "$archive_log" > "$RUNNER_TEMP/archive-errors.log"
+            fi
+            while IFS= read -r line; do
+              [[ -n "$line" ]] && echo "::error::$line"
+            done < "$RUNNER_TEMP/archive-errors.log"
+            tail -40 "$archive_log"
+            exit "$archive_status"
+          fi
+          tail -20 "$archive_log"
 
       - name: Ad-hoc signieren und IPA für Sideloadly packen
         shell: bash
@@ -196,6 +230,9 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$VERIFY_DIR/Payload/Meandune.app"
 
       - name: 🌟 Sideloadly-IPA als Artifact hochladen
+        # Validation tags may build and verify the IPA, but must not publish
+        # an artifact or create a release.
+        if: startsWith(github.ref, 'refs/tags/v0.0.0.')
         uses: actions/upload-artifact@v4
         with:
           name: Meandune-Sideloadly-Beta-${{ env.IPA_VERSION }}
@@ -204,7 +241,7 @@ jobs:
           retention-days: 30
 
       - name: Versionierten Release mit Sideloadly-IPA anlegen
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/v0.0.0.')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

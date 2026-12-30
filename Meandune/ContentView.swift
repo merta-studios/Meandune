@@ -5,8 +5,23 @@ import UIKit
 // place makes the content area below it the single source of truth for every
 // floating control and overlay.
 enum AppTopBarLayout {
+    // The top bar grows downward beneath the iPadOS status bar. The existing
+    // concave lower contour remains unchanged and controls stay side by side.
     static let height: CGFloat = 48
     static let bottomCornerRadius: CGFloat = 20
+    /// The straight lower border between the two rounded corners. Docking
+    /// measurements use this line rather than the corners' lowest points.
+    static let dockingLineOffset: CGFloat = height - bottomCornerRadius
+
+    static func visibleContentHeight(
+        for windowHeight: CGFloat,
+        systemInsets: UIEdgeInsets
+    ) -> CGFloat {
+        max(
+            0,
+            windowHeight - systemInsets.top - dockingLineOffset - systemInsets.bottom
+        )
+    }
 
     static func contentHeight(
         for windowHeight: CGFloat,
@@ -19,129 +34,137 @@ enum AppTopBarLayout {
     }
 }
 
-/// One concave corner, oriented from its lower side endpoint to its higher
-/// inner endpoint. The side tangent is vertical and the inner tangent is
-/// horizontal. The controls stay inside the frame, so the curve does too.
-struct AppTopBarCorner {
-    let side: CGPoint
-    let inner: CGPoint
-    let control1: CGPoint
-    let control2: CGPoint
-}
-
-struct AppTopBarCornerGeometry {
-    let right: AppTopBarCorner
-    let left: AppTopBarCorner
-
-    init(rect: CGRect, cornerRadius: CGFloat) {
-        let radius = min(cornerRadius, min(rect.width / 2, rect.height / 2))
-        let middleY = rect.maxY - radius
-        let handle = radius * 0.55
-
-        let rightSide = CGPoint(x: rect.maxX, y: rect.maxY)
-        let rightInner = CGPoint(x: rect.maxX - radius, y: middleY)
-        let leftSide = CGPoint(x: rect.minX, y: rect.maxY)
-        let leftInner = CGPoint(x: rect.minX + radius, y: middleY)
-
-        right = AppTopBarCorner(
-            side: rightSide,
-            inner: rightInner,
-            control1: CGPoint(x: rect.maxX, y: rect.maxY - handle),
-            control2: CGPoint(x: rightInner.x + handle, y: middleY)
-        )
-        left = AppTopBarCorner(
-            side: leftSide,
-            inner: leftInner,
-            control1: CGPoint(x: rect.minX, y: rect.maxY - handle),
-            control2: CGPoint(x: leftInner.x - handle, y: middleY)
-        )
-    }
-}
-
 struct AppTopBarShape: Shape {
     let cornerRadius: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        let radius = min(cornerRadius, min(rect.width / 2, rect.height / 2))
+        let radius = min(cornerRadius, min(rect.width / 2, rect.height))
         guard radius > 0 else { return Path(rect) }
-        let corners = AppTopBarCornerGeometry(rect: rect, cornerRadius: radius)
+        let bottom = rect.maxY
+        let innerY = bottom - radius
+        let k = 0.5522847498
+
+        // Closed fill only. Its lower contour runs from the right side endpoint
+        // up to the higher inner edge and back down to the left side endpoint.
+        // The open border below uses the reverse, left-to-right segments.
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: corners.right.side)
+        path.addLine(to: CGPoint(x: rect.maxX, y: bottom))
         path.addCurve(
-            to: corners.right.inner,
-            control1: corners.right.control1,
-            control2: corners.right.control2
+            to: CGPoint(x: rect.maxX - radius, y: innerY),
+            control1: CGPoint(x: rect.maxX, y: bottom - radius * k),
+            control2: CGPoint(x: rect.maxX - radius + radius * k, y: innerY)
         )
-        path.addLine(to: corners.left.inner)
-        // Reverse the left corner so the closed fill keeps its direction.
+        path.addLine(to: CGPoint(x: rect.minX + radius, y: innerY))
         path.addCurve(
-            to: corners.left.side,
-            control1: corners.left.control2,
-            control2: corners.left.control1
+            to: CGPoint(x: rect.minX, y: bottom),
+            control1: CGPoint(x: rect.minX + radius - radius * k, y: innerY),
+            control2: CGPoint(x: rect.minX, y: bottom - radius * k)
         )
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
         path.closeSubpath()
         return path
     }
 }
 
-/// Only the lower concave outline is stroked. In particular, there is no top
-/// edge or vertical side border hidden in a complete shape stroke.
-struct AppTopBarBottomOutlineShape: Shape {
+/// Only the lower edge and its two inverted corners are stroked. There is no
+/// closed rectangle stroke, so no gray rim appears on top, left or right.
+struct AppTopBarBorderShape: Shape {
     let cornerRadius: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        let radius = min(cornerRadius, min(rect.width / 2, rect.height / 2))
-        guard radius > 0 else {
-            var line = Path()
-            line.move(to: CGPoint(x: rect.minX, y: rect.maxY))
-            line.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-            return line
-        }
-        let corners = AppTopBarCornerGeometry(rect: rect, cornerRadius: radius)
+        let radius = min(cornerRadius, min(rect.width / 2, rect.height))
+        guard radius > 0 else { return Path() }
+        let bottom = rect.maxY
+        let innerY = bottom - radius
+        let k = 0.5522847498
         var path = Path()
-        // Stroke only the open lower contour, from the lower left side to the
-        // lower right side. The middle line and both cubic joins are tangent-
-        // continuous; no top or vertical side edge is part of this path.
-        path.move(to: corners.left.side)
+        path.move(to: CGPoint(x: rect.minX, y: bottom))
         path.addCurve(
-            to: corners.left.inner,
-            control1: corners.left.control1,
-            control2: corners.left.control2
+            to: CGPoint(x: rect.minX + radius, y: innerY),
+            control1: CGPoint(x: rect.minX, y: bottom - radius * k),
+            control2: CGPoint(x: rect.minX + radius - radius * k, y: innerY)
         )
-        path.addLine(to: corners.right.inner)
+        path.addLine(to: CGPoint(x: rect.maxX - radius, y: innerY))
         path.addCurve(
-            to: corners.right.side,
-            control1: corners.right.control2,
-            control2: corners.right.control1
+            to: CGPoint(x: rect.maxX, y: bottom),
+            control1: CGPoint(x: rect.maxX - radius + radius * k, y: innerY),
+            control2: CGPoint(x: rect.maxX, y: bottom - radius * k)
         )
+        // Deliberately do not closeSubpath: the side/top rims stay unstroked.
         return path
     }
 }
 
 struct AppTopBar: View {
     @Environment(\.colorScheme) private var colorScheme
+    let systemInsets: UIEdgeInsets
+
+    init(systemInsets: UIEdgeInsets = .zero) {
+        self.systemInsets = systemInsets
+    }
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .topLeading) {
             AppTopBarShape(cornerRadius: AppTopBarLayout.bottomCornerRadius)
                 .fill(ToolbarColors.background(for: colorScheme))
-            AppTopBarBottomOutlineShape(cornerRadius: AppTopBarLayout.bottomCornerRadius)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            AppTopBarBorderShape(cornerRadius: AppTopBarLayout.bottomCornerRadius)
                 .stroke(ToolbarColors.border(for: colorScheme), lineWidth: 1.25)
-                .padding(ToolbarLayout.borderInset)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
+            HStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    TopBarButton(label: "Zurück", assetName: "zurueck")
+                    TopBarButton(label: "Seitenleiste", assetName: "seitenleiste")
+                    TopBarButton(label: "Seite hinzufügen", assetName: "seite-hinzufuegen")
+                    TopBarButton(label: "Teilen", assetName: "teilen")
+                }
+                Spacer(minLength: 0)
+                // This group is listed from the right edge outwards in the
+                // requested order, hence its reversed visual left-to-right order.
+                HStack(spacing: 8) {
+                    TopBarButton(label: "Nur lesen", assetName: "nur-lesen")
+                    TopBarButton(label: "Suchen", assetName: "suchen")
+                    TopBarButton(label: "KI Assistent", assetName: "ai-assistent")
+                    TopBarButton(label: "Mehr", assetName: "mehr")
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 12)
+            .padding(.top, systemInsets.top + 4)
         }
-        .shadow(
-            color: colorScheme == .dark
-                ? Color.black.opacity(0.28)
-                : Color.black.opacity(0.06),
-            radius: 7,
-            x: 0,
-            y: 3
+    }
+}
+
+struct TopBarButton: View {
+    let label: String
+    let assetName: String
+
+    @State private var hovered = false
+    @State private var pressed = false
+
+    var body: some View {
+        ToolbarButton(
+            content: ToolbarAssetImage(name: assetName),
+            accessibilityLabel: label,
+            isSelected: false,
+            isSelectionHighlighted: false,
+            isInteractionHighlighted: pressed,
+            isHovered: hovered,
+            selectionStyle: .history,
+            onHoverChanged: { hovering in
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.75)) {
+                    hovered = hovering
+                }
+            },
+            onPressedChanged: { isPressed in
+                pressed = isPressed
+            },
+            action: {}
         )
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
@@ -290,17 +313,28 @@ final class ContentAreaState: ObservableObject {
 
 struct ContentArea: View {
     @ObservedObject var state: ContentAreaState
+    let toolbarInsets: UIEdgeInsets
+
+    init(state: ContentAreaState, toolbarInsets: UIEdgeInsets = .zero) {
+        self.state = state
+        self.toolbarInsets = toolbarInsets
+    }
 
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                // The content layer owns only the background and the frame
-                // observer. Toolbar, mini windows and the Pencil overlay are
-                // registered once, on the full-window layer in ContentView.
-                Color(.systemGroupedBackground)
+                Color.clear
+                    .allowsHitTesting(false)
+                ToolbarView(systemInsets: toolbarInsets)
+                    .zIndex(2000)
+                FloatingWindowHost(contentState: state)
+                    .zIndex(3000)
+                PencilHoverOverlay(contentState: state)
+                    .zIndex(4000)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
+            // The host is full-window now. Clipping is left to the root window,
+            // so floating controls can pass above a sidebar or the top bar.
             .background(
                 ContentFrameObserver { frame in
                     if state.frameInWindow != frame {
@@ -332,49 +366,40 @@ struct ContentView: View {
         GeometryReader { root in
             let size = root.size
             let insets = systemInsets
-            let contentHeight = AppTopBarLayout.contentHeight(
-                for: size.height,
-                systemInsets: insets
+            let contentTop = insets.top + AppTopBarLayout.dockingLineOffset
+            // The floating host uses the full window. The top inset preserves
+            // the existing content-area docking geometry while allowing the
+            // toolbar and Pencil overlay to travel over other app layers.
+            let toolbarInsets = UIEdgeInsets(
+                top: contentTop,
+                left: insets.left,
+                bottom: insets.bottom,
+                right: insets.right
             )
 
             ZStack(alignment: .topLeading) {
-                VStack(spacing: 0) {
-                    Color.clear.frame(width: size.width, height: insets.top)
-                    AppTopBar()
-                        .frame(width: size.width, height: AppTopBarLayout.height)
-                    Color(.systemGroupedBackground)
-                        .frame(width: size.width, height: contentHeight)
-                    Color.clear.frame(width: size.width, height: insets.bottom)
-                }
-                .frame(width: size.width, height: size.height)
-                .zIndex(1000)
-
-                // The toolbar uses the complete window as its drag container,
-                // so it can pass above the top bar instead of being clipped to
-                // the content area below it.
-                ToolbarView()
+                // One continuous canvas background covers the safe area too.
+                // There is deliberately no separate bottom safe-area color or
+                // bar layer that could read as a gray/white strip over the app.
+                Color(.systemGroupedBackground)
                     .frame(width: size.width, height: size.height)
+                    .allowsHitTesting(false)
+                    .zIndex(0)
+                AppTopBar(systemInsets: insets)
+                    .frame(
+                        width: size.width,
+                        height: insets.top + AppTopBarLayout.height
+                    )
                     .zIndex(2000)
-
-                FloatingWindowHost(contentState: contentState)
+                ContentArea(state: contentState, toolbarInsets: toolbarInsets)
                     .frame(width: size.width, height: size.height)
                     .zIndex(3000)
-                PencilHoverOverlay(contentState: contentState)
-                    .frame(width: size.width, height: size.height)
-                    .zIndex(4000)
             }
             .frame(width: size.width, height: size.height)
             .background(
-                ZStack {
-                    SafeAreaInsetsObserver { insets in
-                        if contentState.systemInsets != Optional(insets) {
-                            contentState.systemInsets = insets
-                        }
-                    }
-                    ContentFrameObserver { frame in
-                        if contentState.frameInWindow != frame {
-                            contentState.frameInWindow = frame
-                        }
+                SafeAreaInsetsObserver { insets in
+                    if contentState.systemInsets != Optional(insets) {
+                        contentState.systemInsets = insets
                     }
                 }
                 .allowsHitTesting(false)

@@ -34,9 +34,19 @@ final class MeanduneSceneDelegate: UIResponder, UIWindowSceneDelegate {
         options connectionOptions: UIScene.ConnectionOptions
     ) {
         guard let windowScene = scene as? UIWindowScene else { return }
-        let window = SingleInputWindow(windowScene: windowScene)
-        window.isMultipleTouchEnabled = false
-        window.rootViewController = UIHostingController(rootView: ContentView())
+        let window = MultiTouchWindow(windowScene: windowScene)
+        // UIView's multi-touch default is false. Enable both ends of the
+        // hierarchy; MultiTouchWindow also refreshes newly created subviews.
+        window.isMultipleTouchEnabled = true
+        window.isExclusiveTouch = false
+        window.backgroundColor = .clear
+        window.isOpaque = false
+        let hostingController = UIHostingController(rootView: ContentView())
+        hostingController.view.isMultipleTouchEnabled = true
+        hostingController.view.isExclusiveTouch = false
+        hostingController.view.backgroundColor = .clear
+        hostingController.view.isOpaque = false
+        window.rootViewController = hostingController
         let hoverController = PencilHoverController(state: .shared)
         hoverController.attach(to: window)
         pencilHoverController = hoverController
@@ -45,114 +55,63 @@ final class MeanduneSceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {
-        (window as? SingleInputWindow)?.resetInput()
+        (window as? MultiTouchWindow)?.resetInput()
         pencilHoverController?.detach()
         pencilHoverController = nil
+        PencilHoverOverlayState.shared.reset()
         FloatingWindowManager.shared.dismissImmediately()
         window = nil
     }
 }
 
-// One gate is shared by all windows. The first touch owns the input sequence.
-// Additional touches stay blocked through their ended event, so they cannot
-// activate a Button on release or become active merely because another touch
-// was lifted while they were still down.
-final class SingleInputGate {
-    static let shared = SingleInputGate()
+/// Routes every touch to UIKit and keeps an independent observation session
+/// for each control contact. In particular, an ended touch outside the window
+/// must still be able to finish the session that began inside it.
+final class MultiTouchWindow: UIWindow {
+    private let knownTouches = NSHashTable<UITouch>(
+        options: [.strongMemory, .objectPointerPersonality]
+    )
 
-    private var activeTouch: UITouch?
-    private var activeTouchType: UITouch.TouchType?
-    private let blockedTouches = NSHashTable<UITouch>(options: .strongMemory)
+    private final class TargetSession {
+        var target: ToolbarInteractionTarget?
 
-    private init() {}
-
-    var currentTouch: UITouch? {
-        activeTouch
-    }
-
-    func admit(_ touch: UITouch) -> Bool {
-        guard touch.phase == .began else { return isAdmitted(touch) }
-        if activeTouch === touch { return true }
-        if blockedTouches.contains(touch) { return false }
-        // A second type can never take ownership, even if the first touch was
-        // already lifted but its ended event has not been delivered yet.
-        if let activeTouchType, touch.type != activeTouchType {
-            blockedTouches.add(touch)
-            return false
-        }
-        if activeTouch != nil || hasUnresolvedBlockedTouch {
-            blockedTouches.add(touch)
-            return false
-        }
-        activeTouch = touch
-        activeTouchType = touch.type
-        return true
-    }
-
-    func isAdmitted(_ touch: UITouch) -> Bool {
-        guard !blockedTouches.contains(touch) else { return false }
-        return activeTouch === touch
-    }
-
-    func isBlocked(_ touch: UITouch) -> Bool {
-        blockedTouches.contains(touch)
-    }
-
-    func reject(_ touch: UITouch) {
-        if activeTouch === touch {
-            activeTouch = nil
-            activeTouchType = nil
-        }
-        blockedTouches.add(touch)
-    }
-
-    func finish(_ touch: UITouch) {
-        if activeTouch === touch {
-            activeTouch = nil
-            activeTouchType = nil
-        }
-        blockedTouches.remove(touch)
-    }
-
-    func release(_ touches: [UITouch]) {
-        for touch in touches {
-            if activeTouch === touch {
-                activeTouch = nil
-                activeTouchType = nil
-            }
-            blockedTouches.remove(touch)
+        init(target: ToolbarInteractionTarget? = nil) {
+            self.target = target
         }
     }
 
-    func reset() {
-        activeTouch = nil
-        activeTouchType = nil
-        blockedTouches.removeAllObjects()
+    private var targetSessions: [ObjectIdentifier: TargetSession] = [:]
+
+    private func enableMultiTouchRecursively(in view: UIView) {
+        view.isMultipleTouchEnabled = true
+        view.isExclusiveTouch = false
+        for subview in view.subviews {
+            enableMultiTouchRecursively(in: subview)
+        }
     }
-
-    private var hasUnresolvedBlockedTouch: Bool {
-        !blockedTouches.allObjects.isEmpty
-    }
-}
-
-// UIKit delivers touches through the window, including touches on empty areas.
-// The window admits a began touch before hit-testing and then makes a separate
-// decision for the complete event. A mixed event is not forwarded at all: this
-// is intentional. It prevents a second touch from reaching a Button, gesture
-// recognizer, or the window-level hover recognizer. The legitimate active touch
-// can continue with a later single-touch event.
-final class SingleInputWindow: UIWindow {
-    private let knownTouches = NSHashTable<UITouch>(options: .strongMemory)
-
-    private weak var activeTargetTouch: UITouch?
-    private var activeTarget: ToolbarInteractionTarget?
-    private var didAttemptTarget = false
 
     private func belongsToWindow(_ touch: UITouch) -> Bool {
         if touch.window === self { return true }
+        // The session is the authoritative cleanup route even if UIKit has
+        // already cleared the touch's window or view pointers.
+        if targetSessions[ObjectIdentifier(touch)] != nil { return true }
+        if knownTouches.contains(touch),
+           touch.phase == .ended || touch.phase == .cancelled {
+            // A known contact must be finished even if UIKit has since moved
+            // its window pointer to another window.
+            return true
+        }
+        if let view = touch.view {
+            var candidate: UIView? = view
+            while let current = candidate {
+                if current === self { return true }
+                candidate = current.superview
+            }
+        }
         guard touch.window == nil else { return false }
         if knownTouches.contains(touch) { return true }
-        guard touch.phase == .began else { return false }
+        // During the first event UIKit can leave both window and view unset.
+        // The location fallback covers that case without rejecting the touch.
         return bounds.contains(touch.location(in: self))
     }
 
@@ -162,203 +121,169 @@ final class SingleInputWindow: UIWindow {
         }
     }
 
-    private func isNear(_ touch: UITouch, _ point: CGPoint) -> Bool {
-        let location = touch.location(in: self)
-        return abs(location.x - point.x) <= 4
-            && abs(location.y - point.y) <= 4
+    private func touchesForEvent(
+        _ event: UIEvent,
+        allTouches: Set<UITouch>
+    ) -> Set<UITouch> {
+        // The responder-based set is authoritative for normal delivery. Add
+        // tracked touches as a fallback for an ended touch whose view/window
+        // pointer has already been cleared.
+        var result = Set(
+            (event.touches(for: self) ?? []).filter { belongsToWindow($0) }
+        )
+        for touch in allTouches where belongsToWindow(touch) {
+            result.insert(touch)
+        }
+        return result
     }
 
-    private func clearActiveTarget() {
-        activeTarget?.end()
-        activeTarget = nil
-        activeTargetTouch = nil
-        didAttemptTarget = false
+    private func clearTargetSessions() {
+        for session in targetSessions.values {
+            session.target?.end()
+            session.target = nil
+        }
+        targetSessions.removeAll()
+    }
+
+    private func endTargetSession(for touch: UITouch) {
+        guard let session = targetSessions.removeValue(forKey: ObjectIdentifier(touch)) else {
+            return
+        }
+        guard let target = session.target else { return }
+        let cancelled = touch.phase == .cancelled
+        let feedbackView = target.feedbackView ?? touch.view
+        if cancelled || feedbackView == nil {
+            // Cancellation and an already-detached probe have no meaningful
+            // release location, so they must not emit a synthetic haptic.
+            target.end(touch: touch)
+        } else {
+            let location = touch.location(in: feedbackView)
+            target.end(view: feedbackView, location: location, touch: touch)
+        }
+        session.target = nil
     }
 
     private func finishEndedTouches(_ touches: Set<UITouch>) {
         for touch in touches where touch.phase == .ended || touch.phase == .cancelled {
-            if activeTargetTouch === touch {
-                activeTarget?.end()
-                activeTarget = nil
-                activeTargetTouch = nil
-                didAttemptTarget = false
-            }
+            endTargetSession(for: touch)
             knownTouches.remove(touch)
-            SingleInputGate.shared.finish(touch)
         }
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        enableMultiTouchRecursively(in: self)
+    }
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard event?.type == .touches, let touches = event?.allTouches else {
-            return super.hitTest(point, with: event)
-        }
-        remember(touches)
-        let windowTouches = touches.filter { belongsToWindow($0) }
-        let beganTouches = windowTouches.filter { $0.phase == .began }
-
-        // Two began touches in one event are ambiguous even when their
-        // locations differ. Reject the whole sequence before any view is bound.
-        if beganTouches.count > 1 {
-            for touch in beganTouches {
-                if SingleInputGate.shared.currentTouch === touch {
-                    clearActiveTarget()
-                }
-                SingleInputGate.shared.reject(touch)
-            }
-            return nil
-        }
-
-        if let beganTouch = beganTouches.first,
-           let activeTouch = SingleInputGate.shared.currentTouch,
-           activeTouch !== beganTouch {
-            SingleInputGate.shared.reject(beganTouch)
-            return nil
-        }
-
-        if let beganTouch = beganTouches.first {
-            guard SingleInputGate.shared.admit(beganTouch),
-                  SingleInputGate.shared.isAdmitted(beganTouch),
-                  isNear(beganTouch, point) else {
-                return nil
-            }
-            knownTouches.add(beganTouch)
-        } else if !beganTouches.isEmpty {
-            return nil
-        }
-
-        // A blocked touch in the same event must not be routed through a
-        // window-level recognizer merely because the hit-test point is elsewhere.
-        if windowTouches.contains(where: SingleInputGate.shared.isBlocked) {
-            return nil
+        // SwiftUI can add controls after the initial layout. Refresh the
+        // hierarchy before hit testing so a newly appeared control also accepts
+        // a second contact instead of reverting to UIView's default.
+        enableMultiTouchRecursively(in: self)
+        if let touches = event?.allTouches {
+            remember(touches)
         }
         return super.hitTest(point, with: event)
     }
 
     override func sendEvent(_ event: UIEvent) {
+        enableMultiTouchRecursively(in: self)
         guard event.type == .touches, let allTouches = event.allTouches else {
             super.sendEvent(event)
             return
         }
+
         remember(allTouches)
-        let touches = allTouches.filter { belongsToWindow($0) }
-        guard !touches.isEmpty else { return }
+        let touches = touchesForEvent(event, allTouches: allTouches)
         let beganTouches = touches.filter { $0.phase == .began }
-        var rejectEvent = false
 
-        if beganTouches.count > 1 {
-            for touch in beganTouches {
-                if SingleInputGate.shared.currentTouch === touch {
-                    clearActiveTarget()
-                }
-                SingleInputGate.shared.reject(touch)
-            }
-            rejectEvent = true
-        } else if let beganTouch = beganTouches.first {
-            if let activeTouch = SingleInputGate.shared.currentTouch,
-               activeTouch !== beganTouch {
-                SingleInputGate.shared.reject(beganTouch)
-                rejectEvent = true
-            } else {
-                _ = SingleInputGate.shared.admit(beganTouch)
-                if !SingleInputGate.shared.isAdmitted(beganTouch) {
-                    SingleInputGate.shared.reject(beganTouch)
-                    rejectEvent = true
-                }
-            }
-        }
-
-        // Do not forward an event containing a previously blocked touch. This
-        // includes a mixed active/blocked event; dropping it is safer than
-        // allowing UIKit to deliver only part of the sequence.
-        if touches.contains(where: SingleInputGate.shared.isBlocked) {
-            rejectEvent = true
-        }
-        if !rejectEvent,
-           touches.contains(where: { !SingleInputGate.shared.isAdmitted($0) }) {
-            rejectEvent = true
-        }
-
-        if rejectEvent {
-            // Ended/cancelled touches still need local cleanup even though the
-            // event itself was not delivered to UIKit.
-            finishEndedTouches(touches)
-            return
-        }
-
-        // Pencil touches do not produce UIHoverGestureRecognizer events while
-        // they are down. Feed admitted pencil samples to the same reflection
-        // state before UIKit routes the event to controls.
-        for touch in touches
-        where touch.type == .pencil && SingleInputGate.shared.isAdmitted(touch) {
+        // Feed Pencil samples before SwiftUI receives the event. Each touch is
+        // handled independently; no event is discarded because another input
+        // is active or because touches have different types.
+        for touch in touches where touch.type == .pencil {
             PencilHoverOverlayState.shared.updateTouch(touch, in: self)
         }
-
-        // Start the close path on the began event, not on release. The manager
-        // preserves its anchor so a second tap on the same button can reverse
-        // or toggle the window without a stale pending presentation.
-        for touch in beganTouches
-        where SingleInputGate.shared.isAdmitted(touch) {
-            _ = FloatingWindowManager.shared.handleTouch(
-                at: touch.location(in: self),
-                in: self
-            )
+        if beganTouches.contains(where: { $0.type != .pencil }) {
+            // A finger contact replaces a hover-only reflection, while an
+            // active Pencil contact remains visible through hideHover().
+            PencilHoverOverlayState.shared.hideHover()
         }
 
-        // Observe the actual began event before super.sendEvent. This is the
-        // early visual/haptic path; it does not consume the touch or replace
-        // Button's release action.
-        for touch in beganTouches
-        where SingleInputGate.shared.isAdmitted(touch)
-            && activeTargetTouch !== touch {
-            activeTargetTouch = touch
-            didAttemptTarget = false
+        for touch in beganTouches {
+            let point = touch.location(in: self)
+            _ = FloatingWindowManager.shared.handleTouch(at: point, in: self)
             activateTargetIfNeeded(for: touch)
         }
-
         for touch in touches where touch.phase == .moved {
-            cancelActiveTargetIfNeeded(for: touch)
+            cancelTargetIfNeeded(for: touch)
         }
 
+        // End only the matching contact before SwiftUI's Button action runs.
+        // Another contact on the same target remains active.
+        for touch in touches where touch.phase == .ended || touch.phase == .cancelled {
+            endTargetSession(for: touch)
+        }
         super.sendEvent(event)
         finishEndedTouches(touches)
     }
 
     private func activateTargetIfNeeded(for touch: UITouch) {
-        guard !didAttemptTarget else { return }
-        didAttemptTarget = true
+        let key = ObjectIdentifier(touch)
+        // A UITouch delivers .began once. Keeping one session per identifier
+        // also prevents a duplicate began event from playing feedback twice.
+        guard targetSessions[key] == nil else { return }
 
         let point = touch.location(in: self)
-        guard !FloatingWindowManager.shared.contains(point, in: self) else { return }
+        let insideFloatingWindow = FloatingWindowManager.shared.contains(point, in: self)
         guard let target = ToolbarInteractionRegistry.shared.target(
             at: point,
-            in: self
+            in: self,
+            floatingWindow: insideFloatingWindow
         ) else { return }
-        activeTarget = target
 
         let feedbackView = target.feedbackView ?? touch.view ?? self
         let location = touch.location(in: feedbackView)
-        _ = target.begin(view: feedbackView, location: location)
+        if target.begin(
+            view: feedbackView,
+            location: location,
+            inputType: touch.type,
+            touch: touch
+        ) {
+            targetSessions[key] = TargetSession(target: target)
+        }
     }
 
-    private func cancelActiveTargetIfNeeded(for touch: UITouch) {
-        guard activeTargetTouch === touch,
-              let target = activeTarget,
+    private func cancelTargetIfNeeded(for touch: UITouch) {
+        guard let session = targetSessions[ObjectIdentifier(touch)],
+              let target = session.target,
               target.cancelsOnMove else { return }
         target.refreshFrame(in: self)
         if !target.frame.contains(touch.location(in: self)) {
-            target.end()
-            activeTarget = nil
+            target.end(touch: touch)
+            session.target = nil
         }
+    }
+
+    override func touchesEstimatedPropertiesUpdated(_ touches: Set<UITouch>) {
+        remember(touches)
+        for touch in touches where belongsToWindow(touch) && touch.type == .pencil {
+            PencilHoverOverlayState.shared.updateEstimatedProperties(touch, in: self)
+        }
+        super.touchesEstimatedPropertiesUpdated(touches)
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { resetInput() }
+        if window == nil {
+            resetInput()
+        } else {
+            enableMultiTouchRecursively(in: self)
+        }
     }
 
     func resetInput() {
-        clearActiveTarget()
+        clearTargetSessions()
         knownTouches.removeAllObjects()
-        SingleInputGate.shared.reset()
+        PencilHoverOverlayState.shared.reset()
     }
 }

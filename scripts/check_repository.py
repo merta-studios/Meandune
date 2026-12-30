@@ -23,17 +23,18 @@ def main() -> None:
         "Meandune/MeanduneApp.swift",
         "Meandune/ContentView.swift",
         "Meandune/ToolbarView.swift",
-        "Meandune/ToolbarDockGeometry.swift",
-        "Meandune/PencilReflectionGeometry.swift",
-        "Meandune/PencilReflectionRasterizer.swift",
         "Meandune/Assets.xcassets/Contents.json",
         "Meandune/Icons/Source/PlatzhalterIcon.PNG",
         "Meandune/Info.plist",
-        "Meandune/PencilPro/PencilReflectionTip.bin",
         "Meandune/PencilPro/PencilReflectionShaft.bin",
-        "Meandune/PencilPro/apple_pencil_pro_albedo.png",
+        "Meandune/PencilPro/PencilReflectionTip.bin",
+        "Meandune/PencilPro/Apple_Pencil_Pro.original.fbx",
+        "Meandune/PencilReflectionGeometry.swift",
+        "Meandune/PencilReflectionRasterizer.swift",
         "Meandune.xcodeproj/project.pbxproj",
         "Meandune.xcodeproj/xcshareddata/xcschemes/Meandune.xcscheme",
+        # Only the IPA workflow is part of the project. The removed code and
+        # repository workflows must not be restored to satisfy this check.
         ".github/workflows/00-ipa.yml",
     )
     for relative_path in required_files:
@@ -53,22 +54,34 @@ def main() -> None:
         'TARGETED_DEVICE_FAMILY = "2";' in project,
         "Das App-Target ist nicht auf iPad ausgerichtet.",
     )
-    for filename in ("MeanduneApp.swift", "ContentView.swift", "ToolbarView.swift"):
-        require(f"path = {filename};" in project, f"{filename} ist nicht im Xcode-Projekt referenziert.")
-    require("path = Assets.xcassets;" in project, "Der Asset-Katalog ist nicht im Xcode-Projekt referenziert.")
     for filename in (
-        "PencilReflectionTip.bin",
-        "PencilReflectionShaft.bin",
-        "apple_pencil_pro_albedo.png",
+        "MeanduneApp.swift",
+        "ContentView.swift",
+        "ToolbarView.swift",
+        "ToolbarDockGeometry.swift",
+        "FloatingWindow.swift",
+        "PencilHoverOverlay.swift",
+        "PencilReflectionGeometry.swift",
+        "PencilReflectionRasterizer.swift",
     ):
         require(f"path = {filename};" in project, f"{filename} ist nicht im Xcode-Projekt referenziert.")
+        require(f"{filename} in Sources" in project, f"{filename} fehlt im App-Sources-Phase.")
+    require("path = Assets.xcassets;" in project, "Der Asset-Katalog ist nicht im Xcode-Projekt referenziert.")
+    for filename in ("PencilReflectionShaft.bin", "PencilReflectionTip.bin"):
+        require(f"path = {filename};" in project, f"{filename} ist nicht im Xcode-Projekt referenziert.")
         require(f"{filename} in Resources" in project, f"{filename} fehlt in den App-Ressourcen.")
+        data = (ROOT / "Meandune/PencilPro" / filename).read_bytes()
+        require(data.startswith(b"PNC2"), f"{filename} hat einen ungültigen PNC2-Header.")
+        require(len(data) >= 8, f"{filename} ist zu klein.")
+        vertex_count = int.from_bytes(data[4:6], "little")
+        index_count = int.from_bytes(data[6:8], "little")
+        require(vertex_count > 0 and index_count > 0 and index_count % 3 == 0,
+                f"{filename} enthält ungültige Mesh-Anzahlen.")
+        require(len(data) == 8 + vertex_count * 24 + index_count * 2,
+                f"{filename} hat eine inkonsistente Dateilänge.")
 
-    for filename in ("PencilReflectionTip.bin", "PencilReflectionShaft.bin"):
-        geometry = (ROOT / "Meandune/PencilPro" / filename).read_bytes()
-        require(geometry.startswith(b"PNC3"), f"{filename} hat einen ungültigen PNC3-Header.")
-    texture = (ROOT / "Meandune/PencilPro/apple_pencil_pro_albedo.png").read_bytes()
-    require(texture.startswith(b"\x89PNG\r\n\x1a\n"), "Die Pencil-Albedo-Textur ist kein PNG.")
+    require((ROOT / "Meandune/PencilPro/Apple_Pencil_Pro.original.fbx").read_bytes()
+            .startswith(b"Kaydara FBX Binary"), "Die Original-FBX-Quelle ist beschädigt.")
 
     for swift_file in (ROOT / "Meandune").glob("*.swift"):
         require(
@@ -87,22 +100,6 @@ def main() -> None:
         encoding="utf-8"
     )
     require('BlueprintName = "Meandune"' in scheme, "Das gemeinsame Scheme ist unvollständig.")
-
-    for filename in (
-        "ToolbarDockGeometry.swift",
-        "PencilReflectionGeometry.swift",
-        "PencilReflectionRasterizer.swift",
-    ):
-        require(
-            f"path = {filename};" in project
-            and f"{filename} in Sources" in project,
-            f"{filename} fehlt im Xcode-App-Target.",
-        )
-    rasterizer = (ROOT / "Meandune/PencilReflectionRasterizer.swift").read_text(encoding="utf-8")
-    require(
-        "import CoreGraphics" in rasterizer or "import UIKit" in rasterizer,
-        "Der PNC3-Rasterizer benötigt Core Graphics.",
-    )
 
     print("Repository-Struktur, Info.plist und Xcode-Referenzen sind in Ordnung.")
 

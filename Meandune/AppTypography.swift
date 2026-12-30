@@ -1,48 +1,38 @@
 import SwiftUI
 import UIKit
 
-// Roobert is looked up only when the device already provides it. No font file
-// or license is invented or bundled by this project. The system font remains a
-// safe fallback on devices without that family.
+/// The app's single, explicitly selected typeface. Helvetica Neue is a system
+/// font on iPadOS, so no font file or license has to be bundled. Both entry
+/// points deliberately ignore the old `emphasized` flag: the requested style
+/// is Normal everywhere, including floating-window titles.
 enum AppTypography {
-    static let floatingWindowTitleFamily = "Chalkboard SE"
-
-    static func floatingWindowTitleFont(
-        size: CGFloat = 16,
-        emphasized: Bool = false
-    ) -> Font {
-        // Chalkboard SE is a system font on iPadOS; it is not bundled with the
-        // app. Try its usual PostScript names first, then resolve the family
-        // through UIKit so a differently named bold face is still honored.
-        let candidates = emphasized
-            ? ["ChalkboardSE-Bold", "ChalkboardSE-Regular", floatingWindowTitleFamily]
-            : ["ChalkboardSE-Regular", floatingWindowTitleFamily]
-        for name in candidates {
-            if let uiFont = UIFont(name: name, size: size) {
-                return Font(uiFont)
-            }
-        }
-        if UIFont.familyNames.contains(floatingWindowTitleFamily) {
-            let descriptor = UIFontDescriptor(
-                fontAttributes: [.family: floatingWindowTitleFamily]
-            )
-            if emphasized, let boldDescriptor = descriptor.withSymbolicTraits(.traitBold) {
-                return Font(UIFont(descriptor: boldDescriptor, size: size))
-            }
-            return Font(UIFont(descriptor: descriptor, size: size))
-        }
-        return .system(size: size, weight: emphasized ? .semibold : .regular)
-    }
+    static let family = "Helvetica Neue"
+    private static let postScriptNames = [
+        "HelveticaNeue",
+        "HelveticaNeue-Regular",
+        "Helvetica Neue"
+    ]
 
     static func font(size: CGFloat = 16, emphasized: Bool = false) -> Font {
-        let candidates = emphasized
-            ? ["Roobert-SemiBold", "Roobert-Bold", "Roobert"]
-            : ["Roobert-Regular", "Roobert"]
-        for name in candidates {
+        _ = emphasized
+        for name in postScriptNames {
             if let uiFont = UIFont(name: name, size: size) {
                 return Font(uiFont)
             }
         }
-        return .system(size: size, weight: emphasized ? .semibold : .regular)
+        if UIFont.familyNames.contains(family) {
+            let descriptor = UIFontDescriptor(fontAttributes: [.family: family])
+            return Font(UIFont(descriptor: descriptor, size: size))
+        }
+        // This is only a last-resort fallback for a device without Helvetica
+        // Neue; normal iPadOS installations resolve one of the names above.
+        return .system(size: size, weight: .regular)
+    }
+
+    static func floatingWindowTitleFont(
+        size: CGFloat = 18,
+        emphasized: Bool = false
+    ) -> Font {
+        font(size: size, emphasized: false)
     }
 }
