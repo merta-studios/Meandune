@@ -661,7 +661,7 @@ final class PencilReflectionView: UIView, MTKViewDelegate {
             view.preferredFramesPerSecond = 60
             // Render explicitly through MTKView's draw cycle. Rendering outside
             // it can reuse currentDrawable and present the same drawable twice.
-            view.paused = true
+            view.isPaused = true
             view.enableSetNeedsDisplay = false
             view.delegate = self
             view.isOpaque = false
