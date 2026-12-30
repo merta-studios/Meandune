@@ -646,54 +646,49 @@ struct PencilHoverOverlay: View {
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            let overlaySize = proxy.size
-            let hasValidOverlaySize = overlaySize.width.isFinite
-                && overlaySize.height.isFinite
-                && overlaySize.width > 0
-                && overlaySize.height > 0
-            let safeOverlaySize = hasValidOverlaySize ? overlaySize : .zero
-            let windowFrame = contentState.frameInWindow == .zero
-                ? proxy.frame(in: .global)
-                : contentState.frameInWindow
-            let contentOrigin = windowFrame.origin.x.isFinite && windowFrame.origin.y.isFinite
-                ? windowFrame.origin
-                : .zero
-            let pose = state.pose.map { pose -> PencilHoverPoseData in
-                PencilHoverPoseData(
-                    location: CGPoint(
-                        x: pose.location.x - contentOrigin.x,
-                        y: pose.location.y - contentOrigin.y
-                    ),
-                    altitude: pose.altitude,
-                    azimuth: pose.azimuth,
-                    hoverDistance: pose.hoverDistance,
-                    roll: pose.roll
-                ).sanitizedForRendering
-            }
-            ZStack {
-                if hasValidOverlaySize,
-                   let pose, pose.location.x.isFinite, pose.location.y.isFinite {
-                    PencilReflectionShadow(pose: pose, viewSize: overlaySize)
-                    // Hover and contact poses share the same azimuth convention.
-                    // Do not transform the angle again: the release fade must
-                    // retain exactly the same orientation. Use the concrete
-                    // GeometryReader size: an infinite child frame inside this
-                    // reader can feed an invalid size back into the layout.
-                    PencilReflectionRepresentable(
-                        pose: pose,
-                        isTouching: state.isTouching
-                    )
-                    .frame(width: safeOverlaySize.width, height: safeOverlaySize.height)
-                }
-            }
-            .frame(width: safeOverlaySize.width, height: safeOverlaySize.height)
-            .clipped()
-            .opacity(state.visibility)
-            .animation(.linear(duration: state.fadeDuration), value: state.visibility)
-            .allowsHitTesting(false)
-            .zIndex(4000)
+        // The frame probe supplies the real window rectangle asynchronously.
+        // Feeding GeometryReader's proposed size straight back into child frames
+        // creates an AttributeGraph layout cycle; the probe avoids that loop.
+        let windowFrame = contentState.frameInWindow
+        let overlaySize = windowFrame.size
+        let hasValidOverlaySize = overlaySize.width.isFinite
+            && overlaySize.height.isFinite
+            && overlaySize.width > 0
+            && overlaySize.height > 0
+        let safeOverlaySize = hasValidOverlaySize ? overlaySize : .zero
+        let contentOrigin = windowFrame.origin.x.isFinite && windowFrame.origin.y.isFinite
+            ? windowFrame.origin
+            : .zero
+        let pose = state.pose.map { pose -> PencilHoverPoseData in
+            PencilHoverPoseData(
+                location: CGPoint(
+                    x: pose.location.x - contentOrigin.x,
+                    y: pose.location.y - contentOrigin.y
+                ),
+                altitude: pose.altitude,
+                azimuth: pose.azimuth,
+                hoverDistance: pose.hoverDistance,
+                roll: pose.roll
+            ).sanitizedForRendering
         }
+        ZStack {
+            if hasValidOverlaySize,
+               let pose, pose.location.x.isFinite, pose.location.y.isFinite {
+                PencilReflectionShadow(pose: pose, viewSize: overlaySize)
+                // Hover and contact poses share the same azimuth convention.
+                // Do not transform the angle again: the release fade must
+                // retain exactly the same orientation.
+                PencilReflectionRepresentable(
+                    pose: pose,
+                    isTouching: state.isTouching
+                )
+                .frame(width: safeOverlaySize.width, height: safeOverlaySize.height)
+            }
+        }
+        .frame(width: safeOverlaySize.width, height: safeOverlaySize.height)
+        .clipped()
+        .opacity(state.visibility)
+        .animation(.linear(duration: state.fadeDuration), value: state.visibility)
         .allowsHitTesting(false)
         .zIndex(4000)
     }
