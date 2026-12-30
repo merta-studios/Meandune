@@ -122,7 +122,7 @@ jobs:
               if use_project:
                   command += ["-project", "Meandune.xcodeproj", "-scheme", "Meandune"]
               command += [
-                  "-destination", f"platform=iOS Simulator,id={device_id}",
+                  "-destination", f"platform=iOS Simulator,arch=arm64,id={device_id}",
                   "-derivedDataPath", derived_data,
               ] + extra
               process = subprocess.Popen(
@@ -187,21 +187,26 @@ jobs:
               timeout=180,
           )
 
-          test_runs = list((runner_temp / "DerivedData" / "Build" / "Products").glob("*.xctestrun"))
-          if not test_runs:
-              print("::error::No xctestrun was produced by build-for-testing.")
-              sys.exit(1)
-          test_run = max(test_runs, key=lambda path: path.stat().st_mtime)
           test_status = run(
               "test",
               "test-without-building",
-              120,
+              180,
               [
-                  "-xctestrun", str(test_run),
                   "-parallel-testing-enabled", "NO",
                   "-only-testing:MeanduneTests/MeanduneGeometryTests/testPencilHoverOverlaySmoke",
+                  "-resultBundlePath", str(runner_temp / "hover.xcresult"),
               ],
-              use_project=False,
           )
           sys.exit(test_status)
           PY
+
+      - name: Simulator-Diagnosen speichern
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hover-simulator-diagnostics-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/hover-*.log
+            ${{ runner.temp }}/hover.xcresult
+          if-no-files-found: ignore
+          retention-days: 2
