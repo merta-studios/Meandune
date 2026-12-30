@@ -629,6 +629,7 @@ final class PencilReflectionView: UIView {
     private var previousTimestamp: CFTimeInterval = 0
     private var contactTransitionPending = false
     private var softness: Float = 0.00025
+    private var renderScheduled = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -826,8 +827,24 @@ final class PencilReflectionView: UIView {
     }
 
     private func requestRender() {
-        guard let renderer = metalRenderer, let view = metalView else {
+        guard metalRenderer != nil, metalView != nil else {
             setNeedsDisplay()
+            return
+        }
+        // Pose, layout and display-link callbacks can all request a frame in
+        // the same runloop. Coalesce them so one drawable is not presented
+        // repeatedly before the next frame becomes available.
+        guard !renderScheduled else { return }
+        renderScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.renderScheduled = false
+            self.renderNow()
+        }
+    }
+
+    private func renderNow() {
+        guard let renderer = metalRenderer, let view = metalView, window != nil else {
             return
         }
         guard let displayedPose, !view.isHidden,

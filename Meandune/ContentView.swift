@@ -175,6 +175,7 @@ struct TopBarButton: View {
 // value is used as an additional lower bound during the first layout pass.
 final class SafeAreaInsetsProbeView: UIView {
     var onInsetsChanged: ((UIEdgeInsets) -> Void)?
+    private var updateScheduled = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -208,10 +209,19 @@ final class SafeAreaInsetsProbeView: UIView {
     }
 
     func refresh() {
-        // Forward every actual value, including zero. UIKit can report zero in
-        // an early layout pass and a nonzero value a moment later; the latest
-        // callback is the authoritative one after resize/rotation as well.
-        onInsetsChanged?(window?.safeAreaInsets ?? safeAreaInsets)
+        // UIKit calls this from layout and safe-area callbacks. Publishing the
+        // result synchronously would mutate SwiftUI state during a view update.
+        // Coalesce the callbacks and deliver the latest value on the next turn.
+        guard !updateScheduled else { return }
+        updateScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.updateScheduled = false
+            // Forward every actual value, including zero. UIKit can report zero
+            // early and a nonzero value after resize/rotation; the latest value
+            // remains authoritative.
+            self.onInsetsChanged?(self.window?.safeAreaInsets ?? self.safeAreaInsets)
+        }
     }
 }
 
@@ -238,6 +248,7 @@ struct SafeAreaInsetsObserver: UIViewRepresentable {
 // the window or the screen. All floating geometry uses this exact window frame.
 final class ContentFrameProbeView: UIView {
     var onFrameChanged: ((CGRect) -> Void)?
+    private var updateScheduled = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -266,8 +277,16 @@ final class ContentFrameProbeView: UIView {
     }
 
     func refresh() {
-        guard let window else { return }
-        onFrameChanged?(convert(bounds, to: window))
+        guard let window, !updateScheduled else { return }
+        updateScheduled = true
+        // Never publish a new frame from updateUIView/layoutSubviews itself.
+        // The asynchronous callback reads the latest window and bounds instead.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.updateScheduled = false
+            guard let window = self.window else { return }
+            self.onFrameChanged?(self.convert(self.bounds, to: window))
+        }
     }
 }
 
@@ -347,9 +366,13 @@ struct ContentArea: View {
             )
             .onAppear {
                 // The UIKit probe normally supplies this before the first
-                // interaction. This fallback also covers preview hosts.
-                if state.frameInWindow == .zero {
-                    state.frameInWindow = proxy.frame(in: .global)
+                // interaction. This fallback also covers preview hosts, but
+                // must not publish state from inside the appear/update cycle.
+                let frame = proxy.frame(in: .global)
+                DispatchQueue.main.async {
+                    if state.frameInWindow == .zero {
+                        state.frameInWindow = frame
+                    }
                 }
             }
         }
