@@ -139,8 +139,9 @@ struct AppTopBar: View {
             // Buttons are centered in the band between the status-bar
             // allowance's bottom edge and the straight docking line:
             // - App below the system bar (floating window, allowance 0):
-            //   center 18pt from the top — the known-perfect position.
-            // - App spanning the system bar (allowance 24): center 42pt.
+            //   center 16pt from the top (tiny bit higher than before).
+            // - App spanning the system bar (allowance 24): center 42pt,
+            //   unchanged/perfect.
             // Centering in the full frame instead put glyphs a constant
             // 10pt too low (the concave corners); centering from the
             // frame top under the status bar put them 12pt too high.
@@ -150,10 +151,20 @@ struct AppTopBar: View {
                 idealHeight: AppTopBarLayout.dockingLineOffset,
                 maxHeight: AppTopBarLayout.dockingLineOffset
             )
-            .padding(.top, min(systemInsets.top, 24))
+            .padding(.top, topBarTopPadding)
             .padding(.leading, 12 + systemControlsLeadingInset)
             .padding(.trailing, 12)
         }
+        // Clip descendants (press/hover effects) to the bar's own contour
+        // so click feedback can never paint over the bar's rims/corners.
+        .clipShape(AppTopBarShape(cornerRadius: AppTopBarLayout.bottomCornerRadius))
+    }
+
+    private var topBarTopPadding: CGFloat {
+        let allowance = min(systemInsets.top, 24)
+        // Below the system bar the row sits a tiny bit higher; on/under
+        // the system bar the established allowance stays untouched.
+        return allowance > 0 ? allowance : -2
     }
 }
 
@@ -356,18 +367,11 @@ struct ContentArea: View {
                     .zIndex(4000)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // Location-only Pencil hover source spanning the whole
-            // window (angles still come from the UIKit hover recognizers
-            // whenever they fire). Guarantees the reflection tracks the
-            // Pencil everywhere, not only over the toolbar.
-            .toolbarContinuousHover { phase in
-                switch phase {
-                case .active(let location):
-                    PencilHoverOverlayState.shared.showHoverLocation(location)
-                case .ended:
-                    PencilHoverOverlayState.shared.swiftUILocationEnded()
-                }
-            }
+            // NOTE: no SwiftUI location-only hover is published here any
+            // more. Alternating full-angle recognizer poses with stale-
+            // angle location-only poses made the reflection jitter, and
+            // the window-level hover events (sendEvent .hover) now cover
+            // the whole window independent of hit-testing.
             // The host is full-window now. Clipping is left to the root window,
             // so floating controls can pass above a sidebar or the top bar.
             .background(

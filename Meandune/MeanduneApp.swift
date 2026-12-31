@@ -1,6 +1,48 @@
 import SwiftUI
 import UIKit
 
+/// App-level event tap: receives every touch and Pencil hover event before
+/// any window hit-testing, so mini-window dismissal and the hover reflection
+/// cannot be starved by an empty hit-test result over the canvas. (Ten
+/// attempts that hooked only window hitTest/sendEvent/gesture paths all
+/// shared the same blind spot: touches over areas where SwiftUI hit-testing
+/// returns nil never reach those hooks. UIApplication.sendEvent always runs.)
+final class MeanduneApplication: UIApplication {
+    override func sendEvent(_ event: UIEvent) {
+        if event.type == .touches || event.type == .hover,
+           let window = keyWindow(),
+           let touches = event.allTouches {
+            for touch in touches {
+                if event.type == .hover {
+                    if touch.type == .pencil {
+                        PencilHoverOverlayState.shared.updateHoverTouch(touch, in: window)
+                    }
+                    continue
+                }
+                let point = touch.location(in: window)
+                switch touch.phase {
+                case .began:
+                    FloatingWindowManager.shared.touchBegan(touch, at: point, in: window)
+                case .ended:
+                    FloatingWindowManager.shared.touchEnded(touch, at: point, in: window)
+                case .cancelled:
+                    FloatingWindowManager.shared.touchCancelled(touch)
+                default:
+                    break
+                }
+            }
+        }
+        super.sendEvent(event)
+    }
+
+    private func keyWindow() -> UIWindow? {
+        connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first { $0.isKeyWindow }
+    }
+}
+
 @main
 final class MeanduneAppDelegate: UIResponder, UIApplicationDelegate {
     func application(
@@ -243,6 +285,14 @@ final class MultiTouchWindow: UIWindow {
 
     override func sendEvent(_ event: UIEvent) {
         enableMultiTouchRecursively(in: self)
+        // Pencil hover events (regionEntered/regionMoved/regionExited) also
+        // arrive here when the window is hit-tested successfully; the
+        // app-level tap above covers the areas where it is not.
+        if event.type == .hover, let hoverTouches = event.allTouches {
+            for touch in hoverTouches where touch.type == .pencil {
+                PencilHoverOverlayState.shared.updateHoverTouch(touch, in: self)
+            }
+        }
         guard event.type == .touches, let allTouches = event.allTouches else {
             super.sendEvent(event)
             return
@@ -268,7 +318,9 @@ final class MultiTouchWindow: UIWindow {
         // only the window-filtered subset, so a contact anywhere outside the
         // window (and outside its anchor button) reliably closes it.
         for touch in allTouches where touch.phase == .began {
-            _ = FloatingWindowManager.shared.handleTouch(at: touch.location(in: self), in: self)
+            FloatingWindowManager.shared.touchBegan(
+                touch, at: touch.location(in: self), in: self
+            )
         }
         for touch in beganTouches {
             activateTargetIfNeeded(for: touch)
@@ -287,11 +339,13 @@ final class MultiTouchWindow: UIWindow {
         // that ends outside the mini-window (and off its own anchor
         // button) closes it, even if the began routing above missed it.
         // Uses every touch of the event, not the window-filtered subset.
-        for touch in allTouches where touch.phase == .ended || touch.phase == .cancelled {
-            FloatingWindowManager.shared.dismissUnlessTouchBeganInside(
-                at: touch.location(in: self),
-                in: self
+        for touch in allTouches where touch.phase == .ended {
+            FloatingWindowManager.shared.touchEnded(
+                touch, at: touch.location(in: self), in: self
             )
+        }
+        for touch in allTouches where touch.phase == .cancelled {
+            FloatingWindowManager.shared.touchCancelled(touch)
         }
         super.sendEvent(event)
         finishEndedTouches(touches)
@@ -304,9 +358,10 @@ final class MultiTouchWindow: UIWindow {
         guard targetSessions[key] == nil else { return }
 
         let point = touch.location(in: self)
-        // Any control press outside the mini-window (and off its anchor)
-        // closes it — an independent net beside the began/ended routing.
-        FloatingWindowManager.shared.dismissUnlessTouchBeganInside(at: point, in: self)
+        // Mini-window dismissal for this touch already ran in sendEvent's
+        // began loop (touchBegan records outside/close-button touches), so
+        // nothing is dismissed here — in particular a press on the mini
+        // window's own close button must survive until touch-up.
         let insideFloatingWindow = FloatingWindowManager.shared.contains(point, in: self)
         guard let target = ToolbarInteractionRegistry.shared.target(
             at: point,

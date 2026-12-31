@@ -6,7 +6,6 @@ enum MainTool: String, CaseIterable {
     case pencil = "Stift"
     case eraser = "Radierer"
     case lasso = "Lasso"
-    case highlighter = "Textmarker"
     case shapes = "Formen"
     case text = "Text"
     case extras = "Extras"
@@ -17,7 +16,6 @@ enum MainTool: String, CaseIterable {
         case .pencil: return "stift"
         case .eraser: return "radierer-teil"
         case .lasso: return "lasso-frei"
-        case .highlighter: return "textmarker"
         case .shapes: return "formen"
         case .text: return "text"
         case .extras: return "zubehoer"
@@ -73,6 +71,25 @@ enum EraserSubtool: String, CaseIterable {
         case .precision: return "radierer-praezision"
         case .standard: return "radierer-teil"
         case .stroke: return "radierer-strich"
+        }
+    }
+}
+
+/// Eraser size selector shown right of the eraser page's last divider:
+/// three transparent circles with gray borders (selected: app-blue border),
+/// growing by x1.5 per step (1 : 1.5 : 2.25). The largest stays inside the
+/// bar's section height.
+enum EraserSize: String, CaseIterable {
+    case small = "Klein"
+    case medium = "Mittel"
+    case large = "Groß"
+
+    var diameter: CGFloat {
+        let base = ToolbarLayout.buttonSize
+        switch self {
+        case .small: return base
+        case .medium: return base * 1.5
+        case .large: return base * 1.5 * 1.5
         }
     }
 }
@@ -279,7 +296,15 @@ enum ToolbarLayout {
         (3 * buttonSize) + (2 * gridSpacing) + (2 * mainSectionPadding)
     }
     static var eraserToolPageWidth: CGFloat {
-        dividerWidth + eraserSubtoolSectionWidth + dividerWidth + emptyDetailWidth
+        dividerWidth + eraserSubtoolSectionWidth + dividerWidth + eraserSizeSectionWidth
+    }
+
+    static let eraserSizeSpacing: CGFloat = 12
+
+    static var eraserSizeSectionWidth: CGFloat {
+        EraserSize.allCases.reduce(0) { $0 + $1.diameter }
+            + (CGFloat(max(0, EraserSize.allCases.count - 1)) * eraserSizeSpacing)
+            + (2 * mainSectionPadding)
     }
 
     static func naturalWidth(
@@ -641,6 +666,7 @@ struct ToolbarView: View {
     @State private var selectedMainTool: MainTool = .pencil
     @State private var selectedSubtool: Subtool = .fountainPen
     @State private var selectedEraserSubtool: EraserSubtool = .standard
+    @State private var selectedEraserSize: EraserSize = .medium
     @State private var selectedLineWidth: LineWidth = .veryThin
     @State private var selectedColor: ToolbarColorOption = .black
 
@@ -822,15 +848,16 @@ struct ToolbarView: View {
                     dock: dock
                 )
                 .position(x: center.x, y: center.y)
-                // The width anchor changes the position in the same pass
-                // as the tool selection. Without this, the selection
-                // spring scoped to mainToolsSection leaks onto the bar's
-                // position (SwiftUI implicit animations propagate to
-                // sibling layout changes in the same transaction) and
-                // every control visibly slides with spring overshoot.
-                // Keyed to naturalWidth, so drag/settle animations (which
-                // don't change the width) are unaffected.
-                .animation(nil, value: naturalWidth)
+                // Width changes animate the bar's far edge sliding: this
+                // wrapper carries its OWN fixed easeInOut curve keyed to
+                // naturalWidth (identical to the bar content's width
+                // animation below), so center and width interpolate in
+                // sync and the leading edge stays anchored while the
+                // trailing edge glides. A fixed curve here also stops the
+                // main-section selection spring from leaking onto the
+                // position (the old overshoot-slide bug), and keying to
+                // naturalWidth leaves drag/settle motion untouched.
+                .animation(.easeInOut(duration: 0.28), value: naturalWidth)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onAppear {
@@ -945,7 +972,9 @@ struct ToolbarView: View {
         // control keeps its exact screen position, only the far edge
         // moves, and overflow is clipped instead of reflowing content.
         // Interpolating a center and a changing width would move the gripper
-        // even with a correct final anchor. Width-only changes are instantaneous.
+        // even with a correct final anchor; the synchronized easeInOut pair
+        // (position wrapper + bar content, both keyed to naturalWidth)
+        // keeps the leading edge fixed while the far edge slides.
         withAnimation(nil) {
             let dock = positionMemory?.dock ?? toolbarDockSide
             let dockNaturalWidth = naturalWidth(for: dock)
@@ -1103,8 +1132,9 @@ struct ToolbarView: View {
                 transaction.disablesAnimations = true
             }
         }
-        // The gripper anchor, not a sliding center animation, owns width changes.
-        .animation(nil, value: naturalWidth)
+        // Same fixed curve as the position wrapper: width and center
+        // interpolate together, leading edge anchored, far edge sliding.
+        .animation(.easeInOut(duration: 0.28), value: naturalWidth)
     }
 
     private func toolPages() -> some View {
@@ -1129,7 +1159,7 @@ struct ToolbarView: View {
             height: ToolbarLayout.sectionHeight
         )
         .clipped()
-        .animation(nil, value: currentToolPageWidth)
+        .animation(.easeInOut(duration: 0.28), value: currentToolPageWidth)
         .animation(pageAnimation, value: selectedMainTool)
     }
 
@@ -1147,10 +1177,7 @@ struct ToolbarView: View {
             case .eraser:
                 eraserSubtoolsSection(isActive: selectedMainTool == .eraser)
                 toolbarDivider()
-                // The free area is intentionally narrow for now. Further
-                // eraser details can be added here without changing the other
-                // tool pages.
-                Spacer(minLength: 0)
+                eraserSizeSection(isActive: selectedMainTool == .eraser)
             default:
                 // All other main tools deliberately have a thin empty page.
                 Spacer(minLength: 0)
@@ -1161,7 +1188,7 @@ struct ToolbarView: View {
             height: ToolbarLayout.sectionHeight
         )
         .clipped()
-        .animation(nil, value: toolPageWidth(for: tool))
+        .animation(.easeInOut(duration: 0.28), value: toolPageWidth(for: tool))
     }
 
     private func subtoolDetailPages(isActive: Bool) -> some View {
@@ -1198,7 +1225,7 @@ struct ToolbarView: View {
             width: currentDetailPageWidth,
             height: ToolbarLayout.sectionHeight
         )
-        .animation(nil, value: currentDetailPageWidth)
+        .animation(.easeInOut(duration: 0.28), value: currentDetailPageWidth)
         .animation(nil, value: usesPenDetails)
     }
 
@@ -1902,33 +1929,57 @@ struct ToolbarView: View {
     @ViewBuilder
     private func eraserSubtoolsSection(isActive: Bool) -> some View {
         let verticalDock = toolbarDockSide == .leading || toolbarDockSide == .trailing
-        // Eager construction only (no lazy grid): the section must realize
-        // its buttons the moment the page is inserted. The selected type's
-        // title sits above the row on horizontal docks (buttons slightly
-        // below the middle); side docks show the plain row, which the
-        // quarter-turn reads as a screen column.
-        let buttons = HStack(spacing: ToolbarLayout.gridSpacing) {
-            ForEach(EraserSubtool.allCases, id: \.self) { tool in
-                eraserSubtoolButton(tool, isActive: isActive)
-            }
-        }
         if verticalDock {
-            buttons
-                .padding(.horizontal, ToolbarLayout.mainSectionPadding)
-                .padding(.vertical, 6)
-                .frame(
-                    width: ToolbarLayout.eraserSubtoolSectionWidth,
-                    height: ToolbarLayout.sectionHeight
-                )
-        } else {
-            VStack(spacing: 2) {
+            // Side dock (bar quarter-turned): the first two types sit side
+            // by side on screen, the third below them at the left. In
+            // local (pre-rotation) cells that is:
+            //   row0: Standard | (empty)
+            //   row1: Präzision | Strich
+            // (local +x reads as screen-down, local +y as screen-left).
+            // The selected type's title stands screen-above the grid
+            // (local leading side), counter-rotated to read upright.
+            let grid = VStack(spacing: ToolbarLayout.gridSpacing) {
+                HStack(spacing: ToolbarLayout.gridSpacing) {
+                    eraserSubtoolButton(.standard, isActive: isActive)
+                    Color.clear
+                        .frame(width: ToolbarLayout.buttonSize, height: ToolbarLayout.buttonSize)
+                        .allowsHitTesting(false)
+                }
+                HStack(spacing: ToolbarLayout.gridSpacing) {
+                    eraserSubtoolButton(.precision, isActive: isActive)
+                    eraserSubtoolButton(.stroke, isActive: isActive)
+                }
+            }
+            HStack(spacing: 8) {
                 Text(selectedEraserSubtool.title)
-                    .font(AppTypography.font(size: 9))
+                    .font(AppTypography.font(size: 13))
+                    .lineLimit(1)
+                    .foregroundStyle(ToolbarColors.icon(for: colorScheme))
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: 24, height: 84)
+                    .animation(.easeInOut(duration: 0.18), value: selectedEraserSubtool)
+                grid
+            }
+            .padding(.horizontal, ToolbarLayout.mainSectionPadding)
+            .frame(
+                width: ToolbarLayout.eraserSubtoolSectionWidth,
+                height: ToolbarLayout.sectionHeight
+            )
+        } else {
+            // Top/bottom dock: large title with generous space above the
+            // button row (much larger than before).
+            VStack(spacing: 10) {
+                Text(selectedEraserSubtool.title)
+                    .font(AppTypography.font(size: 15))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .foregroundStyle(ToolbarColors.icon(for: colorScheme))
                     .animation(.easeInOut(duration: 0.18), value: selectedEraserSubtool)
-                buttons
+                HStack(spacing: ToolbarLayout.gridSpacing) {
+                    ForEach(EraserSubtool.allCases, id: \.self) { tool in
+                        eraserSubtoolButton(tool, isActive: isActive)
+                    }
+                }
             }
             .padding(.horizontal, ToolbarLayout.mainSectionPadding)
             .padding(.vertical, 4)
@@ -1937,6 +1988,47 @@ struct ToolbarView: View {
                 height: ToolbarLayout.sectionHeight
             )
         }
+    }
+
+    private func eraserSizeSection(isActive: Bool) -> some View {
+        HStack(spacing: ToolbarLayout.eraserSizeSpacing) {
+            ForEach(EraserSize.allCases, id: \.self) { size in
+                eraserSizeButton(size, isActive: isActive)
+            }
+        }
+        .padding(.horizontal, ToolbarLayout.mainSectionPadding)
+        .frame(
+            width: ToolbarLayout.eraserSizeSectionWidth,
+            height: ToolbarLayout.sectionHeight
+        )
+    }
+
+    @ViewBuilder
+    private func eraserSizeButton(_ size: EraserSize, isActive: Bool) -> some View {
+        let isSelected = selectedEraserSize == size
+        // Transparent fill for all three; gray border unselected, the
+        // app's selection blue (accent foreground) when selected.
+        let borderColor: Color = isSelected
+            ? ToolbarColors.accentForeground(for: colorScheme)
+            : ToolbarColors.icon(for: colorScheme).opacity(0.55)
+        Button {
+            FloatingWindowManager.shared.dismiss()
+            guard isActive else { return }
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) {
+                selectedEraserSize = size
+            }
+        } label: {
+            Circle()
+                .strokeBorder(borderColor, lineWidth: isSelected ? 2.5 : 1.75)
+                .background(Circle().fill(Color.clear))
+                .frame(width: size.diameter, height: size.diameter)
+                .contentShape(Circle())
+                .scaleEffect(isSelected ? 1.05 : 1)
+        }
+        .buttonStyle(EraserSizeButtonStyle())
+        .disabled(!isActive)
+        .accessibilityLabel("Radierergröße \(size.rawValue)")
+        .animation(.spring(response: 0.35, dampingFraction: 0.75), value: selectedEraserSize)
     }
 
     @ViewBuilder
@@ -2659,6 +2751,15 @@ struct ToolbarInteractionProbe: UIViewRepresentable {
     }
 
     final class Coordinator {}
+}
+
+/// Press feedback for the eraser size circles: a quick spring dip.
+private struct EraserSizeButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .animation(.spring(response: 0.3, dampingFraction: 0.7), value: configuration.isPressed)
+    }
 }
 
 struct ToolbarButton<Content: View>: View {

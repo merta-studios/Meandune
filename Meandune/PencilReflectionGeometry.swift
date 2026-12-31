@@ -124,6 +124,9 @@ struct PencilReflectionSample {
     let tip: SIMD3<Float>
     let lean: SIMD3<Float>
     let height: Float
+    /// Barrel-roll angle (radians) from the pose; rotates the model's flat
+    /// side around the pencil axis.
+    let roll: Float
 }
 
 enum PencilReflectionTransform {
@@ -210,46 +213,46 @@ enum PencilReflectionTransform {
         return PencilReflectionSample(
             tip: SIMD3<Float>(x: Float(centeredX), y: Float(centeredY), z: height),
             lean: lean,
-            height: height
+            height: height,
+            roll: pose.roll.isFinite ? Float(pose.roll) : 0
         )
     }
 
-    /// Build a stable orthonormal basis without searching for a heading. The
-    /// model's flat side is local -x. Project screen-up onto the plane normal
-    /// to the pencil and negate it for local +x, keeping -x toward screen-up.
-    /// Do not tilt this basis toward the eye: doing so can turn the flat side
-    /// away from screen-up. The singular screen-vertical case uses the eye
-    /// direction only because screen-up has no perpendicular projection there.
-    private static func modelXAxis(for axis: SIMD3<Float>) -> SIMD3<Float> {
-        let screenUp = SIMD3<Float>(x: 0, y: 1, z: 0)
+    /// Build the orthonormal (x, y) basis perpendicular to the pencil axis.
+    /// The model's flat side is local -x. At zero barrel roll the flat side
+    /// faces the viewer (toward the eye — out of the screen toward the
+    /// user); the measured rollAngle then rotates the basis around the
+    /// pencil axis exactly like the real barrel roll. (The previous basis
+    /// ignored roll entirely and always projected screen-up, so the flat
+    /// side ended up sideways whenever the grip changed.)
+    private static func modelBasis(
+        for axis: SIMD3<Float>,
+        roll: Float
+    ) -> (x: SIMD3<Float>, y: SIMD3<Float>) {
         let towardEye = SIMD3<Float>(x: 0, y: 0, z: -1)
-        var flatUp = screenUp - simd_dot(screenUp, axis) * axis
-        let projectionLength = simd_length(flatUp)
-        if projectionLength < 0.0001 {
-            flatUp = towardEye - simd_dot(towardEye, axis) * axis
-        } else {
-            // Near screen-vertical the projected up-vector shrinks and its
-            // direction flips sideways discontinuously, which turned the
-            // flat side sideways. Blend toward the eye direction as the
-            // projection shrinks so the flat side rotates smoothly through
-            // facing the viewer instead of snapping, and stays up wherever
-            // an "up" is geometrically possible.
-            let t = min(max(1 - projectionLength, 0), 1)
-            let eyeWeight = t * t * 1.5
-            flatUp += towardEye * eyeWeight
+        var flatNormal = towardEye - simd_dot(towardEye, axis) * axis
+        if simd_length(flatNormal) < 0.0001 {
+            let screenUp = SIMD3<Float>(x: 0, y: 1, z: 0)
+            flatNormal = screenUp - simd_dot(screenUp, axis) * axis
         }
-        guard simd_length(flatUp) > 0.0001 else {
-            return SIMD3<Float>(x: -1, y: 0, z: 0)
+        if simd_length(flatNormal) < 0.0001 {
+            flatNormal = SIMD3<Float>(x: 1, y: 0, z: 0)
         }
-        return normalized(-flatUp)
+        // Local +x points opposite the flat side; y completes the frame.
+        let x0 = normalized(-flatNormal)
+        let y0 = normalized(simd_cross(axis, x0))
+        let cosine = cos(roll)
+        let sine = sin(roll)
+        let x = normalized(x0 * cosine + y0 * sine)
+        let y = normalized(y0 * cosine - x0 * sine)
+        return (x, y)
     }
 
-    /// Columns are (S*x, S*y, S*a, origin), with the model's original z axis
-    /// running from -83 to +83 and its flat side on -x.
     static func worldFromModel(for sample: PencilReflectionSample) -> simd_float4x4 {
         let axis = normalized(sample.lean)
-        let x = modelXAxis(for: axis)
-        let y = normalized(simd_cross(axis, x))
+        let basis = modelBasis(for: axis, roll: sample.roll)
+        let x = basis.x
+        let y = basis.y
         let center = sample.tip + axis * tipGapMillimeters + SIMD3<Float>(
             x: 0,
             y: 0,
@@ -426,61 +429,48 @@ enum PencilReflectionTransform {
     }
 }
 
-struct PencilReflectionSmoothingComponent {
-    var value: Float
-    private var pull: Float = 0
-    private var tension: Float = 0
-
-    init(_ value: Float) {
-        self.value = value
-    }
-
-    mutating func step(
-        to target: Float,
-        dt: Float,
-        calm: Float,
-        slack: Float,
-        patience: Float,
-        softness: Float,
-        maximumRate: Float? = nil
-    ) -> Float {
-        let deltaTime = max(0, dt)
-        let gap = target - value
-        pull += (1 - exp(-deltaTime / max(patience, 0.0001))) * (gap - pull)
-        tension = max(pull * pull, tension * exp(-2 * deltaTime / 0.3))
-        let softnessValue = max(softness, 0.00001)
-        let haste = 1 + tension / pow(softnessValue * slack, 2)
-        let step = 1 - exp(-deltaTime * haste / (softnessValue * calm))
-        var next = value + step * gap
-        if let maximumRate {
-            let maximumDelta = maximumRate * deltaTime
-            next = min(max(next, value - maximumDelta), value + maximumDelta)
-        }
-        value = next
-        return next
-    }
-}
-
-/// Component-wise implementation of section 6. The default smoothing value is
-/// intentionally very direct (0.001), while touch temporarily reduces it.
+/// First-order exponential pose smoothing with explicit time constants.
+/// The previous tension/pull filter ran with an effectively unit step at
+/// this app's softness values, so sensor noise passed straight through
+/// (visible jitter), and the raw barrel roll was stepped linearly, which
+/// explodes whenever the roll crosses the +/-pi wrap. Location, height
+/// and lean are now plain exponentials (no overshoot/oscillation) and the
+/// roll always takes the shortest arc.
 struct PencilReflectionSmoothingState {
-    private var locationX: PencilReflectionSmoothingComponent
-    private var locationY: PencilReflectionSmoothingComponent
-    private var height: PencilReflectionSmoothingComponent
-    private var leanX: PencilReflectionSmoothingComponent
-    private var leanY: PencilReflectionSmoothingComponent
-    private var roll: PencilReflectionSmoothingComponent
+    private var locationX: Float
+    private var locationY: Float
+    private var height: Float
+    private var leanX: Float
+    private var leanY: Float
+    private var roll: Float
 
     init(_ pose: PencilHoverPoseData) {
         let altitude = Float(pose.altitude)
         let azimuth = Float(pose.azimuth)
         let sampleLeanLength = cos(altitude)
-        locationX = PencilReflectionSmoothingComponent(Float(pose.location.x))
-        locationY = PencilReflectionSmoothingComponent(Float(pose.location.y))
-        height = PencilReflectionSmoothingComponent(Float(pose.hoverDistance) * 20)
-        leanX = PencilReflectionSmoothingComponent(sampleLeanLength * cos(azimuth))
-        leanY = PencilReflectionSmoothingComponent(-sampleLeanLength * sin(azimuth))
-        roll = PencilReflectionSmoothingComponent(Float(pose.roll))
+        locationX = Float(pose.location.x)
+        locationY = Float(pose.location.y)
+        height = Float(pose.hoverDistance) * 20
+        leanX = sampleLeanLength * cos(azimuth)
+        leanY = -sampleLeanLength * sin(azimuth)
+        roll = Float(pose.roll)
+    }
+
+    private func exponential(
+        _ value: Float,
+        toward target: Float,
+        dt: Float,
+        tau: Float,
+        maximumRate: Float? = nil
+    ) -> Float {
+        let clampedTau = max(tau, 0.0001)
+        let alpha = 1 - exp(-max(dt, 0) / clampedTau)
+        var next = value + alpha * (target - value)
+        if let maximumRate {
+            let limit = maximumRate * max(dt, 0)
+            next = min(max(next, value - limit), value + limit)
+        }
+        return next
     }
 
     mutating func step(
@@ -489,58 +479,62 @@ struct PencilReflectionSmoothingState {
         softness: Float,
         isTouching: Bool = false
     ) -> PencilHoverPoseData {
-        // Keep contact stable, but shorten the sensor/filter delay for both
-        // hover and touch so the reflection does not trail the input noticeably.
-        let locationPatience: Float = isTouching ? 0.008 : 0.002
-        let heightPatience: Float = isTouching ? 0.05 : 0.015
-        let leanPatience: Float = isTouching ? 0.05 : 0.015
-        let rollPatience: Float = isTouching ? 0.05 : 0.015
-        let x = locationX.step(
-            to: Float(pose.location.x), dt: dt, calm: 0.2, slack: 0.7,
-            patience: locationPatience, softness: softness
+        _ = softness // kept for call-site compatibility; the taus below replace it
+        let locationTau: Float = isTouching ? 0.010 : 0.028
+        let heightTau: Float = isTouching ? 0.03 : 0.05
+        let leanTau: Float = isTouching ? 0.025 : 0.045
+        let rollTau: Float = isTouching ? 0.025 : 0.045
+
+        locationX = exponential(
+            locationX, toward: Float(pose.location.x), dt: dt, tau: locationTau
         )
-        let y = locationY.step(
-            to: Float(pose.location.y), dt: dt, calm: 0.2, slack: 0.7,
-            patience: locationPatience, softness: softness
+        locationY = exponential(
+            locationY, toward: Float(pose.location.y), dt: dt, tau: locationTau
         )
-        let h = height.step(
-            to: Float(pose.hoverDistance) * 20, dt: dt, calm: 0.15, slack: 1.2,
-            patience: heightPatience, softness: softness
+        height = exponential(
+            height, toward: Float(pose.hoverDistance) * 20, dt: dt, tau: heightTau
         )
-        let oldLeanLength = sqrt(leanX.value * leanX.value + leanY.value * leanY.value)
+
+        let oldLeanLength = sqrt(leanX * leanX + leanY * leanY)
         let targetLeanLength = cos(Float(pose.altitude))
         let nearPerpendicular = oldLeanLength < sin(7 * Float.pi / 180)
         let movingTowardPerpendicular = targetLeanLength < oldLeanLength
-        let leanRate: Float
-        if nearPerpendicular && movingTowardPerpendicular {
-            leanRate = 0.06
-        } else {
-            leanRate = isTouching ? 3 : 12
-        }
-        let lx = leanX.step(
-            to: cos(Float(pose.altitude)) * cos(Float(pose.azimuth)), dt: dt,
-            calm: 0.15, slack: 0.032, patience: leanPatience,
-            softness: softness, maximumRate: leanRate
+        // Near-perpendicular the azimuth is meaningless; creep instead of
+        // snapping the lean vector around.
+        let leanRate: Float =
+            (nearPerpendicular && movingTowardPerpendicular)
+            ? 0.06
+            : (isTouching ? 3 : 12)
+        leanX = exponential(
+            leanX,
+            toward: cos(Float(pose.altitude)) * cos(Float(pose.azimuth)),
+            dt: dt, tau: leanTau, maximumRate: leanRate
         )
-        let ly = leanY.step(
-            to: -cos(Float(pose.altitude)) * sin(Float(pose.azimuth)), dt: dt,
-            calm: 0.15, slack: 0.032, patience: leanPatience,
-            softness: softness, maximumRate: leanRate
+        leanY = exponential(
+            leanY,
+            toward: -cos(Float(pose.altitude)) * sin(Float(pose.azimuth)),
+            dt: dt, tau: leanTau, maximumRate: leanRate
         )
-        let smoothedRoll = roll.step(
-            to: Float(pose.roll), dt: dt, calm: 0.15, slack: 0.08,
-            patience: rollPatience, softness: softness,
+
+        // Barrel roll: shortest arc, so wrapping past +/-pi never spins.
+        var rollDelta = Float(pose.roll) - roll
+        rollDelta = atan2(sin(rollDelta), cos(rollDelta))
+        roll = exponential(
+            roll,
+            toward: roll + rollDelta,
+            dt: dt, tau: rollTau,
             maximumRate: isTouching ? 12 : 24
         )
-        let leanLength = min(sqrt(lx * lx + ly * ly), 0.999)
+
+        let leanLength = min(sqrt(leanX * leanX + leanY * leanY), 0.999)
         let altitude = atan2(sqrt(max(0, 1 - leanLength * leanLength)), leanLength)
-        let azimuth = atan2(-ly, lx)
+        let azimuth = atan2(-leanY, leanX)
         return PencilHoverPoseData(
-            location: CGPoint(x: CGFloat(x), y: CGFloat(y)),
+            location: CGPoint(x: CGFloat(locationX), y: CGFloat(locationY)),
             altitude: CGFloat(altitude),
             azimuth: CGFloat(azimuth),
-            hoverDistance: CGFloat(h / 20),
-            roll: CGFloat(smoothedRoll)
+            hoverDistance: CGFloat(height / 20),
+            roll: CGFloat(roll)
         )
     }
 }
@@ -865,7 +859,14 @@ final class PencilReflectionView: UIView {
                 pixelSize: screen.nativeBounds.size
             )
         )
-        let rasterScale = max(screen.scale, 1)
+        // While the smoothed pose is still travelling toward the target,
+        // rasterize at reduced scale so publishes land more often (less
+        // cadence judder); the converged resting pose renders at full
+        // native scale with the exact-aspect rect.
+        let targetReached = self.pose.map { posesClose($0, displayedPose) } ?? true
+        let rasterScale = targetReached
+            ? max(screen.scale, 1)
+            : min(max(screen.scale, 1), 1.5)
         let meshes = PencilReflectionModel.backToFrontMeshes
         rasterInFlight = true
         rasterQueue.async { [weak self] in
