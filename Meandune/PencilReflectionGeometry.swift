@@ -391,7 +391,7 @@ enum PencilReflectionTransform {
         let viewDirection = normalized(eye - worldPosition)
         // White-studio key and fill lights. The key is above/left and toward
         // the eye, so the rounded body has a readable light-to-shadow ramp.
-        let keyDirection = normalized(SIMD3<Float>(x: -0.38, y: 0.82, z: -0.62))
+        let keyDirection = normalized(SIMD3<Float>(x: -0.25, y: 0.50, z: -0.83))
         let fillDirection = normalized(SIMD3<Float>(x: 0.72, y: 0.18, z: -0.55))
         let key = pow(
             clamp((simd_dot(worldNormal, keyDirection) + 0.30) / 1.30, lower: 0, upper: 1),
@@ -567,12 +567,13 @@ final class PencilReflectionView: UIView {
     private var smoothing: PencilReflectionSmoothingState?
     private var displayLink: CADisplayLink?
     private let rasterizer = PencilReflectionRasterizer()
-    private var metalView: MTKView?
-    private var metalRenderer: PencilReflectionMetalRenderer?
-    /// Region drawn by the previous frame (in y-down point coordinates,
-    /// matching the renderer's rect). Cleared before the next draw so a
-    /// moving pencil leaves no trails.
-    private var previouslyDrawnPencilRect: CGRect?
+    /// Tiny subview carrying the rasterized pencil as a CALayer image.
+    /// Rendering into a small layer (instead of drawing into this
+    /// full-window view) keeps the backing store pencil-sized, so
+    /// compositing stays cheap and the app never lags behind the Pencil.
+    private let drawingView = UIView()
+    private var lastRenderedPose: PencilHoverPoseData?
+    private var lastRenderedBoundsSize: CGSize = .zero
     private var previousTimestamp: CFTimeInterval = 0
     private var contactTransitionPending = false
     private var softness: Float = 0.00025
@@ -593,15 +594,17 @@ final class PencilReflectionView: UIView {
         isUserInteractionEnabled = false
         contentMode = .redraw
 
-        // No MTKView/Metal here on purpose: creating a CAMetalLayer drawable
-        // (and the offscreen scene textures) while this representable view
-        // enters the window aborts in Metal's texture-descriptor validation
-        // on this iOS/AGX combination (_didMoveFromWindow -> AGXTexture ->
-        // validateWithDevice), no matter how carefully the drawable size is
-        // prepared. The reflection therefore renders through the CPU
-        // rasterizer in draw() below, which involves no Metal textures at
-        // all and cannot hit that abort. metalView/metalRenderer stay nil;
-        // every call site already treats them as optional.
+        drawingView.backgroundColor = .clear
+        drawingView.isOpaque = false
+        drawingView.isUserInteractionEnabled = false
+        addSubview(drawingView)
+
+        // Rendering deliberately stays on the CPU rasterizer into the
+        // small drawingView layer: the earlier MTKView/Metal path aborted
+        // on device while entering the window (texture-descriptor
+        // validation), and a full-window drawable backing store was the
+        // visible lag source. The bounding-box raster plus a
+        // GPU-composited subview layer is both crash-free and smooth.
     }
 
     override func layoutSubviews() {
@@ -617,10 +620,9 @@ final class PencilReflectionView: UIView {
         super.didMoveToWindow()
         if window == nil {
             stopDisplayLink()
-            metalView?.isHidden = true
+            drawingView.layer.contents = nil
         } else {
-            metalView?.contentScaleFactor = window?.screen.scale ?? UIScreen.main.scale
-            metalView?.isHidden = pose == nil
+            drawingView.layer.contentsScale = window?.screen.scale ?? UIScreen.main.scale
             startDisplayLinkIfNeeded()
             requestRender()
         }
@@ -632,7 +634,9 @@ final class PencilReflectionView: UIView {
         displayedPose = nil
         previousTimestamp = 0
         contactTransitionPending = false
-        metalView?.isHidden = true
+        drawingView.layer.contents = nil
+        lastRenderedPose = nil
+        lastRenderedBoundsSize = .zero
     }
 
     /// Apply pose and contact mode as one transition. Entering contact starts
@@ -678,7 +682,8 @@ final class PencilReflectionView: UIView {
             displayedPose = nil
             previousTimestamp = 0
             contactTransitionPending = false
-            metalView?.isHidden = true
+            drawingView.layer.contents = nil
+            lastRenderedPose = nil
             requestRender()
             return
         }
@@ -705,7 +710,6 @@ final class PencilReflectionView: UIView {
                 contactTransitionPending = false
             }
         }
-        metalView?.isHidden = false
         requestRender()
         startDisplayLinkIfNeeded()
     }
@@ -772,42 +776,24 @@ final class PencilReflectionView: UIView {
     }
 
     private func requestRender() {
-        guard let renderer = metalRenderer, let view = metalView,
-              view.superview != nil, view.window != nil,
-              view.bounds.width > 0, view.bounds.height > 0 else {
-            setNeedsDisplay()
-            return
-        }
-        guard let displayedPose, !view.isHidden,
-              bounds.width > 0, bounds.height > 0 else { return }
-        let screen = window?.screen ?? UIScreen.main
-        let sample = PencilReflectionTransform.sample(
-            for: displayedPose,
-            viewSize: bounds.size,
-            nativeScale: screen.nativeScale,
-            pixelSize: screen.nativeBounds.size
-        )
-        let world = PencilReflectionTransform.worldFromModel(for: sample)
-        let projection = PencilReflectionTransform.projection(
-            for: sample,
-            viewSize: bounds.size,
-            millimetersPerPoint: PencilReflectionTransform.millimetersPerPoint(
-                nativeScale: screen.nativeScale,
-                pixelSize: screen.nativeBounds.size
-            )
-        )
-        renderer.render(
-            in: view,
-            worldFromModel: world,
-            projection: projection,
-            sample: sample
-        )
+        renderNow()
     }
 
-    override func draw(_ rect: CGRect) {
-        guard metalRenderer == nil else { return }
-        guard let displayedPose, bounds.width > 0, bounds.height > 0,
-              let context = UIGraphicsGetCurrentContext() else { return }
+    /// Rasterizes the pencil into its bounding box and publishes the image
+    /// to the small drawing subview's layer. The container stays a clear,
+    /// full-window, hit-transparent shell; all pixels (and the backing
+    /// store) live in the pencil-sized subview layer, which the GPU
+    /// composites — no full-screen redraw, no manual clearing, no trails.
+    private func renderNow() {
+        guard let displayedPose, bounds.width > 0, bounds.height > 0 else {
+            drawingView.layer.contents = nil
+            lastRenderedPose = nil
+            return
+        }
+        if bounds.size == lastRenderedBoundsSize,
+           let lastRenderedPose, posesClose(lastRenderedPose, displayedPose) {
+            return
+        }
         let screen = window?.screen ?? UIScreen.main
         let sample = PencilReflectionTransform.sample(
             for: displayedPose,
@@ -824,48 +810,45 @@ final class PencilReflectionView: UIView {
                 pixelSize: screen.nativeBounds.size
             )
         )
-        context.setBlendMode(.normal)
-        context.interpolationQuality = .high
-        // The remembered rect is in the renderer's y-down coordinates;
-        // clearing happens in this context's y-up space, so convert first.
-        func clearRect(for rect: CGRect) -> CGRect {
-            CGRect(
-                x: rect.minX,
-                y: bounds.height - rect.maxY,
-                width: rect.width,
-                height: rect.height
-            )
-        }
+        // Cap the raster at 2x: the reflection is a soft, fogged shadow,
+        // so 2x is visually crisp while keeping per-frame CPU work small.
+        // The layer's contentsScale matches the raster scale, so the
+        // image is presented at exactly the bounding-box size — it can
+        // neither stretch nor be squeezed by layout changes.
+        let rasterScale = min(max(screen.scale, 1), 2)
         guard let rendered = rasterizer.render(
             meshes: PencilReflectionModel.backToFrontMeshes,
             worldFromModel: world,
             projection: projection,
             sample: sample,
             viewSize: bounds.size,
-            pixelScale: screen.scale
+            pixelScale: rasterScale
         ) else {
-            if let previous = previouslyDrawnPencilRect {
-                context.clear(clearRect(for: previous).insetBy(dx: -4, dy: -4))
-                previouslyDrawnPencilRect = nil
-            }
+            drawingView.layer.contents = nil
+            lastRenderedPose = nil
             return
         }
-        // Clear only the region the previous frame drew; clearing the whole
-        // transparent view would punch a visible hole into opaque content
-        // below this layer.
-        if let previous = previouslyDrawnPencilRect {
-            context.clear(clearRect(for: previous).insetBy(dx: -4, dy: -4))
-        }
-        // screenPoint and the rasterizer work in y-down coordinates, while
-        // this context is y-up: flip before drawing so the pencil lands at
-        // its true position instead of mirrored around the view center.
-        context.saveGState()
-        defer { context.restoreGState() }
-        context.translateBy(x: 0, y: bounds.height)
-        context.scaleBy(x: 1, y: -1)
-        context.draw(rendered.image, in: rendered.rect)
-        previouslyDrawnPencilRect = rendered.rect
+        drawingView.frame = rendered.rect
+        drawingView.layer.contentsScale = rasterScale
+        drawingView.layer.contents = rendered.image
+        lastRenderedPose = displayedPose
+        lastRenderedBoundsSize = bounds.size
     }
+
+    private func posesClose(_ a: PencilHoverPoseData, _ b: PencilHoverPoseData) -> Bool {
+        let azimuthDelta = ((b.azimuth - a.azimuth + .pi)
+            .truncatingRemainder(dividingBy: 2 * .pi) - .pi)
+        let rollDelta = ((b.roll - a.roll + .pi)
+            .truncatingRemainder(dividingBy: 2 * .pi) - .pi)
+        return abs(a.location.x - b.location.x) < 0.05
+            && abs(a.location.y - b.location.y) < 0.05
+            && abs(a.altitude - b.altitude) < 0.001
+            && abs(azimuthDelta) < 0.002
+            && abs(a.hoverDistance - b.hoverDistance) < 0.001
+            && abs(rollDelta) < 0.002
+    }
+
+
 }
 
 struct PencilReflectionRepresentable: UIViewRepresentable {

@@ -99,9 +99,13 @@ struct AppTopBarBorderShape: Shape {
 struct AppTopBar: View {
     @Environment(\.colorScheme) private var colorScheme
     let systemInsets: UIEdgeInsets
+    /// Extra leading space reserved for the system traffic-light buttons
+    /// in multitasking windows (zero in full screen).
+    let systemControlsLeadingInset: CGFloat
 
-    init(systemInsets: UIEdgeInsets = .zero) {
+    init(systemInsets: UIEdgeInsets = .zero, systemControlsLeadingInset: CGFloat = 0) {
         self.systemInsets = systemInsets
+        self.systemControlsLeadingInset = systemControlsLeadingInset
     }
 
     var body: some View {
@@ -133,7 +137,8 @@ struct AppTopBar: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.horizontal, 12)
+            .padding(.leading, 12 + systemControlsLeadingInset)
+            .padding(.trailing, 12)
         }
     }
 }
@@ -365,6 +370,12 @@ struct ContentView: View {
         GeometryReader { root in
             let size = root.size
             let insets = systemInsets
+            // In a multitasking window that is smaller than the screen,
+            // iPadOS draws its traffic-light window controls (red/yellow/
+            // green) at the window's top-left corner. The bar must shift
+            // its left buttons right so they never hide underneath.
+            let showsSystemWindowControls = size.width < UIScreen.main.bounds.width - 0.5
+                || size.height < UIScreen.main.bounds.height - 0.5
             let contentTop = insets.top + AppTopBarLayout.dockingLineOffset
             // The floating host uses the full window. The top inset preserves
             // the existing content-area docking geometry while allowing the
@@ -384,10 +395,17 @@ struct ContentView: View {
                     .frame(width: size.width, height: size.height)
                     .allowsHitTesting(false)
                     .zIndex(0)
-                AppTopBar(systemInsets: insets)
+                AppTopBar(
+                    systemInsets: insets,
+                    systemControlsLeadingInset: showsSystemWindowControls ? 80 : 0
+                )
                     .frame(
                         width: size.width,
-                        height: insets.top + AppTopBarLayout.height
+                        // Cap the status-bar allowance: a floating window
+                        // below the system bar can report a much larger
+                        // top inset for its chrome, which would otherwise
+                        // stretch the bar and push the buttons too low.
+                        height: min(insets.top, 24) + AppTopBarLayout.height
                     )
                     .zIndex(2000)
                 ContentArea(state: contentState, toolbarInsets: toolbarInsets)

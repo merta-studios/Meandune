@@ -438,28 +438,17 @@ struct PencilHoverOverlay: View {
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            let windowFrame = contentState.frameInWindow == .zero
-                ? proxy.frame(in: .global)
-                : contentState.frameInWindow
-            let contentOrigin = windowFrame.origin
-            let pose = state.pose.map { pose -> PencilHoverPoseData in
-                PencilHoverPoseData(
-                    location: CGPoint(
-                        x: pose.location.x - contentOrigin.x,
-                        y: pose.location.y - contentOrigin.y
-                    ),
-                    altitude: pose.altitude,
-                    azimuth: pose.azimuth,
-                    hoverDistance: pose.hoverDistance,
-                    roll: pose.roll
-                )
-            }
+        // Full-window and unclipped: the reflection must appear over the
+        // toolbar and the top bar too, never cut at a layer edge. Pose
+        // locations are already in window coordinates (recognizers and
+        // touches report there, and this overlay fills the window), so
+        // no origin subtraction is applied — subtracting a stale or
+        // safe-area-shifted origin was one source of wrong positions.
+        GeometryReader { _ in
             ZStack {
-                if let pose {
-                    // Hover and contact poses share the same azimuth convention.
-                    // Do not transform the angle again: the release fade must
-                    // retain exactly the same orientation.
+                if let pose = state.pose {
+                    // Hover and contact poses share the same azimuth
+                    // convention; the release fade keeps the orientation.
                     PencilReflectionRepresentable(
                         pose: pose,
                         isTouching: state.isTouching
@@ -467,7 +456,6 @@ struct PencilHoverOverlay: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
             .opacity(state.visibility)
             .animation(.linear(duration: state.fadeDuration), value: state.visibility)
             .allowsHitTesting(false)

@@ -285,6 +285,43 @@ enum ToolbarDockGeometry {
     /// Recompute a toolbar center without moving the gripper along the bar's
     /// long axis. Only the cross axis is clamped: growing a bar at an edge must
     /// not recenter it and make the six dots slide sideways.
+    /// Leading-edge anchor for width-only changes. In local coordinates
+    /// the gripper end is the leading edge; after the side-dock
+    /// quarter-turn it is the screen's top edge. The cross axis stays
+    /// settled-clamped while the long axis is deliberately unclamped:
+    /// existing controls must not move, overflow is clipped instead.
+    static func centerPreservingLeadingEdge(
+        center: CGPoint,
+        visibleSize: CGSize,
+        container: CGSize,
+        dock: ToolbarDockSide,
+        safeAreaInsets: UIEdgeInsets,
+        newVisibleSize: CGSize
+    ) -> CGPoint {
+        var newCenter = center
+        let newBounds = boundsSize(for: newVisibleSize, dock: dock, in: container)
+        switch dock {
+        case .top, .bottom:
+            newCenter.x = center.x - visibleSize.width / 2 + newVisibleSize.width / 2
+            let range = verticalRange(
+                for: newBounds,
+                in: container,
+                safeAreaInsets: safeAreaInsets,
+                additionalTopClearance: requiresTopBarClearance(dock) ? AppTopBarLayout.height : 0
+            )
+            newCenter.y = clamp(center.y, in: range)
+        case .leading, .trailing:
+            newCenter.y = center.y - visibleSize.width / 2 + newVisibleSize.width / 2
+            let range = horizontalRange(
+                for: newBounds,
+                in: container,
+                safeAreaInsets: safeAreaInsets
+            )
+            newCenter.x = clamp(center.x, in: range)
+        }
+        return newCenter
+    }
+
     static func centerPreservingGripper(
         gripper: CGPoint,
         for container: CGSize,
@@ -662,6 +699,11 @@ struct ToolbarDockPositionMemory {
     let dock: ToolbarDockSide
     let safeAreaInsets: UIEdgeInsets
     private(set) var naturalWidth: CGFloat
+    /// Settled center + local visible size at capture time. Width-only
+    /// changes anchor the leading edge from these two values, so contents
+    /// keep their exact screen positions (see centerPreservingLeadingEdge).
+    let center: CGPoint
+    let visibleSize: CGSize
     private let travelRatio: CGFloat
     private let gripperAnchor: CGPoint
 
@@ -687,6 +729,8 @@ struct ToolbarDockPositionMemory {
             dock: dock,
             safeAreaInsets: safeAreaInsets
         )
+        self.center = settled
+        self.visibleSize = visibleSize
         self.gripperAnchor = ToolbarDockGeometry.gripperCenter(
             forToolbarCenter: settled,
             visibleSize: visibleSize,
@@ -727,6 +771,26 @@ struct ToolbarDockPositionMemory {
             visibleSize: visible,
             dock: dock,
             safeAreaInsets: safeAreaInsets
+        )
+    }
+
+    /// Anchor a pure content-width change to the leading edge: every
+    /// existing control keeps its exact screen position and only the far
+    /// edge moves, clipping whatever no longer fits.
+    func centerPreservingLeadingEdge(for newNaturalWidth: CGFloat) -> CGPoint {
+        let visible = ToolbarDockGeometry.visibleSize(
+            for: containerSize,
+            dock: dock,
+            safeAreaInsets: safeAreaInsets,
+            naturalWidth: newNaturalWidth
+        )
+        return ToolbarDockGeometry.centerPreservingLeadingEdge(
+            center: center,
+            visibleSize: visibleSize,
+            container: containerSize,
+            dock: dock,
+            safeAreaInsets: safeAreaInsets,
+            newVisibleSize: visible
         )
     }
 
