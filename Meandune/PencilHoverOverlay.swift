@@ -26,6 +26,11 @@ final class PencilHoverOverlayState: ObservableObject {
     @Published var visibility: CGFloat = 0
     @Published var fadeDuration: TimeInterval = 0.3
     @Published var isTouching = false
+    /// Diagnostics (.26): live render geometry for the debug HUD.
+    @Published var debugBounds: CGSize = .zero
+    @Published var debugRenderedRect: CGRect = .zero
+    @Published var debugRenderInFlight = false
+    @Published var debugRenderCount = 0
 
     private var generation = 0
     private var sessionTransition = false
