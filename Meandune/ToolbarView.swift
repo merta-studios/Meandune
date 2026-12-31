@@ -1737,6 +1737,10 @@ struct ToolbarView: View {
         .padding(.horizontal, ToolbarLayout.mainSectionPadding)
         .padding(.vertical, 6)
         .frame(width: ToolbarLayout.mainSectionWidth, height: ToolbarLayout.sectionHeight)
+        // The selection-circle spring is scoped to this section only, so
+        // width/position corrections elsewhere stay instantaneous and no
+        // existing control ever slides when the bar grows or shrinks.
+        .animation(.spring(response: 0.55, dampingFraction: 0.85), value: selectedMainTool)
     }
 
     private func mainToolButton(_ tool: MainTool) -> some View {
@@ -1775,10 +1779,12 @@ struct ToolbarView: View {
                 // Selection is committed only by Button's release action. The
                 // transient press layer is then removed instead of flashing
                 // blue; matchedGeometryEffect moves the persistent circle.
+                // Deliberately NO withAnimation here: it would also animate
+                // the bar's width/position corrections and make every
+                // existing control slide. The selection spring is scoped
+                // to mainToolsSection (.animation(value: selectedMainTool)).
                 mainPressed = nil
-                withAnimation(.spring(response: 0.55, dampingFraction: 0.85)) {
-                    selectedMainTool = tool
-                }
+                selectedMainTool = tool
             }
         )
     }
@@ -1810,6 +1816,7 @@ struct ToolbarView: View {
         .padding(.horizontal, ToolbarLayout.mainSectionPadding)
         .padding(.vertical, 6)
         .frame(width: ToolbarLayout.subtoolSectionWidth, height: ToolbarLayout.sectionHeight)
+        .animation(.spring(response: 0.55, dampingFraction: 0.85), value: selectedSubtool)
     }
 
     private func subtoolButton(_ tool: Subtool, isActive: Bool) -> some View {
@@ -1844,10 +1851,12 @@ struct ToolbarView: View {
                 }
             },
             action: {
+                // No withAnimation: switching subtools can change the bar
+                // width (pen details appear/disappear), which must stay
+                // instantaneous. The selection spring is scoped to
+                // subtoolsSection.
                 subPressed = nil
-                withAnimation(.spring(response: 0.55, dampingFraction: 0.85)) {
-                    selectedSubtool = tool
-                }
+                selectedSubtool = tool
             }
         )
     }
@@ -1855,24 +1864,29 @@ struct ToolbarView: View {
     @ViewBuilder
     private func eraserSubtoolsSection(isActive: Bool) -> some View {
         let verticalDock = toolbarDockSide == .leading || toolbarDockSide == .trailing
-        // Deliberately the simplest possible construction: an eager row of
-        // the three subtools in a fixed frame (no lazy grid, no reading-
-        // order remapping) — the proven button row without the detail
-        // page. After the side-dock quarter-turn this single local row
-        // reads as a screen column, topmost first.
-        let buttons = HStack(spacing: ToolbarLayout.gridSpacing) {
+        // Exactly the pencil subtools section's proven construction: a
+        // lazy grid of fixed 40pt buttons in the fixed section frame.
+        // Horizontal docks add the selected type's title above the row
+        // (buttons sit slightly below the middle); side docks show the
+        // plain grid, which the quarter-turn reads as a top-to-bottom
+        // column. No reading-order remapping: local left-to-right IS
+        // screen top-to-bottom after the turn.
+        let grid = LazyVGrid(
+            columns: Array(
+                repeating: GridItem(.fixed(ToolbarLayout.buttonSize), spacing: ToolbarLayout.gridSpacing),
+                count: 3
+            ),
+            spacing: ToolbarLayout.gridSpacing
+        ) {
             ForEach(EraserSubtool.allCases, id: \.self) { tool in
                 eraserSubtoolButton(tool, isActive: isActive)
             }
         }
         if verticalDock {
-            buttons
+            grid
                 .padding(.horizontal, ToolbarLayout.mainSectionPadding)
                 .padding(.vertical, 6)
-                .frame(
-                    width: ToolbarLayout.eraserSubtoolSectionWidth,
-                    height: ToolbarLayout.sectionHeight
-                )
+                .frame(width: ToolbarLayout.eraserSubtoolSectionWidth, height: ToolbarLayout.sectionHeight)
         } else {
             VStack(spacing: 2) {
                 // One title belongs to the selection, not to every possible
@@ -1883,14 +1897,11 @@ struct ToolbarView: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .foregroundStyle(ToolbarColors.icon(for: colorScheme))
                     .animation(.easeInOut(duration: 0.18), value: selectedEraserSubtool)
-                buttons
+                grid
             }
             .padding(.horizontal, ToolbarLayout.mainSectionPadding)
             .padding(.vertical, 4)
-            .frame(
-                width: ToolbarLayout.eraserSubtoolSectionWidth,
-                height: ToolbarLayout.sectionHeight
-            )
+            .frame(width: ToolbarLayout.eraserSubtoolSectionWidth, height: ToolbarLayout.sectionHeight)
         }
     }
 
@@ -1927,9 +1938,7 @@ struct ToolbarView: View {
             },
             action: {
                 eraserPressed = nil
-                withAnimation(.spring(response: 0.55, dampingFraction: 0.85)) {
-                    selectedEraserSubtool = tool
-                }
+                selectedEraserSubtool = tool
             }
         )
     }

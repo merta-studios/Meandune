@@ -35,6 +35,11 @@ final class PencilHoverOverlayState: ObservableObject {
     private var estimatedPoses: [ObjectIdentifier: [NSNumber: PencilHoverPoseData]] = [:]
     private var hoverRecognizerActive = false
     private var suppressHoverUntilExit = false
+    /// Last altitude/azimuth/roll seen from the UIKit hover recognizers.
+    /// The location-only SwiftUI hover source reuses them so the
+    /// reflection keeps tracking (with the correct tilt) even where the
+    /// recognizers are starved.
+    private var lastHoverAngles: (altitude: CGFloat, azimuth: CGFloat, hoverDistance: CGFloat, roll: CGFloat)?
 
     private init() {}
 
@@ -133,10 +138,37 @@ final class PencilHoverOverlayState: ObservableObject {
         millimetersPerPoint: CGFloat = 1
     ) {
         guard !shouldSuppressHover else { return }
+        lastHoverAngles = (newPose.altitude, newPose.azimuth, newPose.hoverDistance, newPose.roll)
         // No quarter-turn calibration here: the reflection is a mirror of
         // the real pencil, so the raw azimuth must match the physical pen
         // for hover and contact alike (see PencilReflectionGeometry).
         show(newPose, millimetersPerPoint: millimetersPerPoint)
+    }
+
+    /// Location-only hover (SwiftUI continuous hover over the full-window
+    /// content area). Angles come from the last recognizer pose so the
+    /// tilt stays correct; suppressed during contact exactly like
+    /// recognizer hover.
+    func showHoverLocation(_ location: CGPoint) {
+        guard location.x.isFinite, location.y.isFinite, !shouldSuppressHover else { return }
+        let angles = lastHoverAngles
+            ?? (altitude: CGFloat.pi / 3, azimuth: 0, hoverDistance: 0, roll: 0)
+        show(
+            PencilHoverPoseData(
+                location: location,
+                altitude: angles.altitude,
+                azimuth: angles.azimuth,
+                hoverDistance: angles.hoverDistance,
+                roll: angles.roll
+            )
+        )
+    }
+
+    /// SwiftUI location hover ended: hand control back to the recognizers.
+    /// Only hide when no recognizer session is active either.
+    func swiftUILocationEnded() {
+        guard !isTouching, !hoverRecognizerActive else { return }
+        hideHover()
     }
 
     /// Hide only a hover session. An active contact must remain visible even
@@ -466,10 +498,14 @@ struct PencilHoverOverlay: View {
                 if let pose = state.pose {
                     // Hover and contact poses share the same azimuth
                     // convention; the release fade keeps the orientation.
+                    // The representable must fill the window: pose and
+                    // raster geometry are computed in window coordinates,
+                    // and a smaller platform view would offset or clip it.
                     PencilReflectionRepresentable(
                         pose: pose,
                         isTouching: state.isTouching
                     )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
