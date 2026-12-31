@@ -212,11 +212,15 @@ final class PencilReflectionRasterizer {
         guard let image = context.makeImage() else { return nil }
         return (
             image,
+            // The rect MUST match the image's pixel aspect exactly:
+            // width/height are rounded pixel counts, so returning the
+            // unrounded box size made the layer stretch/squash the image
+            // by the rounding delta (worst on small boxes at steep angles).
             CGRect(
                 x: CGFloat(boxMin.x),
                 y: CGFloat(boxMin.y),
-                width: CGFloat(boxWidth),
-                height: CGFloat(boxHeight)
+                width: CGFloat(width) / CGFloat(scale),
+                height: CGFloat(height) / CGFloat(scale)
             ),
             // The scale actually used after the pixel cap: the layer's
             // contentsScale must match the image's pixel density exactly,

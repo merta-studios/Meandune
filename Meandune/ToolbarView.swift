@@ -822,6 +822,15 @@ struct ToolbarView: View {
                     dock: dock
                 )
                 .position(x: center.x, y: center.y)
+                // The width anchor changes the position in the same pass
+                // as the tool selection. Without this, the selection
+                // spring scoped to mainToolsSection leaks onto the bar's
+                // position (SwiftUI implicit animations propagate to
+                // sibling layout changes in the same transaction) and
+                // every control visibly slides with spring overshoot.
+                // Keyed to naturalWidth, so drag/settle animations (which
+                // don't change the width) are unaffected.
+                .animation(nil, value: naturalWidth)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onAppear {
@@ -1099,18 +1108,21 @@ struct ToolbarView: View {
     }
 
     private func toolPages() -> some View {
+        // Only the selected page is in the tree. The previous design kept
+        // every page mounted at opacity 0 — and pages that start invisible
+        // never realized their content on device (the eraser page stayed
+        // empty through three different section constructions while the
+        // initially-selected pencil page worked, because it had been
+        // visible since launch). Conditional insertion realizes eagerly,
+        // and the opacity transition keeps the crossfade between pages.
         ZStack(alignment: .topLeading) {
-            ForEach(MainTool.allCases, id: \.self) { tool in
-                toolPage(for: tool)
-                    .frame(
-                        width: toolPageWidth(for: tool),
-                        height: ToolbarLayout.sectionHeight
-                    )
-                    .opacity(selectedMainTool == tool ? 1 : 0)
-                    .allowsHitTesting(selectedMainTool == tool)
-                    .animation(pageAnimation, value: selectedMainTool)
-                    .animation(nil, value: toolPageWidth(for: tool))
-            }
+            toolPage(for: selectedMainTool)
+                .id(selectedMainTool)
+                .frame(
+                    width: toolPageWidth(for: selectedMainTool),
+                    height: ToolbarLayout.sectionHeight
+                )
+                .transition(.opacity)
         }
         .frame(
             width: currentToolPageWidth,
@@ -1118,6 +1130,7 @@ struct ToolbarView: View {
         )
         .clipped()
         .animation(nil, value: currentToolPageWidth)
+        .animation(pageAnimation, value: selectedMainTool)
     }
 
     @ViewBuilder
@@ -1889,29 +1902,40 @@ struct ToolbarView: View {
     @ViewBuilder
     private func eraserSubtoolsSection(isActive: Bool) -> some View {
         let verticalDock = toolbarDockSide == .leading || toolbarDockSide == .trailing
-        // Dead-simple explicit construction: a fixed row of the three
-        // subtool buttons centered in the fixed section frame, with the
-        // selected type's title overlaid above the row on horizontal
-        // docks (buttons sit slightly below the middle, title above).
-        // Side docks get the plain row — the quarter-turn reads it as a
-        // top-to-bottom column. No grids and no measuring stacks: every
-        // size here is fixed, so nothing can collapse.
-        HStack(spacing: ToolbarLayout.gridSpacing) {
+        // Eager construction only (no lazy grid): the section must realize
+        // its buttons the moment the page is inserted. The selected type's
+        // title sits above the row on horizontal docks (buttons slightly
+        // below the middle); side docks show the plain row, which the
+        // quarter-turn reads as a screen column.
+        let buttons = HStack(spacing: ToolbarLayout.gridSpacing) {
             ForEach(EraserSubtool.allCases, id: \.self) { tool in
                 eraserSubtoolButton(tool, isActive: isActive)
             }
         }
-        .padding(.top, verticalDock ? 0 : 10)
-        .frame(width: ToolbarLayout.eraserSubtoolSectionWidth, height: ToolbarLayout.sectionHeight)
-        .overlay(alignment: .top) {
-            if !verticalDock {
+        if verticalDock {
+            buttons
+                .padding(.horizontal, ToolbarLayout.mainSectionPadding)
+                .padding(.vertical, 6)
+                .frame(
+                    width: ToolbarLayout.eraserSubtoolSectionWidth,
+                    height: ToolbarLayout.sectionHeight
+                )
+        } else {
+            VStack(spacing: 2) {
                 Text(selectedEraserSubtool.title)
                     .font(AppTypography.font(size: 9))
                     .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .center)
                     .foregroundStyle(ToolbarColors.icon(for: colorScheme))
-                    .padding(.top, 16)
                     .animation(.easeInOut(duration: 0.18), value: selectedEraserSubtool)
+                buttons
             }
+            .padding(.horizontal, ToolbarLayout.mainSectionPadding)
+            .padding(.vertical, 4)
+            .frame(
+                width: ToolbarLayout.eraserSubtoolSectionWidth,
+                height: ToolbarLayout.sectionHeight
+            )
         }
     }
 

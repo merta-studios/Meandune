@@ -501,6 +501,64 @@ enum FloatingWindowGeometry {
     }
 }
 
+/// Reports the bubble view's own bounds converted to window coordinates.
+/// Attached inside `FloatingWindow`, this is the ground truth for outside-
+/// touch dismissal — it cannot drift from the rendered bubble the way
+/// separately computed host/container frames repeatedly did.
+struct BubbleFrameObserver: UIViewRepresentable {
+    let onFrameChanged: (CGRect) -> Void
+
+    func makeUIView(context: Context) -> BubbleFrameProbeView {
+        let view = BubbleFrameProbeView()
+        view.onFrameChanged = onFrameChanged
+        return view
+    }
+
+    func updateUIView(_ view: BubbleFrameProbeView, context: Context) {
+        view.onFrameChanged = onFrameChanged
+        view.refresh()
+    }
+
+    static func dismantleUIView(_ view: BubbleFrameProbeView, coordinator: Coordinator) {
+        view.onFrameChanged = nil
+    }
+}
+
+final class BubbleFrameProbeView: UIView {
+    var onFrameChanged: ((CGRect) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        refresh()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        refresh()
+    }
+
+    func refresh() {
+        guard let window else { return }
+        onFrameChanged?(convert(bounds, to: window))
+    }
+}
+
 struct FloatingWindowHost: View {
     @ObservedObject var contentState: ContentAreaState
     @ObservedObject private var manager: FloatingWindowManager
@@ -525,12 +583,6 @@ struct FloatingWindowHost: View {
                     anchor: anchor,
                     container: proxy.size
                 )
-                // The exact rendered bubble rect in window coordinates:
-                // the single source of truth for outside-touch dismissal.
-                let windowFrame = frame.offsetBy(
-                    dx: visibleFrame.minX,
-                    dy: visibleFrame.minY
-                )
                 FloatingWindow(
                     configuration: configuration,
                     frame: frame,
@@ -540,12 +592,10 @@ struct FloatingWindowHost: View {
                 .position(x: frame.midX, y: frame.midY)
                 .id(configuration.id)
                 .zIndex(3000)
-                .onAppear {
-                    manager.updateBubbleFrameInWindow(windowFrame)
-                }
-                .onChange(of: windowFrame) { newFrame in
-                    manager.updateBubbleFrameInWindow(newFrame)
-                }
+                // NOTE: the bubble rect for dismissal is reported by the
+                // ground-truth BubbleFrameObserver inside FloatingWindow,
+                // not computed here (host/container math drifted from the
+                // rendered bubble repeatedly).
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -705,6 +755,15 @@ struct FloatingWindow: View {
                 .offset(tailOrigin)
         }
         .frame(width: frame.width, height: frame.height)
+        // Ground-truth hit rect: this probe lives INSIDE the bubble view,
+        // so its window-converted bounds are by construction the exact
+        // rect being drawn — independent of any host-side frame math.
+        .background(
+            BubbleFrameObserver { rect in
+                FloatingWindowManager.shared.updateBubbleFrameInWindow(rect)
+            }
+            .allowsHitTesting(false)
+        )
         .shadow(
             color: colorScheme == .dark
                 ? Color.black.opacity(0.35)
