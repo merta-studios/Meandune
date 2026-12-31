@@ -589,58 +589,19 @@ final class PencilReflectionView: UIView {
         isUserInteractionEnabled = false
         contentMode = .redraw
 
-        // Metal keeps the reflection smooth at native resolution. The CPU
-        // rasterizer remains a fallback for devices without a Metal device.
-        if let device = MTLCreateSystemDefaultDevice(),
-           let renderer = PencilReflectionMetalRenderer(device: device) {
-            let initialFrame = CGRect(
-                origin: .zero,
-                size: CGSize(width: max(bounds.width, 1), height: max(bounds.height, 1))
-            )
-            let view = MTKView(frame: initialFrame, device: device)
-            view.colorPixelFormat = .bgra8Unorm
-            // Depth belongs to the offscreen scene pass, not the final pass.
-            view.depthStencilPixelFormat = .invalid
-            // The final fullscreen pass stays single-sample; anti-aliasing
-            // happens in the renderer's multisampled scene pass (resolved
-            // into the texture the final pass samples).
-            view.sampleCount = 1
-            view.autoResizeDrawable = true
-            view.contentScaleFactor = UIScreen.main.scale
-            view.preferredFramesPerSecond = 60
-            view.isOpaque = false
-            view.backgroundColor = .clear
-            view.isUserInteractionEnabled = false
-            view.isAccessibilityElement = false
-            view.accessibilityElementsHidden = true
-            view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            view.isHidden = true
-            metalView = view
-            metalRenderer = renderer
-            // Deliberately NOT added as a subview yet: the representable
-            // starts with a zero frame, and an MTKView entering a window
-            // with a zero drawable size aborts in Metal's texture
-            // descriptor validation (_didMoveFromWindow -> AGXTexture).
-            // layoutSubviews adds it once real bounds exist.
-        }
+        // No MTKView/Metal here on purpose: creating a CAMetalLayer drawable
+        // (and the offscreen scene textures) while this representable view
+        // enters the window aborts in Metal's texture-descriptor validation
+        // on this iOS/AGX combination (_didMoveFromWindow -> AGXTexture ->
+        // validateWithDevice), no matter how carefully the drawable size is
+        // prepared. The reflection therefore renders through the CPU
+        // rasterizer in draw() below, which involves no Metal textures at
+        // all and cannot hit that abort. metalView/metalRenderer stay nil;
+        // every call site already treats them as optional.
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if bounds.width > 0, bounds.height > 0, let metalView,
-           metalView.superview == nil {
-            let scale = window?.screen.scale ?? UIScreen.main.scale
-            metalView.contentScaleFactor = scale
-            metalView.frame = bounds
-            metalView.drawableSize = CGSize(
-                width: max(1, (bounds.width * scale).rounded()),
-                height: max(1, (bounds.height * scale).rounded())
-            )
-            addSubview(metalView)
-            metalView.isHidden = pose == nil
-        }
-        metalView?.contentScaleFactor = window?.screen.scale ?? UIScreen.main.scale
-        metalView?.frame = bounds
         requestRender()
     }
 
