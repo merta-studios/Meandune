@@ -670,6 +670,20 @@ final class MeanduneGeometryTests: XCTestCase {
             dock: .top,
             safeAreaInsets: oldInsets
         )
+        let settled = ToolbarDockGeometry.settledCenter(
+            center,
+            for: container,
+            visibleSize: visible,
+            dock: .top,
+            safeAreaInsets: oldInsets
+        )
+        let ratio = ToolbarDockGeometry.travelRatio(
+            for: settled,
+            in: container,
+            visibleSize: visible,
+            dock: .top,
+            safeAreaInsets: oldInsets
+        )
         let memory = ToolbarDockPositionMemory(
             containerSize: container,
             center: center,
@@ -686,22 +700,17 @@ final class MeanduneGeometryTests: XCTestCase {
             safeAreaInsets: newInsets
         )
         let expected = ToolbarDockGeometry.center(
-            forTravelRatio: 0.5,
+            forTravelRatio: ratio,
             dock: .top,
             in: resized,
             visibleSize: expectedVisible,
             safeAreaInsets: newInsets
         )
         assertPoint(updated, expected)
-        assertPoint(
-            updated,
-            ToolbarDockGeometry.initialCenter(
-                for: resized,
-                dock: .top,
-                safeAreaInsets: newInsets
-            )
-        )
-        XCTAssertNotEqual(updated, memory.center(for: resized))
+        // Dock-edge distance is the same edge margin on every side,
+        // independent of the safe-area insets.
+        let bounds = ToolbarDockGeometry.boundsSize(for: expectedVisible, dock: .top, in: resized)
+        XCTAssertEqual(updated.y, ToolbarLayout.edgeMargin + bounds.height / 2, accuracy: 0.01)
     }
 
     func testVerticalScrollingAndMiniWindowAnimationConstants() {

@@ -324,7 +324,7 @@ final class PencilHoverController: NSObject {
     private let rootRecognizer: UIHoverGestureRecognizer
     private weak var attachedView: UIView?
     private weak var attachedRootView: UIView?
-    private var hoverSessionActive = false
+    private var activeHoverRecognizers: Set<UIHoverGestureRecognizer> = []
 
     init(state: PencilHoverOverlayState) {
         self.state = state
@@ -362,7 +362,7 @@ final class PencilHoverController: NSObject {
         attachedRootView?.removeGestureRecognizer(rootRecognizer)
         attachedView = nil
         attachedRootView = nil
-        hoverSessionActive = false
+        activeHoverRecognizers.removeAll()
         state.reset()
     }
 
@@ -370,16 +370,22 @@ final class PencilHoverController: NSObject {
         guard let view = attachedView else { return }
         switch sender.state {
         case .began:
-            hoverSessionActive = true
+            activeHoverRecognizers.insert(sender)
             state.hoverBegan()
             updateHover(sender, in: view)
         case .changed:
-            guard hoverSessionActive else { return }
+            guard activeHoverRecognizers.contains(sender) else { return }
             updateHover(sender, in: view)
         case .ended, .cancelled, .failed:
-            hoverSessionActive = false
-            state.hoverEnded()
-            state.hideHover()
+            activeHoverRecognizers.remove(sender)
+            // Two recognizers (window + root view) feed one shared state;
+            // only the last one ending closes the session. A single
+            // shared boolean let either recognizer kill (and freeze)
+            // the other's live poses.
+            if activeHoverRecognizers.isEmpty {
+                state.hoverEnded()
+                state.hideHover()
+            }
         default:
             break
         }

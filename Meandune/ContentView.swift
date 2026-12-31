@@ -397,7 +397,7 @@ struct ContentView: View {
                     .zIndex(0)
                 AppTopBar(
                     systemInsets: insets,
-                    systemControlsLeadingInset: showsSystemWindowControls ? 80 : 0
+                    systemControlsLeadingInset: showsSystemWindowControls ? 48 : 0
                 )
                     .frame(
                         width: size.width,

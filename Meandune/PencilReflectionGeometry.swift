@@ -573,6 +573,7 @@ final class PencilReflectionView: UIView {
     /// compositing stays cheap and the app never lags behind the Pencil.
     private let drawingView = UIView()
     private var lastRenderedPose: PencilHoverPoseData?
+    private var pendingRender = false
     private var lastRenderedBoundsSize: CGSize = .zero
     private var previousTimestamp: CFTimeInterval = 0
     private var contactTransitionPending = false
@@ -729,6 +730,7 @@ final class PencilReflectionView: UIView {
 
     @objc private func advanceDisplayLink(_ link: CADisplayLink) {
         guard let targetPose = pose else {
+            renderNow()
             stopDisplayLink()
             return
         }
@@ -767,15 +769,23 @@ final class PencilReflectionView: UIView {
                 && abs(displayedPose.hoverDistance - targetPose.hoverDistance) < 0.001
                 && abs(rollDelta) < 0.002
             if converged {
-                requestRender()
+                renderNow()
                 stopDisplayLink()
                 return
             }
         }
-        requestRender()
+        renderNow()
     }
 
     private func requestRender() {
+        // While the display link is smoothing toward the newest pose, it
+        // owns rendering (one raster per tick). Immediate renders from
+        // SwiftUI updates would rasterize the same movement twice and
+        // block the main thread during layout.
+        if displayLink != nil {
+            pendingRender = true
+            return
+        }
         renderNow()
     }
 
@@ -785,6 +795,7 @@ final class PencilReflectionView: UIView {
     /// store) live in the pencil-sized subview layer, which the GPU
     /// composites — no full-screen redraw, no manual clearing, no trails.
     private func renderNow() {
+        pendingRender = false
         guard let displayedPose, bounds.width > 0, bounds.height > 0 else {
             drawingView.layer.contents = nil
             lastRenderedPose = nil
@@ -810,12 +821,13 @@ final class PencilReflectionView: UIView {
                 pixelSize: screen.nativeBounds.size
             )
         )
-        // Cap the raster at 2x: the reflection is a soft, fogged shadow,
-        // so 2x is visually crisp while keeping per-frame CPU work small.
-        // The layer's contentsScale matches the raster scale, so the
-        // image is presented at exactly the bounding-box size — it can
-        // neither stretch nor be squeezed by layout changes.
-        let rasterScale = min(max(screen.scale, 1), 2)
+        // Native raster resolution inside the (small) bounding box: the
+        // pixel-count cap in the rasterizer still bounds worst-case
+        // work, and renders are skipped while the smoothed pose barely
+        // moves. The layer's contentsScale matches the raster scale, so
+        // the image is presented at exactly the bounding-box size — it
+        // can neither stretch nor be squeezed by layout changes.
+        let rasterScale = max(screen.scale, 1)
         guard let rendered = rasterizer.render(
             meshes: PencilReflectionModel.backToFrontMeshes,
             worldFromModel: world,

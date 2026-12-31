@@ -24,7 +24,7 @@ final class PencilReflectionRasterizer {
 
     // A full-screen 2x buffer can otherwise consume hundreds of megabytes on
     // a large iPad. The image is scaled back to the UIView's point size.
-    private static let maximumPixelCount = 2_000_000
+    private static let maximumPixelCount = 1_200_000
     private static let maximumDimension = 4_096
 
     private var pixelWidth = 0

@@ -486,20 +486,22 @@ enum ToolbarDockGeometry {
         in container: CGSize,
         safeAreaInsets: UIEdgeInsets = .zero
     ) -> ClosedRange<CGFloat> {
-        let availableWidth = max(
-            0,
-            container.width - safeAreaInsets.left - safeAreaInsets.right
-        )
+        _ = safeAreaInsets
+        // Equal distance from the window edges on every side: the same
+        // margin to the physical container edge everywhere. Safe-area
+        // insets differ per edge (the top one also carries the app top
+        // bar's docking offset) and made top/bottom look farther away.
+        let availableWidth = max(0, container.width)
         guard bounds.width < availableWidth else {
-            let center = safeAreaInsets.left + availableWidth / 2
+            let center = availableWidth / 2
             return center...center
         }
         let margin = min(
             ToolbarLayout.edgeMargin,
             max(0, (availableWidth - bounds.width) / 2)
         )
-        let lower = safeAreaInsets.left + margin + bounds.width / 2
-        let upper = container.width - safeAreaInsets.right - margin - bounds.width / 2
+        let lower = margin + bounds.width / 2
+        let upper = container.width - margin - bounds.width / 2
         return lower...max(lower, upper)
     }
 
@@ -509,23 +511,20 @@ enum ToolbarDockGeometry {
         safeAreaInsets: UIEdgeInsets = .zero,
         additionalTopClearance: CGFloat = 0
     ) -> ClosedRange<CGFloat> {
-        let top = safeAreaInsets.top + additionalTopClearance
-        let availableHeight = max(
-            0,
-            container.height - top - safeAreaInsets.bottom
-        )
+        _ = safeAreaInsets
+        _ = additionalTopClearance
+        // Equal distance from the window edges on every side (see
+        // horizontalRange): identical margin to the top and bottom edges.
+        let availableHeight = max(0, container.height)
         guard bounds.height < availableHeight else {
-            let center = top + availableHeight / 2
+            let center = availableHeight / 2
             return center...center
         }
         let margin = min(
             ToolbarLayout.edgeMargin,
             max(0, (availableHeight - bounds.height) / 2)
         )
-        let lower = top + margin + bounds.height / 2
-        // The same edge distance on every side: the lower bound is measured
-        // from the screen's bottom edge with the identical margin (the
-        // bottom safe-area inset must not add extra distance there).
+        let lower = margin + bounds.height / 2
         let upper = container.height - margin - bounds.height / 2
         return lower...max(lower, upper)
     }
