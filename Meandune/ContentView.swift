@@ -172,7 +172,7 @@ struct AppTopBar: View {
         let allowance = min(systemInsets.top, 24)
         // Below the system bar the row sits a tiny bit higher; on/under
         // the system bar the established allowance stays untouched.
-        return allowance > 0 ? allowance : -4
+        return allowance > 0 ? allowance : -6
     }
 }
 
@@ -366,7 +366,14 @@ struct ContentArea: View {
                 // dismissal) are starved — they only ever fired over the
                 // bar. This clear layer makes the canvas a real hit target
                 // (it sits below every control, so buttons still win).
-                Color.clear
+                // NOTE: a bare Color.clear has NO hit area in SwiftUI
+                // (fully transparent views are not tappable — verified);
+                // Rectangle + contentShape is what makes the canvas a
+                // real target for touches AND hover. This was the root
+                // cause of a dozen failed canvas fixes.
+                Rectangle()
+                    .fill(Color.clear)
+                    .contentShape(Rectangle())
                     // Any input beginning on the bare canvas closes the
                     // mini-window. This gesture lives on the canvas view
                     // itself — the very view that receives the touch — so

@@ -132,9 +132,11 @@ enum PencilReflectionTransform {
     static let maximumHoverHeight: Float = 20
     static let sphereCenterZ: Float = -82.32
     static let sphereRadius: Float = 0.68
-    /// A small physical separation between the touch point and reflected tip.
-    /// Keep this subtle; the reflection should not look detached from the Pencil.
-    static let tipGapMillimeters: Float = 0.35
+    /// Physical separation between the touch point and the reflected
+    /// model along the pencil axis. At model scale (pencil ≈ 165 units)
+    /// this reads as a clearly visible gap on screen, so the model's
+    /// tip/shaft start never merges with the real Pencil.
+    static let tipGapMillimeters: Float = 4.5
     // Keep the complete pencil visible throughout the canvas. Fog is only a
     // safeguard beyond the useful reflection range, not a reason for the
     // shaft or tip to disappear at ordinary hover heights.
@@ -357,9 +359,9 @@ enum PencilReflectionTransform {
         // Neutral white-studio materials. The tip remains slightly darker,
         // but neither material carries the old warm/yellow cast.
         if isTip || modelPosition.z < -74.48 {
-            return SIMD3<Float>(x: 0.90, y: 0.92, z: 0.96)
+            return SIMD3<Float>(x: 0.93, y: 0.94, z: 0.97)
         }
-        return SIMD3<Float>(x: 0.96, y: 0.97, z: 0.99)
+        return SIMD3<Float>(x: 0.97, y: 0.98, z: 1.00)
     }
 
     /// Linear-light shader calculation from section 7 of the guide. The text
@@ -386,37 +388,47 @@ enum PencilReflectionTransform {
             z: -eyeHeight
         )
         let viewDirection = normalized(eye - worldPosition)
-        // White-studio key and fill lights. The key is above/left and toward
-        // the eye, so the rounded body has a readable light-to-shadow ramp.
-        let keyDirection = normalized(SIMD3<Float>(x: -0.25, y: 0.50, z: -0.83))
-        let fillDirection = normalized(SIMD3<Float>(x: 0.72, y: 0.18, z: -0.55))
+        // The key light comes from the screen itself (the viewer's side):
+        // mostly along -z toward the eye with a slight up-left tilt, so
+        // the front and top of the white plastic are always well lit and
+        // only the silhouette edges fall off into shadow as the model
+        // turns with the pencil's orientation.
+        let keyDirection = normalized(SIMD3<Float>(x: -0.18, y: 0.30, z: -0.94))
+        let fillDirection = normalized(SIMD3<Float>(x: 0.55, y: 0.10, z: -0.83))
         let key = pow(
             clamp((simd_dot(worldNormal, keyDirection) + 0.30) / 1.30, lower: 0, upper: 1),
-            1.15
+            1.25
         )
         let fill = clamp(simd_dot(worldNormal, fillDirection), lower: 0, upper: 1)
-        // Bright albedo with a low ambient and a strong key gives a real
-        // light-to-shadow ramp instead of a uniform mid-gray tint, so the
-        // bright app background cannot wash the shading out. The key comes
-        // from above and slightly toward the viewer in world space.
-        let light = 0.22 + 0.80 * key + 0.10 * fill
+        // High ambient floor: the white plastic reads bright from the
+        // front at every orientation; the key term adds the light-to-
+        // shadow ramp toward the edges instead of graying the whole body.
+        let light = 0.34 + 0.66 * key + 0.10 * fill
         // The supplied model's flat side is local -x. A separate, narrow
         // flat-face term keeps that plane visibly shaded instead of letting
         // the ambient term flatten the whole silhouette to white.
         let modelNormal = normalized(normal)
         let flatFace = pow(clamp(-modelNormal.x, lower: 0, upper: 1), 12)
-        let flatShade = 1 - 0.14 * flatFace
+        let flatShade = 1 - 0.10 * flatFace
         var color = baseColor(for: modelPosition, isTip: isTip) * light * flatShade
         // Two-term studio specular: a broad sheen running along the shaft
         // plus a tighter highlight. Both are neutral white.
         let halfVector = normalized(viewDirection + keyDirection)
         let halfDot = clamp(simd_dot(worldNormal, halfVector), lower: 0, upper: 1)
-        let sheen = 0.08 * pow(halfDot, 24) + 0.12 * pow(halfDot, 96)
+        let sheen = 0.10 * pow(halfDot, 24) + 0.14 * pow(halfDot, 96)
         color += SIMD3<Float>(x: sheen, y: sheen, z: sheen)
         // The gap between tip and shaft stays a clearly dark seam.
         let slotDistance = abs(modelPosition.z + 74.48)
-        let slot = 1 - smoothstep(0.03, 0.42, slotDistance)
+        let slot = 1 - smoothstep(0.03, 0.55, slotDistance)
         color *= 1 - 0.78 * slot
+        // Dark cuff at the shaft end next to the seam: together with the
+        // seam and the physical tip gap this makes the separation between
+        // model tip, shaft end and the real Pencil unmistakable.
+        if modelPosition.z < -74.48 {
+            let cuffDistance = -74.48 - modelPosition.z
+            let cuff = 1 - smoothstep(0.0, 7.0, cuffDistance)
+            color *= 1 - 0.45 * cuff
+        }
         // Match the Metal shader's near-neutral scale (kept only so both
         // renderers share one constant; it must not gray the whole pencil).
         return color * shadowColorScale
@@ -480,22 +492,26 @@ struct PencilReflectionSmoothingState {
         isTouching: Bool = false
     ) -> PencilHoverPoseData {
         _ = softness // kept for call-site compatibility; the taus below replace it
-        let locationTau: Float = isTouching ? 0.010 : 0.028
-        let heightTau: Float = isTouching ? 0.03 : 0.05
-        let leanTau: Float = isTouching ? 0.025 : 0.045
-        let rollTau: Float = isTouching ? 0.025 : 0.045
+        // Hover samples jitter by several tenths of a point at rest; the
+        // taus below are heavy enough that the jitter never reaches the
+        // rendered model, and the snap thresholds swallow whatever is
+        // left. The slight lag (~40ms) is far less noticeable than tremble.
+        let locationTau: Float = isTouching ? 0.020 : 0.055
+        let heightTau: Float = isTouching ? 0.04 : 0.07
+        let leanTau: Float = isTouching ? 0.04 : 0.07
+        let rollTau: Float = isTouching ? 0.04 : 0.07
 
         locationX = exponential(
             locationX, toward: Float(pose.location.x), dt: dt, tau: locationTau,
-            snapThreshold: 0.35
+            snapThreshold: 0.5
         )
         locationY = exponential(
             locationY, toward: Float(pose.location.y), dt: dt, tau: locationTau,
-            snapThreshold: 0.35
+            snapThreshold: 0.5
         )
         height = exponential(
             height, toward: Float(pose.hoverDistance) * 20, dt: dt, tau: heightTau,
-            snapThreshold: 0.05
+            snapThreshold: 0.08
         )
 
         let oldLeanLength = sqrt(leanX * leanX + leanY * leanY)
@@ -511,12 +527,12 @@ struct PencilReflectionSmoothingState {
         leanX = exponential(
             leanX,
             toward: cos(Float(pose.altitude)) * cos(Float(pose.azimuth)),
-            dt: dt, tau: leanTau, maximumRate: leanRate, snapThreshold: 0.0015
+            dt: dt, tau: leanTau, maximumRate: leanRate, snapThreshold: 0.003
         )
         leanY = exponential(
             leanY,
             toward: -cos(Float(pose.altitude)) * sin(Float(pose.azimuth)),
-            dt: dt, tau: leanTau, maximumRate: leanRate, snapThreshold: 0.0015
+            dt: dt, tau: leanTau, maximumRate: leanRate, snapThreshold: 0.003
         )
 
         // Barrel roll: shortest arc, so wrapping past +/-pi never spins.
@@ -527,7 +543,7 @@ struct PencilReflectionSmoothingState {
             toward: roll + rollDelta,
             dt: dt, tau: rollTau,
             maximumRate: isTouching ? 12 : 24,
-            snapThreshold: 0.002
+            snapThreshold: 0.004
         )
 
         let leanLength = min(sqrt(leanX * leanX + leanY * leanY), 0.999)
