@@ -2013,35 +2013,18 @@ struct ToolbarView: View {
 
     @ViewBuilder
     private func eraserSizeButton(_ size: EraserSize, isActive: Bool) -> some View {
-        let isSelected = selectedEraserSize == size
-        // Transparent fill for all three; gray border unselected, the
-        // app's selection blue (accent foreground) when selected.
-        let borderColor: Color = isSelected
-            ? ToolbarColors.accentForeground(for: colorScheme)
-            : ToolbarColors.icon(for: colorScheme).opacity(0.55)
-        Button {
-            FloatingWindowManager.shared.dismiss()
-            guard isActive else { return }
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) {
-                selectedEraserSize = size
+        EraserSizeCircleButton(
+            size: size,
+            isSelected: selectedEraserSize == size,
+            isActive: isActive,
+            onSelect: {
+                FloatingWindowManager.shared.dismiss()
+                guard isActive else { return }
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) {
+                    selectedEraserSize = size
+                }
             }
-        } label: {
-            ZStack {
-                // Transparency-design raster fill (subtle checkerboard) —
-                // the same for the selected circle; only its border turns
-                // app blue.
-                EraserSizeCheckerboard(diameter: size.diameter)
-                Circle()
-                    .strokeBorder(borderColor, lineWidth: isSelected ? 2.5 : 1.75)
-            }
-            .frame(width: size.diameter, height: size.diameter)
-            .contentShape(Circle())
-            .scaleEffect(isSelected ? 1.05 : 1)
-        }
-        .buttonStyle(EraserSizeButtonStyle())
-        .disabled(!isActive)
-        .accessibilityLabel("Radierergröße \(size.rawValue)")
-        .animation(.spring(response: 0.35, dampingFraction: 0.75), value: selectedEraserSize)
+        )
     }
 
     @ViewBuilder
@@ -2769,21 +2752,89 @@ struct ToolbarInteractionProbe: UIViewRepresentable {
 /// Subtle checkerboard "transparency" raster used as the eraser-size
 /// circles' fill: alternating squares at low opacity over the bar, so the
 /// field reads as designed transparency instead of empty glass.
+/// Eraser size circle: identical fixed-size transparency raster for
+/// every diameter, app-blue raster fill when selected, and a hover
+/// animation (spring growth, accent glow, raster shimmer slide).
+private struct EraserSizeCircleButton: View {
+    let size: EraserSize
+    let isSelected: Bool
+    let isActive: Bool
+    let onSelect: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+
+    var body: some View {
+        let accent = ToolbarColors.accentForeground(for: colorScheme)
+        let borderColor: Color = isSelected
+            ? accent
+            : ToolbarColors.icon(for: colorScheme).opacity(isHovered ? 0.85 : 0.55)
+        let scale: CGFloat = isHovered
+            ? (isSelected ? 1.16 : 1.12)
+            : (isSelected ? 1.05 : 1)
+        Button(action: onSelect) {
+            ZStack {
+                EraserSizeCheckerboard(
+                    diameter: size.diameter,
+                    isSelected: isSelected,
+                    phase: isHovered ? 3 : 0
+                )
+                Circle()
+                    .strokeBorder(
+                        borderColor,
+                        lineWidth: isSelected ? 2.5 : (isHovered ? 2.25 : 1.75)
+                    )
+            }
+            .frame(width: size.diameter, height: size.diameter)
+            .contentShape(Circle())
+            .scaleEffect(scale)
+            .shadow(color: accent.opacity(isHovered ? 0.45 : 0), radius: isHovered ? 8 : 0)
+        }
+        .buttonStyle(EraserSizeButtonStyle())
+        .disabled(!isActive)
+        .accessibilityLabel("Radierergröße \(size.rawValue)")
+        .onHover { hovering in
+            guard isActive else { return }
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) {
+                isHovered = hovering
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.75), value: isSelected)
+    }
+}
+
 private struct EraserSizeCheckerboard: View {
     let diameter: CGFloat
+    var isSelected: Bool = false
+    /// Raster slide offset for the hover shimmer (0 or half a cell).
+    var phase: CGFloat = 0
     @Environment(\.colorScheme) private var colorScheme
+
+    /// Fixed cell size for ALL diameters — the transparency pattern
+    /// keeps the identical square size at every eraser size.
+    private let cell: CGFloat = 6
 
     var body: some View {
         Canvas { context, size in
-            let cell = max(5, diameter / 9)
-            let squareColor: Color = colorScheme == .dark
-                ? Color.white.opacity(0.14)
-                : Color.gray.opacity(0.18)
+            let accent = ToolbarColors.accentForeground(for: colorScheme)
+            // Selected: the raster itself turns app-blue (blue squares
+            // over a soft blue wash). Unselected: neutral gray squares.
+            let squareColor: Color = isSelected
+                ? accent.opacity(colorScheme == .dark ? 0.5 : 0.55)
+                : (colorScheme == .dark
+                    ? Color.white.opacity(0.14)
+                    : Color.gray.opacity(0.18))
+            if isSelected {
+                context.fill(
+                    Path(ellipseIn: CGRect(x: 0, y: 0, width: size.width, height: size.height)),
+                    with: .color(accent.opacity(0.14))
+                )
+            }
             var row = 0
-            var y: CGFloat = 0
+            var y: CGFloat = -cell + phase
             while y < size.height {
                 var column = 0
-                var x: CGFloat = 0
+                var x: CGFloat = -cell + phase
                 while x < size.width {
                     if (row + column) % 2 == 0 {
                         context.fill(
