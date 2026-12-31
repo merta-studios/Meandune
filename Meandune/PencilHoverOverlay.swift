@@ -44,6 +44,10 @@ final class PencilHoverOverlayState: ObservableObject {
     /// reflection keeps tracking (with the correct tilt) even where the
     /// recognizers are starved.
     private var lastHoverAngles: (altitude: CGFloat, azimuth: CGFloat, hoverDistance: CGFloat, roll: CGFloat)?
+    /// When the last full-angle hover pose arrived. Location-only hover
+    /// (SwiftUI canvas) is suppressed while a full source is live, so the
+    /// two never alternate stale/fresh angles (jitter).
+    private var lastFullHoverPoseTime: Date = .distantPast
 
     private init() {}
 
@@ -78,6 +82,22 @@ final class PencilHoverOverlayState: ObservableObject {
         millimetersPerPoint: CGFloat = 1
     ) {
         guard newPose.location.x.isFinite, newPose.location.y.isFinite else { return }
+        // Deadband: drop sub-perceptual pose chatter (resting hover noise
+        // restarting the display link / re-rasterizing every sample).
+        if !sessionTransition, let current = pose, visibility > 0.99 {
+            let azimuthDelta = ((newPose.azimuth - current.azimuth + .pi)
+                .truncatingRemainder(dividingBy: 2 * .pi) - .pi)
+            let rollDelta = ((newPose.roll - current.roll + .pi)
+                .truncatingRemainder(dividingBy: 2 * .pi) - .pi)
+            if abs(newPose.location.x - current.location.x) < 0.6
+                && abs(newPose.location.y - current.location.y) < 0.6
+                && abs(newPose.altitude - current.altitude) < 0.01
+                && abs(azimuthDelta) < 0.02
+                && abs(rollDelta) < 0.02
+                && abs(newPose.hoverDistance - current.hoverDistance) < 0.01 {
+                return
+            }
+        }
         // Updates during the old-location fade only replace the pending new
         // pose; they do not restart the 0.1-second transition indefinitely.
         if sessionTransition {
@@ -143,6 +163,7 @@ final class PencilHoverOverlayState: ObservableObject {
     ) {
         guard !shouldSuppressHover else { return }
         lastHoverAngles = (newPose.altitude, newPose.azimuth, newPose.hoverDistance, newPose.roll)
+        lastFullHoverPoseTime = Date()
         // No quarter-turn calibration here: the reflection is a mirror of
         // the real pencil, so the raw azimuth must match the physical pen
         // for hover and contact alike (see PencilReflectionGeometry).
@@ -154,7 +175,8 @@ final class PencilHoverOverlayState: ObservableObject {
     /// tilt stays correct; suppressed during contact exactly like
     /// recognizer hover.
     func showHoverLocation(_ location: CGPoint) {
-        guard location.x.isFinite, location.y.isFinite, !shouldSuppressHover else { return }
+        guard location.x.isFinite, location.y.isFinite, !shouldSuppressHover,
+              Date().timeIntervalSince(lastFullHoverPoseTime) > 0.12 else { return }
         let angles = lastHoverAngles
             ?? (altitude: CGFloat.pi / 3, azimuth: 0, hoverDistance: 0, roll: 0)
         show(

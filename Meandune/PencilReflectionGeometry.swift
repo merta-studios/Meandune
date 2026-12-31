@@ -124,9 +124,6 @@ struct PencilReflectionSample {
     let tip: SIMD3<Float>
     let lean: SIMD3<Float>
     let height: Float
-    /// Barrel-roll angle (radians) from the pose; rotates the model's flat
-    /// side around the pencil axis.
-    let roll: Float
 }
 
 enum PencilReflectionTransform {
@@ -213,21 +210,22 @@ enum PencilReflectionTransform {
         return PencilReflectionSample(
             tip: SIMD3<Float>(x: Float(centeredX), y: Float(centeredY), z: height),
             lean: lean,
-            height: height,
-            roll: pose.roll.isFinite ? Float(pose.roll) : 0
+            height: height
         )
     }
 
     /// Build the orthonormal (x, y) basis perpendicular to the pencil axis.
-    /// The model's flat side is local -x. At zero barrel roll the flat side
-    /// faces the viewer (toward the eye — out of the screen toward the
-    /// user); the measured rollAngle then rotates the basis around the
-    /// pencil axis exactly like the real barrel roll. (The previous basis
-    /// ignored roll entirely and always projected screen-up, so the flat
-    /// side ended up sideways whenever the grip changed.)
+    /// The model's flat side is local -x, and it ALWAYS faces the viewer
+    /// (out of the screen toward the user) as much as the pencil axis
+    /// allows — "up" meaning toward the viewer, never screen-up. Rotating
+    /// the flat side by the raw barrel roll was tried and rejected: UIKit's
+    /// roll reference does not correspond to the viewer-facing grip, so
+    /// the flat side landed sideways at natural holding angles. The
+    /// viewer-facing projection has no such offset and no singular
+    /// sideways flip (except the axis pointing straight at the eye, which
+    /// falls back to screen-up).
     private static func modelBasis(
-        for axis: SIMD3<Float>,
-        roll: Float
+        for axis: SIMD3<Float>
     ) -> (x: SIMD3<Float>, y: SIMD3<Float>) {
         let towardEye = SIMD3<Float>(x: 0, y: 0, z: -1)
         var flatNormal = towardEye - simd_dot(towardEye, axis) * axis
@@ -239,18 +237,14 @@ enum PencilReflectionTransform {
             flatNormal = SIMD3<Float>(x: 1, y: 0, z: 0)
         }
         // Local +x points opposite the flat side; y completes the frame.
-        let x0 = normalized(-flatNormal)
-        let y0 = normalized(simd_cross(axis, x0))
-        let cosine = cos(roll)
-        let sine = sin(roll)
-        let x = normalized(x0 * cosine + y0 * sine)
-        let y = normalized(y0 * cosine - x0 * sine)
+        let x = normalized(-flatNormal)
+        let y = normalized(simd_cross(axis, x))
         return (x, y)
     }
 
     static func worldFromModel(for sample: PencilReflectionSample) -> simd_float4x4 {
         let axis = normalized(sample.lean)
-        let basis = modelBasis(for: axis, roll: sample.roll)
+        let basis = modelBasis(for: axis)
         let x = basis.x
         let y = basis.y
         let center = sample.tip + axis * tipGapMillimeters + SIMD3<Float>(
@@ -461,8 +455,14 @@ struct PencilReflectionSmoothingState {
         toward target: Float,
         dt: Float,
         tau: Float,
-        maximumRate: Float? = nil
+        maximumRate: Float? = nil,
+        snapThreshold: Float? = nil
     ) -> Float {
+        // Snap the last sub-perceptual remainder so the filter settles
+        // exactly instead of creeping (and re-triggering renders).
+        if let snapThreshold, abs(target - value) < snapThreshold {
+            return target
+        }
         let clampedTau = max(tau, 0.0001)
         let alpha = 1 - exp(-max(dt, 0) / clampedTau)
         var next = value + alpha * (target - value)
@@ -486,13 +486,16 @@ struct PencilReflectionSmoothingState {
         let rollTau: Float = isTouching ? 0.025 : 0.045
 
         locationX = exponential(
-            locationX, toward: Float(pose.location.x), dt: dt, tau: locationTau
+            locationX, toward: Float(pose.location.x), dt: dt, tau: locationTau,
+            snapThreshold: 0.35
         )
         locationY = exponential(
-            locationY, toward: Float(pose.location.y), dt: dt, tau: locationTau
+            locationY, toward: Float(pose.location.y), dt: dt, tau: locationTau,
+            snapThreshold: 0.35
         )
         height = exponential(
-            height, toward: Float(pose.hoverDistance) * 20, dt: dt, tau: heightTau
+            height, toward: Float(pose.hoverDistance) * 20, dt: dt, tau: heightTau,
+            snapThreshold: 0.05
         )
 
         let oldLeanLength = sqrt(leanX * leanX + leanY * leanY)
@@ -508,12 +511,12 @@ struct PencilReflectionSmoothingState {
         leanX = exponential(
             leanX,
             toward: cos(Float(pose.altitude)) * cos(Float(pose.azimuth)),
-            dt: dt, tau: leanTau, maximumRate: leanRate
+            dt: dt, tau: leanTau, maximumRate: leanRate, snapThreshold: 0.0015
         )
         leanY = exponential(
             leanY,
             toward: -cos(Float(pose.altitude)) * sin(Float(pose.azimuth)),
-            dt: dt, tau: leanTau, maximumRate: leanRate
+            dt: dt, tau: leanTau, maximumRate: leanRate, snapThreshold: 0.0015
         )
 
         // Barrel roll: shortest arc, so wrapping past +/-pi never spins.
@@ -523,7 +526,8 @@ struct PencilReflectionSmoothingState {
             roll,
             toward: roll + rollDelta,
             dt: dt, tau: rollTau,
-            maximumRate: isTouching ? 12 : 24
+            maximumRate: isTouching ? 12 : 24,
+            snapThreshold: 0.002
         )
 
         let leanLength = min(sqrt(leanX * leanX + leanY * leanY), 0.999)
@@ -572,6 +576,11 @@ final class PencilReflectionView: UIView {
     /// motion stays smooth at display rate instead of jumping at the
     /// (irregular) raster publish cadence.
     private var lastRenderedRect: CGRect = .zero
+    /// Raster scale of the last published image (reduced while moving,
+    /// native when settled). The converged resting pose always re-renders
+    /// at native scale so the final image is exact-aspect, never an
+    /// upscaled motion raster.
+    private var lastRenderedScale: CGFloat = 0
     private var pendingRender = false
     /// Rasterization runs on this serial background queue: per-vertex
     /// lighting and per-pixel barycentric tests took tens of milliseconds
@@ -771,8 +780,17 @@ final class PencilReflectionView: UIView {
         // publish cadence. The next completion replaces the frame with
         // its exact rect (the residual snap is tiny: that raster was
         // rendered for a near-current pose).
+        // Translation compensation only while the ORIENTATION is unchanged:
+        // a pure location offset cannot represent a tilt/roll change, and
+        // applying it then made the image shear/stretch until the next
+        // raster landed.
         if rasterInFlight, let last = lastRenderedPose, let displayed = displayedPose,
-           lastRenderedRect != .zero {
+           lastRenderedRect != .zero,
+           abs(displayed.altitude - last.altitude) < 0.01,
+           abs(((displayed.azimuth - last.azimuth + .pi)
+               .truncatingRemainder(dividingBy: 2 * .pi) - .pi)) < 0.02,
+           abs(((displayed.roll - last.roll + .pi)
+               .truncatingRemainder(dividingBy: 2 * .pi) - .pi)) < 0.02 {
             drawingView.frame = lastRenderedRect.offsetBy(
                 dx: displayed.location.x - last.location.x,
                 dy: displayed.location.y - last.location.y
@@ -826,8 +844,11 @@ final class PencilReflectionView: UIView {
             lastRenderedPose = nil
             return
         }
+        let screen = window?.screen ?? UIScreen.main
+        let settledOnTarget = self.pose.map { posesClose($0, displayedPose) } ?? true
         if bounds.size == lastRenderedBoundsSize,
-           let lastRenderedPose, posesClose(lastRenderedPose, displayedPose) {
+           let lastRenderedPose, posesClose(lastRenderedPose, displayedPose),
+           !settledOnTarget || lastRenderedScale >= max(screen.scale, 1) - 0.01 {
             return
         }
         // The expensive raster (per-vertex lighting + per-pixel tests)
@@ -843,7 +864,6 @@ final class PencilReflectionView: UIView {
         renderToken += 1
         let pose = displayedPose
         let viewSize = bounds.size
-        let screen = window?.screen ?? UIScreen.main
         let sample = PencilReflectionTransform.sample(
             for: pose,
             viewSize: viewSize,
@@ -891,6 +911,7 @@ final class PencilReflectionView: UIView {
                     self.drawingView.layer.contents = rendered.image
                     self.lastRenderedPose = pose
                     self.lastRenderedRect = rendered.rect
+                    self.lastRenderedScale = rendered.scale
                     self.lastRenderedBoundsSize = viewSize
                 } else {
                     // Degenerate raster: clear rather than leave a
@@ -899,6 +920,7 @@ final class PencilReflectionView: UIView {
                     self.drawingView.layer.contents = nil
                     self.lastRenderedPose = nil
                     self.lastRenderedRect = .zero
+                    self.lastRenderedScale = 0
                 }
                 if self.renderAgainAfterFlight {
                     self.renderAgainAfterFlight = false

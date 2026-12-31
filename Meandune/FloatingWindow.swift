@@ -374,17 +374,23 @@ final class FloatingWindowManager: ObservableObject {
     }
 
     private func bubbleFrameForHitTesting() -> CGRect? {
-        if let expected = expectedBubbleFrameInWindow() {
-            if let probe = bubbleFrameInWindow,
-               abs(probe.minX - expected.minX) <= 2,
-               abs(probe.minY - expected.minY) <= 2,
-               abs(probe.width - expected.width) <= 2,
-               abs(probe.height - expected.height) <= 2 {
-                return probe
+        // The probe reports the actually rendered bubble (ground truth).
+        // Trust it whenever its SIZE matches the expected bubble size,
+        // regardless of origin: the expected origin is derived through
+        // container/global conversions that can shift in floating-window
+        // modes, while the probe follows what is drawn. A probe whose
+        // size disagrees implausibly falls back to the expected rect.
+        if let probe = bubbleFrameInWindow {
+            if let expected = expectedBubbleFrameInWindow() {
+                if abs(probe.width - expected.width) <= 4,
+                   abs(probe.height - expected.height) <= 4 {
+                    return probe
+                }
+                return expected
             }
-            return expected
+            return probe
         }
-        return bubbleFrameInWindow
+        return expectedBubbleFrameInWindow()
     }
 
     /// The LiquidGlassCloseButton sits in the bubble's top-trailing corner:
@@ -452,9 +458,16 @@ final class FloatingWindowManager: ObservableObject {
     }
 
     @discardableResult
-    /// Point-only variant (window hitTest / dismiss gesture recognizer):
-    /// same rules as touchBegan, minus the close-button touch tracking.
     func handleTouch(at point: CGPoint, in window: UIWindow) -> Bool {
+        handleTouch(at: point)
+    }
+
+    @discardableResult
+    /// Point-only variant (window hitTest / dismiss recognizer / SwiftUI
+    /// canvas & top-bar gestures): same rules as touchBegan, minus the
+    /// close-button touch tracking (the X button's own release action
+    /// closes the window there).
+    func handleTouch(at point: CGPoint) -> Bool {
         guard configuration != nil else { return false }
         if isInCloseButton(point) { return true }
         if bubbleOrTailContains(point) { return true }

@@ -158,13 +158,21 @@ struct AppTopBar: View {
         // Clip descendants (press/hover effects) to the bar's own contour
         // so click feedback can never paint over the bar's rims/corners.
         .clipShape(AppTopBarShape(cornerRadius: AppTopBarLayout.bottomCornerRadius))
+        // Any touch beginning on the top bar (also between buttons) closes
+        // an open mini-window, matching the canvas net in ContentArea.
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    FloatingWindowManager.shared.handleTouch(at: value.location)
+                }
+        )
     }
 
     private var topBarTopPadding: CGFloat {
         let allowance = min(systemInsets.top, 24)
         // Below the system bar the row sits a tiny bit higher; on/under
         // the system bar the established allowance stays untouched.
-        return allowance > 0 ? allowance : -2
+        return allowance > 0 ? allowance : -4
     }
 }
 
@@ -359,6 +367,29 @@ struct ContentArea: View {
                 // bar. This clear layer makes the canvas a real hit target
                 // (it sits below every control, so buttons still win).
                 Color.clear
+                    // Any input beginning on the bare canvas closes the
+                    // mini-window. This gesture lives on the canvas view
+                    // itself — the very view that receives the touch — so
+                    // it cannot be starved the way window-level hooks were.
+                    // Touches on the toolbar/bubble hit those views first
+                    // and never reach this gesture.
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                FloatingWindowManager.shared.handleTouch(at: value.location)
+                            }
+                    )
+                    // Pencil hover over the bare canvas (location-only;
+                    // gated inside the state so it never alternates with
+                    // the full-angle hover sources).
+                    .toolbarContinuousHover { phase in
+                        switch phase {
+                        case .active(let location):
+                            PencilHoverOverlayState.shared.showHoverLocation(location)
+                        case .ended:
+                            PencilHoverOverlayState.shared.swiftUILocationEnded()
+                        }
+                    }
                 ToolbarView(systemInsets: toolbarInsets)
                     .zIndex(2000)
                 FloatingWindowHost(contentState: state)
