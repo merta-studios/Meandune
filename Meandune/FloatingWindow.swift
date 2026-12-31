@@ -173,6 +173,10 @@ final class FloatingWindowManager: ObservableObject {
     /// reopen the window when it is released after the dismissal
     /// already finished (press-and-hold on the anchor button).
     private var dismissalStartedForTouch: (identifier: String, point: CGPoint, date: Date)?
+    /// Last dismissal start per window identity: anti-reopen lockout so
+    /// a trailing button action from the same interaction cannot undo
+    /// an outside-touch dismissal half a second later.
+    private var lastDismissal: (identifier: String, date: Date)?
     /// The bubble's rendered frame in WINDOW coordinates, reported by
     /// FloatingWindowHost (the only place that knows where the bubble is
     /// actually drawn). Touch hit-testing uses exactly this rect, so
@@ -203,10 +207,19 @@ final class FloatingWindowManager: ObservableObject {
            let dismissal = dismissalStartedForTouch,
            dismissal.identifier == configuration.identifier,
            Date().timeIntervalSince(dismissal.date) < 1.0,
-           hypot(point.x - dismissal.point.x, point.y - dismissal.point.y) < 40 {
+           hypot(point.x - dismissal.point.x, point.y - dismissal.point.y) < 120 {
             // Same physical touch that started this dismissal: stay
             // closed instead of reopening from its button action.
             dismissalStartedForTouch = nil
+            pendingPresentation = nil
+            return
+        }
+        if let last = lastDismissal,
+           last.identifier == configuration.identifier,
+           Date().timeIntervalSince(last.date) < 0.5 {
+            // A dismissal of this window started moments ago (the
+            // outside-touch nets fire at touch-down): a trailing
+            // action from the same interaction must not reopen it.
             pendingPresentation = nil
             return
         }
@@ -289,6 +302,9 @@ final class FloatingWindowManager: ObservableObject {
 
     private func beginDismissal() {
         guard configuration != nil, !isDismissing else { return }
+        if let configuration {
+            lastDismissal = (configuration.identifier, Date())
+        }
         isDismissing = true
         dismissalGeneration += 1
         let generation = dismissalGeneration
@@ -374,32 +390,34 @@ final class FloatingWindowManager: ObservableObject {
     }
 
     private func bubbleFrameForHitTesting() -> CGRect? {
-        // Deterministic primary rect (the multi-version dead-end): built
-        // ONLY from the window-coords anchor frame, the configuration's
-        // designed size, and the window bounds. The previous probe /
-        // expected / container chain had three conversion stages that
-        // could drift or blow up to a window-sized rect — and a
-        // window-sized rect classifies the ENTIRE canvas as "inside",
-        // so no dismissal net could ever fire off-bar. This rect's
-        // size is configuration.size by construction and its origin
-        // comes straight from the anchor the button reported.
-        guard let configuration, let window else { return bubbleFrameInWindow }
-        let direct = FloatingWindowGeometry.frame(
-            for: configuration,
-            anchor: anchorFrame,
-            container: window.bounds.size
+        // The probe reports the ACTUALLY RENDERED bubble in window
+        // coordinates (ground truth). It is trusted whenever plausible:
+        // sized within 3x the designed configuration area and centered
+        // inside the window. (The .33 experiment — a direct rect from
+        // the anchor frame — misplaced the rect and moved the computed
+        // X-button zone off the real button, closing at touch-down;
+        // the rendered probe cannot drift from what is drawn.)
+        guard let configuration else { return bubbleFrameInWindow }
+        let designedArea = max(
+            configuration.size.width * configuration.size.height * 3,
+            200 * 200
         )
-        // Validate with the rendered probe (ground truth of what is
-        // drawn, e.g. mid-animation): only trust it when it
-        // substantially overlaps the deterministic rect.
-        if let probe = bubbleFrameInWindow {
-            let overlap = probe.intersection(direct)
-            if !overlap.isNull,
-               overlap.width * overlap.height >= 0.4 * direct.width * direct.height {
+        if let probe = bubbleFrameInWindow,
+           !probe.isEmpty,
+           probe.width * probe.height <= designedArea {
+            let center = CGPoint(x: probe.midX, y: probe.midY)
+            if window?.bounds.contains(center) ?? true {
                 return probe
             }
         }
-        return direct
+        if let window {
+            return FloatingWindowGeometry.frame(
+                for: configuration,
+                anchor: anchorFrame,
+                container: window.bounds.size
+            )
+        }
+        return bubbleFrameInWindow ?? expectedBubbleFrameInWindow()
     }
 
     /// The LiquidGlassCloseButton sits in the bubble's top-trailing corner:
@@ -415,7 +433,10 @@ final class FloatingWindowManager: ObservableObject {
 
     func isInCloseButton(_ point: CGPoint) -> Bool {
         guard let frame = bubbleFrameForHitTesting() else { return false }
-        return closeButtonFrame(for: frame).insetBy(dx: -4, dy: -4).contains(point)
+        // Generous zone around the rendered X button (36pt + 10pt
+        // tolerance each side): a touch beginning anywhere in the
+        // bubble's top-trailing corner defers closing to touch-end.
+        return closeButtonFrame(for: frame).insetBy(dx: -10, dy: -10).contains(point)
     }
 
     private func bubbleOrTailContains(_ point: CGPoint) -> Bool {
