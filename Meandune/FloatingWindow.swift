@@ -338,6 +338,16 @@ final class FloatingWindowManager: ObservableObject {
         )
     }
 
+    /// The bubble rect in window coordinates — the single source for
+    /// BOTH the rendered bubble (FloatingWindowHost positions from
+    /// this value) and every inside/outside decision
+    /// (CanvasInteractionView pass-through + dismissal nets). Render
+    /// and classification therefore cannot diverge, whatever the
+    /// host container's origin happens to be.
+    var currentBubbleFrame: CGRect? {
+        bubbleFrameForHitTesting()
+    }
+
     /// The LiquidGlassCloseButton sits in the bubble's top-trailing corner:
     /// 36pt button with 10pt top / 12pt trailing padding (see FloatingWindow).
     private func closeButtonFrame(for bubble: CGRect) -> CGRect {
@@ -532,11 +542,18 @@ struct FloatingWindowHost: View {
                     dx: -visibleFrame.minX,
                     dy: -visibleFrame.minY
                 )
-                let frame = FloatingWindowGeometry.frame(
-                    for: configuration,
-                    anchor: anchor,
-                    container: proxy.size
-                )
+                // Render from the manager's single bubble rect (window
+                // coordinates -> proxy-local), so the drawn bubble and
+                // the hit-test rect are identical by construction.
+                // The geometry fallback only covers hosts without a
+                // real window (previews).
+                let frame = manager.currentBubbleFrame?
+                    .offsetBy(dx: -visibleFrame.minX, dy: -visibleFrame.minY)
+                    ?? FloatingWindowGeometry.frame(
+                        for: configuration,
+                        anchor: anchor,
+                        container: proxy.size
+                    )
                 FloatingWindow(
                     configuration: configuration,
                     frame: frame,
