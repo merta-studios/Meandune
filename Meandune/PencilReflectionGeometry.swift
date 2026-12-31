@@ -362,12 +362,16 @@ enum PencilReflectionTransform {
             return SIMD3<Float>(x: 0.95, y: 0.96, z: 0.98)
         }
         if modelPosition.z < -74.48 {
-            // Shaft: clearly dark cool gray-blue. Against the bright
-            // white tip/front this gives the sharp, high-contrast
-            // separation from the real (white) Pencil that was missing.
-            return SIMD3<Float>(x: 0.36, y: 0.40, z: 0.47)
+            // Tip-cone side of the seam (verified against the bundled
+            // meshes: the tip mesh occupies z in [-83, -74.6]). Kept
+            // bright like the tip itself.
+            return SIMD3<Float>(x: 0.93, y: 0.94, z: 0.97)
         }
-        return SIMD3<Float>(x: 0.97, y: 0.98, z: 1.00)
+        // Shaft (verified: shaft mesh occupies z in [-74.3, +83], the
+        // long body): clearly dark cool gray-blue against the bright
+        // tip/front — sharp, high-contrast separation from the real
+        // white Pencil.
+        return SIMD3<Float>(x: 0.34, y: 0.38, z: 0.45)
     }
 
     /// Linear-light shader calculation from section 7 of the guide. The text
@@ -409,7 +413,7 @@ enum PencilReflectionTransform {
         // High ambient floor: the white plastic reads bright from the
         // front at every orientation; the key term adds the light-to-
         // shadow ramp toward the edges instead of graying the whole body.
-        let light = 0.44 + 0.60 * key + 0.10 * fill
+        let light = 0.50 + 0.56 * key + 0.10 * fill
         // The supplied model's flat side is local -x. A separate, narrow
         // flat-face term keeps that plane visibly shaded instead of letting
         // the ambient term flatten the whole silhouette to white.
@@ -430,8 +434,10 @@ enum PencilReflectionTransform {
         // Dark cuff at the shaft end next to the seam: together with the
         // seam and the physical tip gap this makes the separation between
         // model tip, shaft end and the real Pencil unmistakable.
-        if modelPosition.z < -74.48 {
-            let cuffDistance = -74.48 - modelPosition.z
+        if !isTip, modelPosition.z > -74.48 {
+            // Shaft side of the seam (z > -74.48): cuff distance grows
+            // from the seam into the shaft.
+            let cuffDistance = modelPosition.z + 74.48
             let cuff = 1 - smoothstep(0.0, 9.0, cuffDistance)
             color *= 1 - 0.35 * cuff
         }
@@ -827,8 +833,8 @@ final class PencilReflectionView: UIView {
                 .truncatingRemainder(dividingBy: 2 * .pi) - .pi)
             let rollDelta = ((targetPose.roll - displayedPose.roll + .pi)
                 .truncatingRemainder(dividingBy: 2 * .pi) - .pi)
-            let converged = abs(displayedPose.location.x - targetPose.location.x) < 0.4
-                && abs(displayedPose.location.y - targetPose.location.y) < 0.4
+            let converged = abs(displayedPose.location.x - targetPose.location.x) < 0.7
+                && abs(displayedPose.location.y - targetPose.location.y) < 0.7
                 && abs(displayedPose.altitude - targetPose.altitude) < 0.008
                 && abs(azimuthDelta) < 0.02
                 && abs(displayedPose.hoverDistance - targetPose.hoverDistance) < 0.01
@@ -906,9 +912,29 @@ final class PencilReflectionView: UIView {
         // cadence judder); the converged resting pose renders at full
         // native scale with the exact-aspect rect.
         let targetReached = self.pose.map { posesClose($0, displayedPose) } ?? true
-        let rasterScale = targetReached
-            ? max(screen.scale, 1)
-            : min(max(screen.scale, 1), 1.5)
+        let nativeScale = max(screen.scale, 1)
+        // Scale hysteresis: resting hover noise flaps posesClose in and
+        // out, which flipped the raster between native and reduced
+        // scale — read as a pulsing, trembling size. Once rendered at
+        // native scale, stay there until the pose has moved
+        // substantially away from the last rendered pose.
+        let nearLastRendered: Bool = {
+            guard lastRenderedScale >= nativeScale - 0.01,
+                  let last = lastRenderedPose else { return false }
+            let azimuth = ((pose.azimuth - last.azimuth + .pi)
+                .truncatingRemainder(dividingBy: 2 * .pi) - .pi)
+            let roll = ((pose.roll - last.roll + .pi)
+                .truncatingRemainder(dividingBy: 2 * .pi) - .pi)
+            return abs(pose.location.x - last.location.x) < 5
+                && abs(pose.location.y - last.location.y) < 5
+                && abs(pose.altitude - last.altitude) < 0.05
+                && abs(azimuth) < 0.08
+                && abs(roll) < 0.08
+                && abs(pose.hoverDistance - last.hoverDistance) < 0.05
+        }()
+        let rasterScale = (targetReached || nearLastRendered)
+            ? nativeScale
+            : min(nativeScale, 1.5)
         let meshes = PencilReflectionModel.backToFrontMeshes
         rasterInFlight = true
         rasterQueue.async { [weak self] in
