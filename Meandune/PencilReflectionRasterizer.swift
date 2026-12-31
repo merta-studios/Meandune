@@ -476,6 +476,7 @@ final class PencilReflectionMetalRenderer {
         guard let drawable = view.currentDrawable,
               let finalPass = view.currentRenderPassDescriptor,
               drawable.texture.width > 0, drawable.texture.height > 0,
+              drawable.texture.width <= 8192, drawable.texture.height <= 8192,
               ensureSceneTextures(
                 width: drawable.texture.width,
                 height: drawable.texture.height
