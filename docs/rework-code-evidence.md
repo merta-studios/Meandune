@@ -73,3 +73,84 @@ Not completed locally:
 - XCTest, visual validation and physical Pencil/iPad validation remain unperformed and are not claimed.
 
 The branch metadata was synchronized to `0.0.0.11`/build 11 for the successful IPA check. The required single regular-pass increment to `0.0.0.12`/build 12 is applied with this final documentation/version commit. Final PR/merge checks remain explicit; no visual or hardware validation is inferred from the IPA.
+
+## Agent4 pass (0.0.0.36) — Agent3's last list, reworked architecturally
+
+Base: Agent3's final user list in `AgentHistory/Agent3` (lines 2232–2256,
+tested against 0.0.0.34; Agent3 answered with 0.0.0.35 claims that were
+never confirmed on device). Agent4 did not add an eleventh dismissal net;
+the five parallel nets plus SwiftUI gestures and button-action backups
+were collapsed into one deterministic path.
+
+### Code evidence (responsible locations before the change)
+
+- Five simultaneous touch-begin dismissal nets existed:
+  `MeanduneApplication.sendEvent` (touch loops),
+  `MultiTouchWindow.sendEvent` (began loop),
+  `MultiTouchWindow.hitTest` (`handleTouch(at:in:)`),
+  `MiniWindowDismissGestureRecognizer` on the window, and
+  `CanvasCatcherView.touchesBegan` — plus SwiftUI DragGestures on the
+  canvas rectangle and the top bar, plus `dismiss()` backups in
+  `ToolbarButton`'s action, the gripper drag start and the eraser-size
+  selection. Action-time backups fire on touch-up: they both explain
+  "closes only via the bar" and the .34 open+close-together bug.
+- The bubble rect came from a UIKit probe with plausibility checks
+  (`bubbleFrameForHitTesting`), falling back to computed geometry — two
+  rect sources that could disagree, in three coordinate conversions.
+- `MultiTouchWindow.hitTest` only returned the canvas catcher for
+  `nil`/window hits. When SwiftUI's hosting view returned *itself* for
+  empty-canvas points, the catcher starved — the dead zone below the
+  top bar outside the toolbar (no touches, no Pencil hover).
+- ContentArea fed location-only SwiftUI hover poses (stale angles)
+  alongside the recognizers' full-angle poses: alternating sources.
+- Top bar: `belowSystemBar` padding was -6 (center 12pt); comments
+  claimed 16pt. Shaft albedo 0.60 with a 0.54 light floor read almost
+  black at the edges; the seam cuff was only 0.35 dark over 9mm.
+- Eraser size circles: hover phase was a Bool jump (no true shimmer
+  animation); press feedback was a weak opacity-only flash.
+
+### Changes
+
+- `Meandune/MeanduneApp.swift`: dismissal touch-begin now runs ONLY in
+  `MultiTouchWindow.hitTest` (before any dispatch, hence before any
+  touch-up Button action — open+close-by-construction impossible);
+  hover poses are also fed there for `.hover` events. The window returns
+  the canvas catcher when the hit is nil, the window, or the SwiftUI
+  hosting view itself. App-level tap feeds hover only.
+  `MiniWindowDismissGestureRecognizer` and the catcher's touch
+  reporting were deleted. `UIWindow.sendEvent` keeps only the
+  touch-end/cancel loops so the X button still closes on input END.
+- `Meandune/FloatingWindow.swift`: one bubble rect,
+  `FloatingWindowGeometry.frame(anchor:anchorFrame, container:
+  window.bounds.size)`, read live by the single net. Probe observer,
+  `handleTouch(at:)` point variants and the 0.5s `lastDismissal`
+  blanket lock (anchor tap appeared dead after a quick outside close)
+  removed.
+- `Meandune/ContentView.swift`: canvas/top-bar dismissal gestures and
+  the container location-only hover feed removed. Below-system-bar
+  top-bar padding -6 -> -8 (row center 10pt); on-system-bar position
+  (center 42pt) untouched.
+- `Meandune/ToolbarView.swift`: action-time `dismiss()` backups
+  removed (gripper, generic button, eraser-size selection). Eraser
+  size circles: animated shimmer phase (0 <-> 6pt), rotation wobble
+  8deg, stronger glow; press feedback is opacity + brightness dip.
+  No `scaleEffect` exists in `EraserSizeCircleButton`,
+  `EraserSizeCheckerboard` or `EraserSizeButtonStyle` (verified by
+  grep) — size/growth animation remains impossible there.
+- `Meandune/PencilReflectionGeometry.swift`: shaft albedo
+  0.60/0.63/0.69 -> 0.78/0.81/0.86; light floor 0.54 -> 0.66;
+  seam cuff darker and narrower (0.55 over 7mm); physical tip gap
+  4.5mm -> 6.0mm; hover location snap 0.7 -> 0.35 (touch unchanged).
+
+### Executed / not executed
+
+- Executed locally: `python3 scripts/check_repository.py`,
+  `python3 scripts/version.py check`, lexical brace-balance audit of
+  all Swift sources, grep audits above, `git diff --check`.
+- Not executable in this Linux workspace (no Xcode/iPad): Swift
+  compilation, XCTest, and on-device Pencil/touch behaviour. The
+  existing IPA workflow (`00-ipa.yml`, workflow_dispatch on the
+  feature branch) is used as the compile/package check before merge;
+  the release is published from the `v0.0.0.36` tag on merged `main`.
+  On-device verification of hover/dismissal remains required and is
+  not claimed.

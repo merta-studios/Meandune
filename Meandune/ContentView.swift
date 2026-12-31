@@ -147,15 +147,14 @@ struct AppTopBar: View {
                     TopBarButton(label: "Mehr", assetName: "mehr")
                 }
             }
-            // Buttons are centered in the band between the status-bar
-            // allowance's bottom edge and the straight docking line:
-            // - App below the system bar (floating window, allowance 0):
-            //   center 16pt from the top (tiny bit higher than before).
-            // - App spanning the system bar (allowance 24): center 42pt,
-            //   unchanged/perfect.
-            // Centering in the full frame instead put glyphs a constant
-            // 10pt too low (the concave corners); centering from the
-            // frame top under the status bar put them 12pt too high.
+            // Button-row center (row height = dockingLineOffset = 36,
+            // center = top padding + 18):
+            // - App below the system bar (floating/multitasking window,
+            //   detected geometrically by the caller): padding -8,
+            //   center 10pt from the window top — the user's repeated
+            //   "ganz kleines Stück höher" (Agent4: -6 -> -8).
+            // - App on the system bar (full screen, allowance 24):
+            //   padding 24, center 42pt — unchanged, repeatedly perfect.
             .frame(
                 maxWidth: .infinity,
                 minHeight: AppTopBarLayout.dockingLineOffset,
@@ -168,22 +167,18 @@ struct AppTopBar: View {
         }
         // Clip descendants (press/hover effects) to the bar's own contour
         // so click feedback can never paint over the bar's rims/corners.
+        // NOTE: no dismissal gesture here anymore (Agent4) — a
+        // simultaneous DragGesture here also received descendant touches
+        // and fired after button actions. The single dismissal net is
+        // MultiTouchWindow.hitTest, which sees top-bar points too.
         .clipShape(AppTopBarShape(cornerRadius: AppTopBarLayout.bottomCornerRadius))
-        // Any touch beginning on the top bar (also between buttons) closes
-        // an open mini-window, matching the canvas net in ContentArea.
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    FloatingWindowManager.shared.handleTouch(at: value.location)
-                }
-        )
     }
 
     private var topBarTopPadding: CGFloat {
         // Below the system bar (floating window, detected geometrically
-        // by the caller): row center 12pt from the window top — clearly
-        // higher than the allowance positioning, glyphs still inside.
-        if belowSystemBar { return -6 }
+        // by the caller): row center 10pt from the window top. The glyph
+        // box has internal padding, so nothing visually clips at the top.
+        if belowSystemBar { return -8 }
         // On/under the system bar: the established allowance, untouched
         // (perfect). The insets-only fallback keeps the old raise for
         // any geometry the caller misclassifies.
@@ -389,17 +384,11 @@ struct ContentArea: View {
                 Rectangle()
                     .fill(Color.clear)
                     .contentShape(Rectangle())
-                    // Touch net on the canvas rectangle itself: only
-                    // touches that miss every control land here, so it
-                    // can never fire for the tap that opens a window
-                    // (the .34 container-gesture instant-close bug).
-                    // The UIKit nets cover the same points redundantly.
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { value in
-                                FloatingWindowManager.shared.handleTouch(at: value.location)
-                            }
-                    )
+                    // No dismissal gesture here anymore (Agent4): neither
+                    // the container gesture (.34 open+close bug) nor a
+                    // rectangle gesture is needed — the single net in
+                    // MultiTouchWindow.hitTest sees every touch-begin in
+                    // the window, including empty-canvas points.
                 ToolbarView(systemInsets: toolbarInsets)
                     .zIndex(2000)
                 FloatingWindowHost(contentState: state)
@@ -408,24 +397,13 @@ struct ContentArea: View {
                     .zIndex(4000)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // Container-level hover (see the Rectangle note): tracks
-            // the Pencil over the bare canvas. Coordinates are this
-            // container's local space, whose origin sits at the window
-            // origin. NOTE: no simultaneous DragGesture here — a
-            // container gesture also receives descendant touches and
-            // fired after the anchor button's action on touch-up,
-            // instantly closing the window it had just opened (the
-            // .34 open+close bug). Touch dismissal runs through the
-            // UIKit nets (window hitTest/sendEvent, app tap, catcher),
-            // which all fire at touch-down before any button action.
-            .toolbarContinuousHover { phase in
-                switch phase {
-                case .active(let location):
-                    PencilHoverOverlayState.shared.showHoverLocation(location)
-                case .ended:
-                    PencilHoverOverlayState.shared.swiftUILocationEnded()
-                }
-            }
+            // NO container-level continuous-hover Pencil feed here
+            // anymore (Agent4): location-only poses with stale angles
+            // alternated with the recognizers' full-angle poses and read
+            // as jitter. Hover now comes solely from UIKit sources with
+            // full pose data: the catcher recognizer on empty canvas,
+            // the window/root recognizers over controls, the hitTest
+            // hover feed, and the app/window sendEvent hover taps.
             // The host is full-window now. Clipping is left to the root window,
             // so floating controls can pass above a sidebar or the top bar.
             .background(

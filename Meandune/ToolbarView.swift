@@ -1561,10 +1561,9 @@ struct ToolbarView: View {
                             location: feedbackLocation(in: feedbackView, globalLocation: value.location)
                         )
                     }
-                    // Starting to move the bar is "doing something else":
-                    // any open mini-window closes (backup to the window's
-                    // touch routing, in case that path missed this contact).
-                    FloatingWindowManager.shared.dismiss()
+                    // No dismissal backup here (Agent4): moving the bar
+                    // starts with a touch-begin, which the single
+                    // hitTest net already handled before this drag began.
                 }
                 lastDragTranslation = value.translation
                 if value.translation != dragStartTranslation {
@@ -2050,7 +2049,9 @@ struct ToolbarView: View {
             isSelected: selectedEraserSize == size,
             isActive: isActive,
             onSelect: {
-                FloatingWindowManager.shared.dismiss()
+                // No dismissal backup here (Agent4) — the touch-begin on
+                // this circle already closed any open mini-window via the
+                // single hitTest net, before this action ran.
                 guard isActive else { return }
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) {
                     selectedEraserSize = size
@@ -2797,6 +2798,11 @@ private struct EraserSizeCircleButton: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
+    /// Animatable shimmer phase (0 <-> one full raster cell). Animating
+    /// this CGFloat (instead of a Bool jump) redraws the checkerboard
+    /// through the transition — a visible raster shimmer with zero
+    /// size change anywhere.
+    @State private var shimmerPhase: CGFloat = 0
 
     var body: some View {
         let accent = ToolbarColors.accentForeground(for: colorScheme)
@@ -2809,7 +2815,7 @@ private struct EraserSizeCircleButton: View {
                     diameter: size.diameter,
                     isSelected: isSelected,
                     isHovered: isHovered,
-                    phase: isHovered ? 3 : 0
+                    phase: shimmerPhase
                 )
                 Circle()
                     .strokeBorder(
@@ -2819,8 +2825,8 @@ private struct EraserSizeCircleButton: View {
             }
             .frame(width: size.diameter, height: size.diameter)
             .contentShape(Circle())
-            .rotationEffect(.degrees(isHovered ? 6 : 0))
-            .shadow(color: accent.opacity(isHovered ? 0.6 : 0), radius: isHovered ? 12 : 0)
+            .rotationEffect(.degrees(isHovered ? 8 : 0))
+            .shadow(color: accent.opacity(isHovered ? 0.7 : 0), radius: isHovered ? 16 : 0)
         }
         .buttonStyle(EraserSizeButtonStyle())
         .disabled(!isActive)
@@ -2829,6 +2835,7 @@ private struct EraserSizeCircleButton: View {
             guard isActive else { return }
             withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) {
                 isHovered = hovering
+                shimmerPhase = hovering ? 6 : 0
             }
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.75), value: isSelected)
@@ -2897,13 +2904,16 @@ private struct EraserSizeCheckerboard: View {
     }
 }
 
-/// Press feedback for the eraser size circles: NO size change — a
-/// strong springy opacity flash with a soft shadow pulse instead.
+/// Press feedback for the eraser size circles: NO size change and no
+/// growth anywhere — a strong springy press flash (opacity drop plus a
+/// clear brightness dip, i.e. the circle darkens decisively while
+/// pressed) with a fast spring back on release.
 private struct EraserSizeButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .opacity(configuration.isPressed ? 0.55 : 1)
-            .animation(.spring(response: 0.25, dampingFraction: 0.5), value: configuration.isPressed)
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .brightness(configuration.isPressed ? -0.22 : 0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.45), value: configuration.isPressed)
     }
 }
 
@@ -3075,12 +3085,12 @@ struct ToolbarButton<Content: View>: View {
                     hideReleaseFeedback()
                 }
                 selectionPulseScale = 1
-                let opensMiniWindow = wasSelected && floatingWindowTitle != nil
-                if !opensMiniWindow {
-                    // Any other button action closes an open mini-window.
-                    // Backup to the window's touch routing on contact begin.
-                    FloatingWindowManager.shared.dismiss()
-                }
+                // No button-action dismissal backup (Agent4): this action
+                // runs on touch-UP, after the window may already have
+                // been (re)opened by an earlier action of the same tap —
+                // firing dismiss() here is part of what made windows
+                // close only via the bar and open+close together.
+                // Dismissal happens solely at touch-begin in hitTest.
                 // The disabled history item remains visually pressable, but its
                 // action is suppressed. No undo/redo behavior is introduced.
                 guard isEnabled else { return }
