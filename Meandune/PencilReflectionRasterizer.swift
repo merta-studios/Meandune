@@ -416,6 +416,7 @@ final class PencilReflectionMetalRenderer {
     }
 
     private func ensureSceneTextures(width: Int, height: Int) -> Bool {
+        guard width > 0, height > 0 else { return false }
         if let color = sceneColorTexture, let resolved = sceneResolvedTexture,
            let depth = sceneDepthTexture,
            color.width == width, color.height == height,
@@ -434,7 +435,7 @@ final class PencilReflectionMetalRenderer {
             height: height,
             mipmapped: false
         )
-        colorDescriptor.usage = [.renderTarget, .shaderRead]
+        colorDescriptor.usage = [.renderTarget]
         colorDescriptor.storageMode = .private
         colorDescriptor.sampleCount = Self.sampleCount
         guard let color = device.makeTexture(descriptor: colorDescriptor) else { return false }
@@ -519,7 +520,7 @@ final class PencilReflectionMetalRenderer {
         scenePass.depthAttachment.texture = sceneDepth
         scenePass.depthAttachment.loadAction = .clear
         scenePass.depthAttachment.clearDepth = 1
-        scenePass.depthAttachment.storeAction = .store
+        scenePass.depthAttachment.storeAction = .dontCare
 
         finalPass.colorAttachments[0].loadAction = .clear
         finalPass.colorAttachments[0].clearColor = MTLClearColor(
