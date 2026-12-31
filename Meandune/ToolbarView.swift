@@ -2709,6 +2709,22 @@ final class ToolbarInteractionRegistry {
                 < ($1.frame.width * $1.frame.height)
         }.first
     }
+
+    /// Raw frame containment over ALL registered targets (no
+    /// enabled/attached filtering beyond a live probe frame). Used by
+    /// CanvasInteractionView to pass touches through to SwiftUI
+    /// controls that are dispatched through the hosting view itself:
+    /// a point on any control frame there must reach the hosting
+    /// view, a point on none of them is empty canvas.
+    func containsAnyFrame(at point: CGPoint, in window: UIWindow) -> Bool {
+        for target in targets.values {
+            target.refreshFrame(in: window)
+            if !target.frame.isEmpty && target.frame.contains(point) {
+                return true
+            }
+        }
+        return false
+    }
 }
 
 final class ToolbarInteractionProbeView: UIView {
@@ -2798,6 +2814,17 @@ private struct EraserSizeCircleButton: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
+    /// Frame-only probe registration: the topmost interaction view
+    /// passes touches through to registered control frames, so the
+    /// eraser circles need a probe frame in the registry like every
+    /// other control. The target is disabled — it never starts a
+    /// session, never plays haptics and never activates; it only
+    /// publishes this circle's window frame.
+    @StateObject private var interactionTarget = ToolbarInteractionTarget(
+        hapticStyle: .selection,
+        isInteractionEnabled: false,
+        isEnabled: false
+    )
     /// Animatable shimmer phase (0 <-> one full raster cell). Animating
     /// this CGFloat (instead of a Bool jump) redraws the checkerboard
     /// through the transition — a visible raster shimmer with zero
@@ -2822,6 +2849,12 @@ private struct EraserSizeCircleButton: View {
                         borderColor,
                         lineWidth: isSelected ? 2.75 : (isHovered ? 2.5 : 1.75)
                     )
+                ToolbarInteractionProbe(
+                    target: interactionTarget,
+                    size: CGSize(width: size.diameter, height: size.diameter)
+                )
+                .frame(width: size.diameter, height: size.diameter)
+                .allowsHitTesting(false)
             }
             .frame(width: size.diameter, height: size.diameter)
             .contentShape(Circle())

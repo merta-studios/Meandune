@@ -185,3 +185,55 @@ check on a temporary non-release tag, then PR #42-style flow again:
 PR to main, merge, release tag `v0.0.0.37`. On-device verification
 (gestures/buttons reacting again) remains required and is not claimed
 from the sandbox.
+
+## Agent4 empty-canvas architecture (0.0.0.38) — topmost interaction view
+
+User report after .37: tapping the empty visible area still does not
+close the mini-window, and the Pencil shadow still does not appear
+there ("Bereich unter der Leiste außerhalb der Bar").
+
+### Root-cause analysis (why 15+ attempts could not work)
+- Over the bar, the hit view is a real UIKit platform view (the
+  toolbar ScrollView): UIKit recognizers fire, hover works, and every
+  net placed below worked there.
+- On empty canvas, the hit view is the SwiftUI hosting view ITSELF
+  (the full-window clear ContentArea rectangle is hittable). UIKit
+  gesture recognizers do not receive events dispatched through the
+  hosting view's SwiftUI forwarding, and any catcher installed
+  BELOW the hosting view is never reached at all. That single fact
+  explains the entire history: hover only on the bar, canvas touches
+  reaching no canvas-level handler, and every window-level net
+  either starving silently or (my .36) stealing control touches.
+- Returning the catcher for hosting-self hits (.36) is equally
+  wrong: SwiftUI buttons/gestures are also hosting-self hits.
+
+### Change: CanvasInteractionView (topmost subview)
+`Meandune/MeanduneApp.swift` — a real UIKit view installed ABOVE the
+hosting view, reached first in every hit-test traversal:
+1. Nets first, point-based: touch-begin dismissal
+   (`FloatingWindowManager.touchBegan`) and the Pencil hover feed
+   (`updateHoverTouch`) fire in its `hitTest` for every event.
+2. Pass-through (return nil) when the point is on the bubble frame,
+   on a real platform subview below the hosting view (scroll view),
+   or on any registered control frame
+   (`ToolbarInteractionRegistry.containsAnyFrame`, covering buttons,
+   gripper, top bar, close button and — newly registered via a
+   disabled frame-only probe — the eraser size circles). Controls
+   keep receiving touches exactly as before (no .36-style steal).
+3. Otherwise (empty canvas) it returns itself: it becomes the
+   touch/hover target, and its own `UIHoverGestureRecognizer`
+   receives Pencil hover by normal UIKit delivery to the hit view.
+The bottom catcher and the window-level nets were removed.
+`Meandune/FloatingWindow.swift` — `FloatingWindowHost` now renders
+from `FloatingWindowManager.currentBubbleFrame` (the same rect the
+classification uses), so drawn bubble and hit rect cannot diverge.
+Version 0.0.0.37 -> 0.0.0.38 (single bump, synchronized).
+
+### Verification performed / not performed
+Executed: repository/version/python checks, lexical brace balance,
+grep audits (single began-net caller, no catcher remains, no
+`scaleEffect` in eraser structs, hosting-self steal removed). The
+existing IPA workflow compile-checks the change before merge and
+publishes `v0.0.0.38` after. Not executable here: on-device
+verification (empty-canvas tap closes, hover appears below the top
+bar) — still required on the iPad and not claimed from the sandbox.

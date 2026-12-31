@@ -73,9 +73,9 @@ final class MeanduneSceneDelegate: UIResponder, UIWindowSceneDelegate {
         hostingController.view.backgroundColor = .clear
         hostingController.view.isOpaque = false
         window.rootViewController = hostingController
-        // Bottom-most full-window catcher for the empty-canvas dead zone
-        // (see CanvasCatcherView / MultiTouchWindow.hitTest).
-        window.installCanvasCatcher()
+        // Topmost full-window interaction view for the empty-canvas dead
+        // zone (see CanvasInteractionView).
+        window.installCanvasInteractionView()
         let hoverController = PencilHoverController(state: .shared)
         hoverController.attach(to: window)
         pencilHoverController = hoverController
@@ -93,18 +93,37 @@ final class MeanduneSceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 }
 
-/// Invisible full-window catcher installed at the BOTTOM of the window
-/// hierarchy, below the SwiftUI hosting view. Root cause of the
-/// canvas dead zone (fifteen attempts): over empty canvas SwiftUI
-/// hit-testing returns nil, so no hit view exists there — touches
-/// never reach the canvas gesture and the system does not even
-/// GENERATE Pencil hover events (no hit view, no events), which is
-/// why every window-level hover recognizer stayed silent off-bar.
-/// MultiTouchWindow.hitTest returns this view whenever the normal
-/// hit-test finds nothing (or only the window itself), giving empty
-/// canvas a real hit view. Where SwiftUI does have a hittable view
-/// (buttons, toolbar), that view still wins unchanged.
-final class CanvasCatcherView: UIView, UIGestureRecognizerDelegate {
+/// Full-window UIKit view installed as the TOPMOST subview of the
+/// window — the one interaction entry point that cannot starve.
+///
+/// Why this shape (Agent4, 0.0.0.38; fifteen Agent3 attempts plus my
+/// .36/.37 passes all failed on the same geometry):
+/// - Over the bar, the hit view is a real UIKit platform view (the
+///   toolbar ScrollView), so UIKit recognizers fire and everything
+///   worked there.
+/// - On empty canvas, the hit view is the SwiftUI hosting view
+///   ITSELF (the full-window clear rectangle is hittable). UIKit
+///   gesture recognizers do not receive events dispatched through
+///   the hosting view's SwiftUI forwarding, and a catcher installed
+///   BELOW the hosting view is never reached at all — hence: Pencil
+///   hover existed only on the bar, and canvas touches never
+///   reached any canvas-level handler.
+/// - Returning this view for hosting-self hits indiscriminately
+///   (my .36 attempt) steals every SwiftUI button, because buttons
+///   are also hosting-self hits.
+///
+/// So this view is reached FIRST in every window hit-test traversal
+/// (it is topmost) and decides per point:
+/// - Nets first, point-based: touch-begin dismissal and the Pencil
+///   hover feed fire here for every event, before any dispatch.
+/// - Inside the bubble frame, on a real platform subview below
+///   (scroll view), or on any registered control frame (buttons,
+///   gripper, top bar, close button, eraser circles): return nil —
+///   the touch passes through to the hosting view untouched.
+/// - Everywhere else (empty canvas): return self. This view becomes
+///   the touch/hover target, so its own UIHoverGestureRecognizer
+///   receives Pencil hover by normal UIKit delivery to the hit view.
+final class CanvasInteractionView: UIView, UIGestureRecognizerDelegate {
     private let hoverRecognizer = UIHoverGestureRecognizer()
 
     override init(frame: CGRect) {
@@ -116,13 +135,6 @@ final class CanvasCatcherView: UIView, UIGestureRecognizerDelegate {
         isUserInteractionEnabled = true
         isAccessibilityElement = false
         accessibilityElementsHidden = true
-        // Hover recognizer ON the catcher itself: when the catcher is
-        // the hit view (empty canvas), recognizers on the hosting view
-        // or window are not in its ancestor path for hover delivery —
-        // this one is on the hit view, so it always receives the events
-        // the system generates for empty-canvas points. Full pose
-        // (angles included) comes from the recognizer, exactly like the
-        // window/root recognizers in PencilHoverController.
         hoverRecognizer.allowedTouchTypes = [UITouch.TouchType.pencil.rawValue as NSNumber]
         hoverRecognizer.cancelsTouchesInView = false
         hoverRecognizer.delaysTouchesEnded = false
@@ -140,6 +152,48 @@ final class CanvasCatcherView: UIView, UIGestureRecognizerDelegate {
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
         true
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard bounds.contains(point), let window else { return nil }
+        // Nets first (identical points for every touch, independent of
+        // which view ends up receiving it below):
+        if event?.type == .touches, let touches = event.allTouches {
+            for touch in touches where touch.phase == .began {
+                FloatingWindowManager.shared.touchBegan(touch, at: point, in: window)
+            }
+        }
+        if event?.type == .hover, let touches = event.allTouches {
+            for touch in touches where touch.type == .pencil {
+                PencilHoverOverlayState.shared.updateHoverTouch(touch, in: window)
+            }
+        }
+        // Bubble content below owns its touches/hover:
+        if let bubble = FloatingWindowManager.shared.currentBubbleFrame,
+           bubble.contains(point) {
+            return nil
+        }
+        // A real platform subview below (e.g. the toolbar ScrollView)
+        // owns its touches/hover:
+        if let hostingView = window.rootViewController?.view {
+            let below = hostingView.hitTest(
+                hostingView.convert(point, from: window),
+                with: event
+            )
+            if let below, below !== hostingView {
+                return nil
+            }
+        }
+        // SwiftUI controls dispatched through the hosting view itself
+        // (buttons, gripper drag, top bar): pass through when the
+        // point is on a registered control frame.
+        if ToolbarInteractionRegistry.shared.containsAnyFrame(at: point, in: window) {
+            return nil
+        }
+        // Empty canvas: this view is the target. Its hover recognizer
+        // receives Pencil hover by normal delivery to the hit view,
+        // and touches land here as no-ops (dismissal already fired).
+        return self
     }
 
     @objc private func handleHover(_ sender: UIHoverGestureRecognizer) {
@@ -184,7 +238,6 @@ final class CanvasCatcherView: UIView, UIGestureRecognizerDelegate {
             break
         }
     }
-
 }
 
 /// Routes every touch to UIKit and keeps an independent observation session
@@ -195,17 +248,20 @@ final class MultiTouchWindow: UIWindow {
         options: [.strongMemory, .objectPointerPersonality]
     )
 
-    /// Bottom-most catcher (see CanvasCatcherView). Installed lazily so
-    /// it always lands below the SwiftUI hosting view in subview order.
-    private(set) lazy var canvasCatcher: CanvasCatcherView = {
-        let view = CanvasCatcherView(frame: bounds)
+    /// Topmost interaction view (see CanvasInteractionView). Installed
+    /// lazily and added LAST, so it sits above the SwiftUI hosting view
+    /// and is reached first in every hit-test traversal. It passes
+    /// touches through to controls below (see its hitTest), so being
+    /// topmost does not steal any control's input.
+    private(set) lazy var canvasInteractionView: CanvasInteractionView = {
+        let view = CanvasInteractionView(frame: bounds)
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        insertSubview(view, at: 0)
+        addSubview(view)
         return view
     }()
 
-    func installCanvasCatcher() {
-        canvasCatcher.frame = bounds
+    func installCanvasInteractionView() {
+        canvasInteractionView.frame = bounds
     }
 
     private final class TargetSession {
@@ -319,52 +375,14 @@ final class MultiTouchWindow: UIWindow {
         if let touches = event?.allTouches {
             remember(touches)
         }
-        // THE single mini-window dismissal net (Agent4, 0.0.0.36):
-        // window hitTest runs for every touch before any dispatch — and
-        // therefore strictly before any Button action (those run on
-        // touch-up). A touch that opens a window can never be closed by
-        // this net (configuration is still nil at its began), which makes
-        // the .34 open+close-simultaneously bug impossible by
-        // construction. It also fires for points over empty canvas and
-        // over the bare top bar, where no SwiftUI view is hittable.
-        // The touch identity is used (not just the point) so the
-        // close-button deferral can finish on that touch's end net in
-        // sendEvent below.
-        if event?.type == .touches, let touches = event?.allTouches {
-            for touch in touches where touch.phase == .began {
-                FloatingWindowManager.shared.touchBegan(touch, at: point, in: self)
-            }
-        }
-        // Pencil hover feed directly at the hit-test entry point: the
-        // system hit-tests hover events through here too, so the pose
-        // updates even if a recognizer chain happens to be starved.
-        if event?.type == .hover, let touches = event?.allTouches {
-            for touch in touches where touch.type == .pencil {
-                PencilHoverOverlayState.shared.updateHoverTouch(touch, in: self)
-            }
-        }
-        let hit = super.hitTest(point, with: event)
-        // Empty canvas ONLY: SwiftUI found no hittable view at all, so
-        // the result is nil (or the window itself). Returning the
-        // catcher then gives empty canvas a real hit view for touches
-        // and Pencil hover events.
-        //
-        // WARNING / .36 regression (Agent4, fixed in .37): do NOT add
-        // `hit === rootViewController?.view` here. SwiftUI Buttons and
-        // gestures are dispatched through the hosting view ITSELF —
-        // for a working SwiftUI control the hit result IS the hosting
-        // view. My .36 "also return the catcher when the hosting view
-        // itself hits" assumption (controls are always platform
-        // subviews) was wrong: it stole every SwiftUI button/drag
-        // touch onto the inert catcher, and on device NO button
-        // reacted anymore. The hosting view must keep its hits; the
-        // dismissal net above already fired point-based before this
-        // return, and hover over hosting hits is covered by the
-        // window/root hover recognizers plus the hitTest hover feed.
-        if (hit == nil || hit === self), bounds.contains(point) {
-            return canvasCatcher
-        }
-        return hit
+        // NOTE: no dismissal/hover nets and no catcher fallback here
+        // anymore (Agent4, 0.0.0.38). Both nets live in
+        // CanvasInteractionView.hitTest — the topmost subview, reached
+        // first in this traversal — because window-level hooks alone
+        // could not distinguish SwiftUI controls (hosting-view hits)
+        // from empty canvas, and every previous placement either
+        // starved on empty canvas or stole control touches (.36).
+        return super.hitTest(point, with: event)
     }
 
     override func sendEvent(_ event: UIEvent) {
