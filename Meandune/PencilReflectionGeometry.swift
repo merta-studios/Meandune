@@ -140,7 +140,7 @@ enum PencilReflectionTransform {
     // shaft or tip to disappear at ordinary hover heights.
     static let fogStart: Float = 1000
     static let fogEnd: Float = 1200
-    static let shadowColorScale: Float = 0.72
+    static let shadowColorScale: Float = 0.95
     static let sessionJumpMillimeters: Float = 45
 
     static func ppi(for pixelSize: CGSize) -> CGFloat {
@@ -224,8 +224,19 @@ enum PencilReflectionTransform {
         let screenUp = SIMD3<Float>(x: 0, y: 1, z: 0)
         let towardEye = SIMD3<Float>(x: 0, y: 0, z: -1)
         var flatUp = screenUp - simd_dot(screenUp, axis) * axis
-        if simd_length(flatUp) < 0.0001 {
+        let projectionLength = simd_length(flatUp)
+        if projectionLength < 0.0001 {
             flatUp = towardEye - simd_dot(towardEye, axis) * axis
+        } else {
+            // Near screen-vertical the projected up-vector shrinks and its
+            // direction flips sideways discontinuously, which turned the
+            // flat side sideways. Blend toward the eye direction as the
+            // projection shrinks so the flat side rotates smoothly through
+            // facing the viewer instead of snapping, and stays up wherever
+            // an "up" is geometrically possible.
+            let t = min(max(1 - projectionLength, 0), 1)
+            let eyeWeight = t * t * 1.5
+            flatUp += towardEye * eyeWeight
         }
         guard simd_length(flatUp) > 0.0001 else {
             return SIMD3<Float>(x: -1, y: 0, z: 0)
@@ -349,9 +360,9 @@ enum PencilReflectionTransform {
         // Neutral white-studio materials. The tip remains slightly darker,
         // but neither material carries the old warm/yellow cast.
         if isTip || modelPosition.z < -74.48 {
-            return SIMD3<Float>(x: 0.76, y: 0.78, z: 0.82)
+            return SIMD3<Float>(x: 0.90, y: 0.92, z: 0.96)
         }
-        return SIMD3<Float>(x: 0.88, y: 0.90, z: 0.94)
+        return SIMD3<Float>(x: 0.96, y: 0.97, z: 0.99)
     }
 
     /// Linear-light shader calculation from section 7 of the guide. The text
@@ -387,27 +398,30 @@ enum PencilReflectionTransform {
             1.15
         )
         let fill = clamp(simd_dot(worldNormal, fillDirection), lower: 0, upper: 1)
-        let light = 0.30 + 0.72 * key + 0.16 * fill
+        // Bright albedo with a low ambient and a strong key gives a real
+        // light-to-shadow ramp instead of a uniform mid-gray tint, so the
+        // bright app background cannot wash the shading out. The key comes
+        // from above and slightly toward the viewer in world space.
+        let light = 0.22 + 0.80 * key + 0.10 * fill
         // The supplied model's flat side is local -x. A separate, narrow
         // flat-face term keeps that plane visibly shaded instead of letting
         // the ambient term flatten the whole silhouette to white.
         let modelNormal = normalized(normal)
         let flatFace = pow(clamp(-modelNormal.x, lower: 0, upper: 1), 12)
-        let flatShade = 1 - 0.20 * flatFace
+        let flatShade = 1 - 0.14 * flatFace
         var color = baseColor(for: modelPosition, isTip: isTip) * light * flatShade
-        // A small neutral studio sheen, not a warm specular blob.
+        // Two-term studio specular: a broad sheen running along the shaft
+        // plus a tighter highlight. Both are neutral white.
         let halfVector = normalized(viewDirection + keyDirection)
-        let sheen = 0.045 * pow(
-            clamp(simd_dot(worldNormal, halfVector), lower: 0, upper: 1),
-            32
-        )
+        let halfDot = clamp(simd_dot(worldNormal, halfVector), lower: 0, upper: 1)
+        let sheen = 0.08 * pow(halfDot, 24) + 0.12 * pow(halfDot, 96)
         color += SIMD3<Float>(x: sheen, y: sheen, z: sheen)
-        // The narrow material seam remains a geometric detail, not fog.
+        // The gap between tip and shaft stays a clearly dark seam.
         let slotDistance = abs(modelPosition.z + 74.48)
-        let slot = 1 - smoothstep(0.04, 0.28, slotDistance)
-        color *= 1 - 0.62 * slot
-        // Match the Metal shader's restrained shadow tint. This darkens the
-        // reflection without changing its coverage or making it transparent.
+        let slot = 1 - smoothstep(0.03, 0.42, slotDistance)
+        color *= 1 - 0.78 * slot
+        // Match the Metal shader's near-neutral scale (kept only so both
+        // renderers share one constant; it must not gray the whole pencil).
         return color * shadowColorScale
     }
 }
@@ -583,7 +597,10 @@ final class PencilReflectionView: UIView {
             view.colorPixelFormat = .bgra8Unorm
             // Depth belongs to the offscreen scene pass, not the final pass.
             view.depthStencilPixelFormat = .invalid
-            view.sampleCount = PencilReflectionMetalRenderer.sampleCount
+            // The final fullscreen pass stays single-sample; anti-aliasing
+            // happens in the renderer's multisampled scene pass (resolved
+            // into the texture the final pass samples).
+            view.sampleCount = 1
             view.autoResizeDrawable = true
             view.contentScaleFactor = UIScreen.main.scale
             view.preferredFramesPerSecond = 60

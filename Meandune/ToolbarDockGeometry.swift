@@ -17,6 +17,10 @@ struct ToolbarDockSideKey: EnvironmentKey {
     static let defaultValue: ToolbarDockSide? = nil
 }
 
+struct ToolbarIsDraggingKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     /// Rotation applied by the parent toolbar. Controls counter-rotate it.
     var toolbarContentRotation: Angle {
@@ -27,6 +31,14 @@ extension EnvironmentValues {
     var toolbarDockSide: ToolbarDockSide? {
         get { self[ToolbarDockSideKey.self] }
         set { self[ToolbarDockSideKey.self] = newValue }
+    }
+
+    /// True while the gripper drag owns the toolbar. Buttons use it to jump
+    /// (never animate) across an orientation change and to stay quiet while
+    /// the bar travels underneath a hovering input.
+    var toolbarIsDragging: Bool {
+        get { self[ToolbarIsDraggingKey.self] }
+        set { self[ToolbarIsDraggingKey.self] = newValue }
     }
 }
 
@@ -473,8 +485,15 @@ enum ToolbarDockGeometry {
             ToolbarLayout.edgeMargin,
             max(0, (availableHeight - bounds.height) / 2)
         )
+        // The bottom edge deliberately keeps a much smaller clearance than
+        // the other edges; a bottom-docked bar otherwise floats noticeably
+        // far above the screen edge.
+        let bottomMargin = min(
+            ToolbarLayout.bottomEdgeMargin,
+            max(0, (availableHeight - bounds.height) / 2)
+        )
         let lower = top + margin + bounds.height / 2
-        let upper = container.height - safeAreaInsets.bottom - margin - bounds.height / 2
+        let upper = container.height - safeAreaInsets.bottom - bottomMargin - bounds.height / 2
         return lower...max(lower, upper)
     }
 

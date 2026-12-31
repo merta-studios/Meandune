@@ -7,7 +7,7 @@ import UIKit
 enum AppTopBarLayout {
     // The top bar grows downward beneath the iPadOS status bar. The existing
     // concave lower contour remains unchanged and controls stay side by side.
-    static let height: CGFloat = 48
+    static let height: CGFloat = 56
     static let bottomCornerRadius: CGFloat = 20
     /// The straight lower border between the two rounded corners. Docking
     /// measurements use this line rather than the corners' lowest points.

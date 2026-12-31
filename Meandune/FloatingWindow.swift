@@ -512,10 +512,11 @@ struct FloatingWindowHost: View {
 }
 
 struct LiquidGlassCloseButton: View {
-    private static let buttonSize: CGFloat = 32
-    private static let closeIconSize: CGFloat = 22
+    private static let buttonSize: CGFloat = 36
+    private static let closeIconSize: CGFloat = 26
 
     @Environment(\.colorScheme) private var colorScheme
+    @State private var hovered = false
     @StateObject private var interactionTarget = ToolbarInteractionTarget(
         hapticStyle: .impact,
         impactIntensity: 0.35,
@@ -565,8 +566,8 @@ struct LiquidGlassCloseButton: View {
             .background(
                 Circle()
                     .fill(colorScheme == .dark
-                        ? Color.white.opacity(0.16)
-                        : Color.gray.opacity(0.16))
+                        ? Color.white.opacity(hovered ? 0.30 : 0.16)
+                        : Color.gray.opacity(hovered ? 0.30 : 0.16))
             )
         }
     }
@@ -574,6 +575,7 @@ struct LiquidGlassCloseButton: View {
     var body: some View {
         ZStack {
             nativeButton
+                .scaleEffect(hovered ? 1.12 : 1)
                 .accessibilityLabel("Fenster schließen")
 
             // This transparent probe only supplies input geometry and haptics.
@@ -586,6 +588,12 @@ struct LiquidGlassCloseButton: View {
             .allowsHitTesting(false)
         }
         .frame(width: Self.buttonSize, height: Self.buttonSize)
+        .onHover { hovering in
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.70)) {
+                hovered = hovering
+            }
+        }
+        .animation(.spring(response: 0.24, dampingFraction: 0.70), value: hovered)
         .onDisappear {
             interactionTarget.end()
         }
@@ -670,8 +678,8 @@ struct FloatingWindow: View {
         }
         .overlay(alignment: .topTrailing) {
             LiquidGlassCloseButton()
-                .padding(.top, 4)
-                .padding(.trailing, 6)
+                .padding(.top, 10)
+                .padding(.trailing, 12)
         }
         .scaleEffect(appeared ? 1 : FloatingWindowAnimation.openingScale, anchor: animationAnchor)
         .opacity(appeared ? 1 : 0)
