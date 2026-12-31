@@ -7,7 +7,7 @@ import UIKit
 enum AppTopBarLayout {
     // The top bar grows downward beneath the iPadOS status bar. The existing
     // concave lower contour remains unchanged and controls stay side by side.
-    static let height: CGFloat = 56
+    static let height: CGFloat = 56 /* centered row: brand + actions share this zone */
     static let bottomCornerRadius: CGFloat = 20
     /// The straight lower border between the two rounded corners. Docking
     /// measurements use this line rather than the corners' lowest points.
@@ -132,9 +132,8 @@ struct AppTopBar: View {
                     TopBarButton(label: "Mehr", assetName: "mehr")
                 }
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.horizontal, 12)
-            .padding(.top, systemInsets.top + 4)
         }
     }
 }
@@ -156,7 +155,7 @@ struct TopBarButton: View {
             isHovered: hovered,
             selectionStyle: .history,
             onHoverChanged: { hovering in
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.75)) {
+                withAnimation(.easeOut(duration: 0.12)) {
                     hovered = hovering
                 }
             },

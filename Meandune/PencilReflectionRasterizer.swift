@@ -55,18 +55,87 @@ final class PencilReflectionRasterizer {
         sample: PencilReflectionSample,
         viewSize: CGSize,
         pixelScale: CGFloat
-    ) -> CGImage? {
+    ) -> (image: CGImage, rect: CGRect)? {
         guard viewSize.width.isFinite, viewSize.height.isFinite,
               viewSize.width > 0, viewSize.height > 0 else { return nil }
 
-        // Two times the point resolution is sufficient for a smooth reflection
-        // and avoids the memory cost of a native-scale 3x full-screen buffer.
-        var scale = Float(min(max(pixelScale, 1), 2))
+        // Project every vertex once in point coordinates and find the
+        // pencil's bounding box. Only that box is rasterized, at native
+        // resolution: rasterizing the whole screen every frame (with the
+        // scale then reduced to fit the pixel cap) is what made the
+        // reflection laggy and blocky.
+        struct RawVertex {
+            var point: SIMD2<Float>
+            var inverseW: Float
+            var color: SIMD3<Float>
+            var worldHeight: Float
+        }
+        var rawMeshes: [[RawVertex?]] = []
+        rawMeshes.reserveCapacity(meshes.count)
+        var minPoint = SIMD2<Float>(x: .infinity, y: .infinity)
+        var maxPoint = SIMD2<Float>(x: -.infinity, y: -.infinity)
+        for mesh in meshes {
+            var raw: [RawVertex?] = []
+            raw.reserveCapacity(mesh.vertices.count)
+            for vertex in mesh.vertices {
+                let world = PencilReflectionTransform.worldPoint(
+                    vertex.position,
+                    worldFromModel: worldFromModel
+                )
+                let clip = PencilReflectionTransform.clipPoint(
+                    world,
+                    projection: projection
+                )
+                guard clip.w > 0.000001, clip.w.isFinite else {
+                    raw.append(nil)
+                    continue
+                }
+                let point = PencilReflectionTransform.screenPoint(
+                    for: clip,
+                    viewSize: viewSize
+                )
+                let p = SIMD2<Float>(x: Float(point.x), y: Float(point.y))
+                raw.append(RawVertex(
+                    point: p,
+                    inverseW: 1 / clip.w,
+                    color: PencilReflectionTransform.lightColor(
+                        normal: vertex.normal,
+                        modelPosition: vertex.position,
+                        worldPosition: world,
+                        worldFromModel: worldFromModel,
+                        sample: sample,
+                        isTip: mesh.isTip
+                    ),
+                    worldHeight: world.z
+                ))
+                minPoint.x = min(minPoint.x, p.x)
+                minPoint.y = min(minPoint.y, p.y)
+                maxPoint.x = max(maxPoint.x, p.x)
+                maxPoint.y = max(maxPoint.y, p.y)
+            }
+            rawMeshes.append(raw)
+        }
+        guard minPoint.x.isFinite, maxPoint.x.isFinite else { return nil }
+
+        let padding: Float = 6
+        let boxMin = SIMD2<Float>(
+            x: max(0, minPoint.x - padding),
+            y: max(0, minPoint.y - padding)
+        )
+        let boxMax = SIMD2<Float>(
+            x: min(Float(viewSize.width), maxPoint.x + padding),
+            y: min(Float(viewSize.height), maxPoint.y + padding)
+        )
+        let boxWidth = boxMax.x - boxMin.x
+        let boxHeight = boxMax.y - boxMin.y
+        guard boxWidth > 0, boxHeight > 0 else { return nil }
+
+        var scale = Float(min(max(pixelScale, 1), 3))
         var width = 1
         var height = 1
         for _ in 0..<12 {
-            width = max(1, Int((viewSize.width * CGFloat(scale)).rounded()))
-            height = max(1, Int((viewSize.height * CGFloat(scale)).rounded()))
+            width = max(1, Int((boxWidth * scale).rounded()))
+            height = max(1, Int((boxHeight * scale).rounded()))
             let tooLarge = width > Self.maximumDimension
                 || height > Self.maximumDimension
                 || width * height > Self.maximumPixelCount
@@ -88,41 +157,19 @@ final class PencilReflectionRasterizer {
 
         var triangles: [Triangle] = []
         triangles.reserveCapacity(meshes.reduce(0) { $0 + $1.indices.count / 3 })
-        for mesh in meshes {
+        for (meshIndex, mesh) in meshes.enumerated() {
             var vertices: [Vertex?] = []
             vertices.reserveCapacity(mesh.vertices.count)
-            for vertex in mesh.vertices {
-                let world = PencilReflectionTransform.worldPoint(
-                    vertex.position,
-                    worldFromModel: worldFromModel
-                )
-                let clip = PencilReflectionTransform.clipPoint(
-                    world,
-                    projection: projection
-                )
-                guard clip.w > 0.000001, clip.w.isFinite else {
+            for rawVertex in rawMeshes[meshIndex] {
+                guard let rawVertex else {
                     vertices.append(nil)
                     continue
                 }
-                let point = PencilReflectionTransform.screenPoint(
-                    for: clip,
-                    viewSize: viewSize
-                )
                 vertices.append(Vertex(
-                    point: SIMD2<Float>(
-                        x: Float(point.x) * scale,
-                        y: Float(point.y) * scale
-                    ),
-                    inverseW: 1 / clip.w,
-                    color: PencilReflectionTransform.lightColor(
-                        normal: vertex.normal,
-                        modelPosition: vertex.position,
-                        worldPosition: world,
-                        worldFromModel: worldFromModel,
-                        sample: sample,
-                        isTip: mesh.isTip
-                    ),
-                    worldHeight: world.z
+                    point: (rawVertex.point - boxMin) * scale,
+                    inverseW: rawVertex.inverseW,
+                    color: rawVertex.color,
+                    worldHeight: rawVertex.worldHeight
                 ))
             }
             for start in stride(from: 0, to: mesh.indices.count, by: 3) {
@@ -162,7 +209,16 @@ final class PencilReflectionRasterizer {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
-        return context.makeImage()
+        guard let image = context.makeImage() else { return nil }
+        return (
+            image,
+            CGRect(
+                x: CGFloat(boxMin.x),
+                y: CGFloat(boxMin.y),
+                width: CGFloat(boxWidth),
+                height: CGFloat(boxHeight)
+            )
+        )
     }
 
     private func edge(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ p: SIMD2<Float>) -> Float {

@@ -333,6 +333,18 @@ final class FloatingWindowManager: ObservableObject {
     }
 
     @discardableResult
+    /// Dismisses unless the touch started inside the window or on its own
+    /// toolbar anchor; used for the touch-end re-check so that releasing a
+    /// press anywhere outside reliably closes the window.
+    func dismissUnlessTouchBeganInside(at point: CGPoint, in window: UIWindow) {
+        guard configuration != nil, !isDismissing, self.window === window else { return }
+        let point = localPoint(point)
+        if bubbleOrTailContains(point) { return }
+        let anchor = localAnchor().insetBy(dx: -4, dy: -4)
+        if anchor.contains(point) { return }
+        dismiss()
+    }
+
     func handleTouch(at point: CGPoint, in window: UIWindow) -> Bool {
         guard configuration != nil, !isDismissing, self.window === window else { return false }
         let point = localPoint(point)
