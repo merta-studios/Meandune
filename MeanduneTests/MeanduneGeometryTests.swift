@@ -418,8 +418,8 @@ final class MeanduneGeometryTests: XCTestCase {
         )
 
         let insets = UIEdgeInsets(top: 20, left: 0, bottom: 34, right: 0)
-        // The top bar is 48 points high; safe-area insets remain subtracted.
-        XCTAssertEqual(AppTopBarLayout.contentHeight(for: 800, systemInsets: insets), 698)
+        // The top bar is 56 points high; safe-area insets remain subtracted.
+        XCTAssertEqual(AppTopBarLayout.contentHeight(for: 800, systemInsets: insets), 690)
         XCTAssertEqual(AppTopBarLayout.contentHeight(for: 100, systemInsets: insets), 0)
     }
 
@@ -508,7 +508,7 @@ final class MeanduneGeometryTests: XCTestCase {
         case .top:
             XCTAssertEqual(settled.y, ToolbarLayout.edgeMargin + bounds.height / 2, accuracy: 0.01)
         case .bottom:
-            XCTAssertEqual(settled.y, container.height - ToolbarLayout.edgeMargin - bounds.height / 2, accuracy: 0.01)
+            XCTAssertEqual(settled.y, container.height - ToolbarLayout.bottomEdgeMargin - bounds.height / 2, accuracy: 0.01)
         }
         XCTAssertNotEqual(settled, requested)
 

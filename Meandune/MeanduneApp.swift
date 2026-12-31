@@ -209,9 +209,13 @@ final class MultiTouchWindow: UIWindow {
             PencilHoverOverlayState.shared.hideHover()
         }
 
+        // Mini-window dismissal uses every began touch in the event, not
+        // only the window-filtered subset, so a contact anywhere outside the
+        // window (and outside its anchor button) reliably closes it.
+        for touch in allTouches where touch.phase == .began {
+            _ = FloatingWindowManager.shared.handleTouch(at: touch.location(in: self), in: self)
+        }
         for touch in beganTouches {
-            let point = touch.location(in: self)
-            _ = FloatingWindowManager.shared.handleTouch(at: point, in: self)
             activateTargetIfNeeded(for: touch)
         }
         for touch in touches where touch.phase == .moved {

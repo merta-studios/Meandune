@@ -239,7 +239,29 @@ final class PencilHoverOverlayState: ObservableObject {
                 let pose = makePose(for: remainingTouch, in: view)
                 showTouch(pose, millimetersPerPoint: Self.millimetersPerPoint(for: view))
             } else {
-                hide()
+                // Releasing the Pencil must not hide the reflection: it
+                // stays at the release pose and hands control back to the
+                // hover recognizer, which keeps updating it while the
+                // Pencil hovers and fades it only when the hover truly ends
+                // (Pencil lifted away). If no hover session is active, fade
+                // out shortly unless a new pose arrives first.
+                isTouching = false
+                suppressHoverUntilExit = false
+                estimatedPoses.removeAll()
+                generation += 1
+                let token = generation
+                sessionTransition = false
+                pendingPose = nil
+                fadeDuration = 0.3
+                visibility = pose == nil ? 0 : 1
+                if !hoverRecognizerActive, pose != nil {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                        guard let self, self.generation == token,
+                              !self.hoverRecognizerActive, !self.isTouching,
+                              self.contactTouches.isEmpty else { return }
+                        self.hide()
+                    }
+                }
             }
             return
         }
@@ -306,29 +328,47 @@ final class PencilHoverOverlayState: ObservableObject {
 final class PencilHoverController: NSObject {
     let state: PencilHoverOverlayState
     private let recognizer: UIHoverGestureRecognizer
+    private let rootRecognizer: UIHoverGestureRecognizer
     private weak var attachedView: UIView?
+    private weak var attachedRootView: UIView?
     private var hoverSessionActive = false
 
     init(state: PencilHoverOverlayState) {
         self.state = state
         self.recognizer = UIHoverGestureRecognizer()
+        self.rootRecognizer = UIHoverGestureRecognizer()
         super.init()
-        recognizer.addTarget(self, action: #selector(handleHover(_:)))
-        recognizer.allowedTouchTypes = [UITouch.TouchType.pencil.rawValue as NSNumber]
-        recognizer.cancelsTouchesInView = false
-        recognizer.delaysTouchesEnded = false
+        for hoverRecognizer in [recognizer, rootRecognizer] {
+            hoverRecognizer.addTarget(self, action: #selector(handleHover(_:)))
+            hoverRecognizer.allowedTouchTypes = [UITouch.TouchType.pencil.rawValue as NSNumber]
+            hoverRecognizer.cancelsTouchesInView = false
+            hoverRecognizer.delaysTouchesEnded = false
+        }
     }
 
     func attach(to view: UIView) {
         if attachedView === view { return }
         attachedView?.removeGestureRecognizer(recognizer)
+        attachedRootView?.removeGestureRecognizer(rootRecognizer)
+        attachedRootView = nil
         view.addGestureRecognizer(recognizer)
         attachedView = view
+        // A second recognizer on the root view keeps hover poses flowing
+        // even where a descendant's own hover handling would otherwise
+        // starve the window-level one, so the reflection is tracked across
+        // the whole window. Duplicate poses are harmless (same pose/show).
+        if let rootView = (view as? UIWindow)?.rootViewController?.view,
+           rootView !== view {
+            rootView.addGestureRecognizer(rootRecognizer)
+            attachedRootView = rootView
+        }
     }
 
     func detach() {
         attachedView?.removeGestureRecognizer(recognizer)
+        attachedRootView?.removeGestureRecognizer(rootRecognizer)
         attachedView = nil
+        attachedRootView = nil
         hoverSessionActive = false
         state.reset()
     }

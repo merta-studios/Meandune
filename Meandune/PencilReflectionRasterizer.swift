@@ -266,7 +266,7 @@ final class PencilReflectionRasterizer {
 /// GPU renderer for the single Pencil Pro reflection. The mesh data stays in
 /// the existing PNC2 resources; the compiled Metal library is bundled by Xcode.
 final class PencilReflectionMetalRenderer {
-    static let sampleCount = 1
+    static let sampleCount = 4
     private static let baseOpacity: Float = 1
 
     /// Scalar floats deliberately match the Metal vertex struct byte for byte.
@@ -300,6 +300,7 @@ final class PencilReflectionMetalRenderer {
     private let postPipelineState: MTLRenderPipelineState
     private let depthStencilState: MTLDepthStencilState
     private var sceneColorTexture: MTLTexture?
+    private var sceneResolvedTexture: MTLTexture?
     private var sceneDepthTexture: MTLTexture?
     private let shaft: Mesh
     private let tip: Mesh
@@ -415,11 +416,18 @@ final class PencilReflectionMetalRenderer {
     }
 
     private func ensureSceneTextures(width: Int, height: Int) -> Bool {
-        if let color = sceneColorTexture, let depth = sceneDepthTexture,
+        if let color = sceneColorTexture, let resolved = sceneResolvedTexture,
+           let depth = sceneDepthTexture,
            color.width == width, color.height == height,
-           depth.width == width, depth.height == height {
+           resolved.width == width, resolved.height == height,
+           depth.width == width, depth.height == height,
+           color.sampleCount == Self.sampleCount,
+           depth.sampleCount == Self.sampleCount {
             return true
         }
+        // Multisampled scene targets give smooth subpixel edges at the tip,
+        // collar and end caps; the single-sample resolved texture is what
+        // the final pass samples.
         let colorDescriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm,
             width: width,
@@ -428,7 +436,19 @@ final class PencilReflectionMetalRenderer {
         )
         colorDescriptor.usage = [.renderTarget, .shaderRead]
         colorDescriptor.storageMode = .private
+        colorDescriptor.sampleCount = Self.sampleCount
         guard let color = device.makeTexture(descriptor: colorDescriptor) else { return false }
+
+        let resolvedDescriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm,
+            width: width,
+            height: height,
+            mipmapped: false
+        )
+        resolvedDescriptor.usage = [.renderTarget, .shaderRead]
+        resolvedDescriptor.storageMode = .private
+        resolvedDescriptor.sampleCount = 1
+        guard let resolved = device.makeTexture(descriptor: resolvedDescriptor) else { return false }
 
         let depthDescriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .depth32Float,
@@ -438,8 +458,10 @@ final class PencilReflectionMetalRenderer {
         )
         depthDescriptor.usage = .renderTarget
         depthDescriptor.storageMode = .private
+        depthDescriptor.sampleCount = Self.sampleCount
         guard let depth = device.makeTexture(descriptor: depthDescriptor) else { return false }
         sceneColorTexture = color
+        sceneResolvedTexture = resolved
         sceneDepthTexture = depth
         return true
     }
@@ -458,6 +480,7 @@ final class PencilReflectionMetalRenderer {
                 height: drawable.texture.height
               ),
               let sceneColor = sceneColorTexture,
+              let sceneResolved = sceneResolvedTexture,
               let sceneDepth = sceneDepthTexture else { return }
         let width = drawable.texture.width
         let height = drawable.texture.height
@@ -491,11 +514,12 @@ final class PencilReflectionMetalRenderer {
         scenePass.colorAttachments[0].clearColor = MTLClearColor(
             red: 0, green: 0, blue: 0, alpha: 0
         )
-        scenePass.colorAttachments[0].storeAction = .store
+        scenePass.colorAttachments[0].storeAction = .multisampleResolve
+        scenePass.colorAttachments[0].resolveTexture = sceneResolved
         scenePass.depthAttachment.texture = sceneDepth
         scenePass.depthAttachment.loadAction = .clear
         scenePass.depthAttachment.clearDepth = 1
-        scenePass.depthAttachment.storeAction = .dontCare
+        scenePass.depthAttachment.storeAction = .store
 
         finalPass.colorAttachments[0].loadAction = .clear
         finalPass.colorAttachments[0].clearColor = MTLClearColor(
@@ -543,7 +567,7 @@ final class PencilReflectionMetalRenderer {
             return
         }
         finalEncoder.setRenderPipelineState(postPipelineState)
-        finalEncoder.setFragmentTexture(sceneColor, index: 0)
+        finalEncoder.setFragmentTexture(sceneResolved, index: 0)
         finalEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         finalEncoder.endEncoding()
         commandBuffer.present(drawable)
