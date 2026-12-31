@@ -593,7 +593,11 @@ final class PencilReflectionView: UIView {
         // rasterizer remains a fallback for devices without a Metal device.
         if let device = MTLCreateSystemDefaultDevice(),
            let renderer = PencilReflectionMetalRenderer(device: device) {
-            let view = MTKView(frame: bounds, device: device)
+            let initialFrame = CGRect(
+                origin: .zero,
+                size: CGSize(width: max(bounds.width, 1), height: max(bounds.height, 1))
+            )
+            let view = MTKView(frame: initialFrame, device: device)
             view.colorPixelFormat = .bgra8Unorm
             // Depth belongs to the offscreen scene pass, not the final pass.
             view.depthStencilPixelFormat = .invalid
@@ -613,12 +617,23 @@ final class PencilReflectionView: UIView {
             view.isHidden = true
             metalView = view
             metalRenderer = renderer
-            addSubview(view)
+            // Deliberately NOT added as a subview yet: the representable
+            // starts with a zero frame, and an MTKView entering a window
+            // with a zero drawable size aborts in Metal's texture
+            // descriptor validation (_didMoveFromWindow -> AGXTexture).
+            // layoutSubviews adds it once real bounds exist.
         }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        if bounds.width > 0, bounds.height > 0, let metalView,
+           metalView.superview == nil {
+            metalView.contentScaleFactor = window?.screen.scale ?? UIScreen.main.scale
+            metalView.frame = bounds
+            addSubview(metalView)
+            metalView.isHidden = pose == nil
+        }
         metalView?.contentScaleFactor = window?.screen.scale ?? UIScreen.main.scale
         metalView?.frame = bounds
         requestRender()
@@ -766,7 +781,8 @@ final class PencilReflectionView: UIView {
     }
 
     private func requestRender() {
-        guard let renderer = metalRenderer, let view = metalView else {
+        guard let renderer = metalRenderer, let view = metalView,
+              view.superview != nil else {
             setNeedsDisplay()
             return
         }
