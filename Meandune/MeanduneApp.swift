@@ -88,6 +88,9 @@ final class MeanduneSceneDelegate: UIResponder, UIWindowSceneDelegate {
         hostingController.view.backgroundColor = .clear
         hostingController.view.isOpaque = false
         window.rootViewController = hostingController
+        // Bottom-most full-window catcher for the empty-canvas dead zone
+        // (see CanvasCatcherView / MultiTouchWindow.hitTest).
+        window.installCanvasCatcher()
         let hoverController = PencilHoverController(state: .shared)
         hoverController.attach(to: window)
         pencilHoverController = hoverController
@@ -154,6 +157,61 @@ final class MiniWindowDismissGestureRecognizer: UIGestureRecognizer, UIGestureRe
     }
 }
 
+/// Invisible full-window catcher installed at the BOTTOM of the window
+/// hierarchy, below the SwiftUI hosting view. Root cause of the
+/// canvas dead zone (fifteen attempts): over empty canvas SwiftUI
+/// hit-testing returns nil, so no hit view exists there — touches
+/// never reach the canvas gesture and the system does not even
+/// GENERATE Pencil hover events (no hit view, no events), which is
+/// why every window-level hover recognizer stayed silent off-bar.
+/// MultiTouchWindow.hitTest returns this view whenever the normal
+/// hit-test finds nothing (or only the window itself), giving empty
+/// canvas a real hit view. Where SwiftUI does have a hittable view
+/// (buttons, toolbar), that view still wins unchanged.
+final class CanvasCatcherView: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        // Alpha must stay above UIKit's 0.01 hit-test cutoff while the
+        // clear background still renders nothing.
+        alpha = 0.02
+        isUserInteractionEnabled = true
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesBegan(touches, with: event)
+        guard let window else { return }
+        for touch in touches {
+            FloatingWindowManager.shared.touchBegan(
+                touch, at: touch.location(in: window), in: window
+            )
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesEnded(touches, with: event)
+        guard let window else { return }
+        for touch in touches {
+            FloatingWindowManager.shared.touchEnded(
+                touch, at: touch.location(in: window), in: window
+            )
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesCancelled(touches, with: event)
+        for touch in touches {
+            FloatingWindowManager.shared.touchCancelled(touch)
+        }
+    }
+}
+
 /// Routes every touch to UIKit and keeps an independent observation session
 /// for each control contact. In particular, an ended touch outside the window
 /// must still be able to finish the session that began inside it.
@@ -161,6 +219,19 @@ final class MultiTouchWindow: UIWindow {
     private let knownTouches = NSHashTable<UITouch>(
         options: [.strongMemory, .objectPointerPersonality]
     )
+
+    /// Bottom-most catcher (see CanvasCatcherView). Installed lazily so
+    /// it always lands below the SwiftUI hosting view in subview order.
+    private(set) lazy var canvasCatcher: CanvasCatcherView = {
+        let view = CanvasCatcherView(frame: bounds)
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        insertSubview(view, at: 0)
+        return view
+    }()
+
+    func installCanvasCatcher() {
+        canvasCatcher.frame = bounds
+    }
 
     private final class TargetSession {
         var target: ToolbarInteractionTarget?
@@ -279,7 +350,16 @@ final class MultiTouchWindow: UIWindow {
         if event?.type == .touches {
             FloatingWindowManager.shared.handleTouch(at: point, in: self)
         }
-        return super.hitTest(point, with: event)
+        let hit = super.hitTest(point, with: event)
+        // Empty canvas: SwiftUI found no hittable view (nil, or only the
+        // window itself). Without a real hit view, touches have nowhere
+        // to land and the system generates no Pencil hover events at
+        // all. Return the catcher so both exist; it reports the touch
+        // to the mini-window dismissal directly.
+        if (hit == nil || hit === self), bounds.contains(point) {
+            return canvasCatcher
+        }
+        return hit
     }
 
     override func sendEvent(_ event: UIEvent) {

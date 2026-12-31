@@ -374,23 +374,41 @@ final class FloatingWindowManager: ObservableObject {
     }
 
     private func bubbleFrameForHitTesting() -> CGRect? {
-        // The probe reports the actually rendered bubble (ground truth).
-        // Trust it whenever its SIZE matches the expected bubble size,
-        // regardless of origin: the expected origin is derived through
-        // container/global conversions that can shift in floating-window
-        // modes, while the probe follows what is drawn. A probe whose
-        // size disagrees implausibly falls back to the expected rect.
-        if let probe = bubbleFrameInWindow {
-            if let expected = expectedBubbleFrameInWindow() {
-                if abs(probe.width - expected.width) <= 4,
-                   abs(probe.height - expected.height) <= 4 {
-                    return probe
-                }
-                return expected
-            }
-            return probe
+        // Hardened selection (fifteen-version bug): previously ONE rect
+        // source was trusted, and if that source ever reported a
+        // window-sized rect, EVERY point classified as "inside" and no
+        // dismissal net could ever fire off-bar. Now: when both sources
+        // exist the SMALLER-area rect wins (a bogus full-window rect
+        // from either source loses), and the result is sanity-capped
+        // against the designed bubble size from the configuration.
+        let probe = bubbleFrameInWindow
+        let expected = expectedBubbleFrameInWindow()
+        let chosen: CGRect?
+        switch (probe, expected) {
+        case let (.some(p), .some(e)):
+            chosen = (p.width * p.height) <= (e.width * e.height) ? p : e
+        case let (.some(p), .none):
+            chosen = p
+        case let (.none, .some(e)):
+            chosen = e
+        case (.none, .none):
+            chosen = nil
         }
-        return expectedBubbleFrameInWindow()
+        guard let rect = chosen, let configuration else { return chosen }
+        let designedArea = max(
+            configuration.size.width * configuration.size.height * 2.25,
+            160 * 160
+        )
+        if rect.width * rect.height > designedArea, let window {
+            // Implausibly large: rebuild from the configuration and the
+            // window-coords anchor instead of trusting either source.
+            return FloatingWindowGeometry.frame(
+                for: configuration,
+                anchor: anchorFrame,
+                container: window.bounds.size
+            )
+        }
+        return rect
     }
 
     /// The LiquidGlassCloseButton sits in the bubble's top-trailing corner:

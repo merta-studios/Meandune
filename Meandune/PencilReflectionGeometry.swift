@@ -358,8 +358,14 @@ enum PencilReflectionTransform {
     private static func baseColor(for modelPosition: SIMD3<Float>, isTip: Bool) -> SIMD3<Float> {
         // Neutral white-studio materials. The tip remains slightly darker,
         // but neither material carries the old warm/yellow cast.
-        if isTip || modelPosition.z < -74.48 {
-            return SIMD3<Float>(x: 0.93, y: 0.94, z: 0.97)
+        if isTip {
+            return SIMD3<Float>(x: 0.95, y: 0.96, z: 0.98)
+        }
+        if modelPosition.z < -74.48 {
+            // Shaft: clearly dark cool gray-blue. Against the bright
+            // white tip/front this gives the sharp, high-contrast
+            // separation from the real (white) Pencil that was missing.
+            return SIMD3<Float>(x: 0.36, y: 0.40, z: 0.47)
         }
         return SIMD3<Float>(x: 0.97, y: 0.98, z: 1.00)
     }
@@ -403,7 +409,7 @@ enum PencilReflectionTransform {
         // High ambient floor: the white plastic reads bright from the
         // front at every orientation; the key term adds the light-to-
         // shadow ramp toward the edges instead of graying the whole body.
-        let light = 0.34 + 0.66 * key + 0.10 * fill
+        let light = 0.44 + 0.60 * key + 0.10 * fill
         // The supplied model's flat side is local -x. A separate, narrow
         // flat-face term keeps that plane visibly shaded instead of letting
         // the ambient term flatten the whole silhouette to white.
@@ -426,8 +432,8 @@ enum PencilReflectionTransform {
         // model tip, shaft end and the real Pencil unmistakable.
         if modelPosition.z < -74.48 {
             let cuffDistance = -74.48 - modelPosition.z
-            let cuff = 1 - smoothstep(0.0, 7.0, cuffDistance)
-            color *= 1 - 0.45 * cuff
+            let cuff = 1 - smoothstep(0.0, 9.0, cuffDistance)
+            color *= 1 - 0.35 * cuff
         }
         // Match the Metal shader's near-neutral scale (kept only so both
         // renderers share one constant; it must not gray the whole pencil).
@@ -496,22 +502,22 @@ struct PencilReflectionSmoothingState {
         // taus below are heavy enough that the jitter never reaches the
         // rendered model, and the snap thresholds swallow whatever is
         // left. The slight lag (~40ms) is far less noticeable than tremble.
-        let locationTau: Float = isTouching ? 0.020 : 0.055
-        let heightTau: Float = isTouching ? 0.04 : 0.07
-        let leanTau: Float = isTouching ? 0.04 : 0.07
-        let rollTau: Float = isTouching ? 0.04 : 0.07
+        let locationTau: Float = isTouching ? 0.030 : 0.075
+        let heightTau: Float = isTouching ? 0.05 : 0.09
+        let leanTau: Float = isTouching ? 0.05 : 0.09
+        let rollTau: Float = isTouching ? 0.05 : 0.09
 
         locationX = exponential(
             locationX, toward: Float(pose.location.x), dt: dt, tau: locationTau,
-            snapThreshold: 0.5
+            snapThreshold: 0.7
         )
         locationY = exponential(
             locationY, toward: Float(pose.location.y), dt: dt, tau: locationTau,
-            snapThreshold: 0.5
+            snapThreshold: 0.7
         )
         height = exponential(
             height, toward: Float(pose.hoverDistance) * 20, dt: dt, tau: heightTau,
-            snapThreshold: 0.08
+            snapThreshold: 0.12
         )
 
         let oldLeanLength = sqrt(leanX * leanX + leanY * leanY)
@@ -527,12 +533,12 @@ struct PencilReflectionSmoothingState {
         leanX = exponential(
             leanX,
             toward: cos(Float(pose.altitude)) * cos(Float(pose.azimuth)),
-            dt: dt, tau: leanTau, maximumRate: leanRate, snapThreshold: 0.003
+            dt: dt, tau: leanTau, maximumRate: leanRate, snapThreshold: 0.004
         )
         leanY = exponential(
             leanY,
             toward: -cos(Float(pose.altitude)) * sin(Float(pose.azimuth)),
-            dt: dt, tau: leanTau, maximumRate: leanRate, snapThreshold: 0.003
+            dt: dt, tau: leanTau, maximumRate: leanRate, snapThreshold: 0.004
         )
 
         // Barrel roll: shortest arc, so wrapping past +/-pi never spins.
@@ -543,7 +549,7 @@ struct PencilReflectionSmoothingState {
             toward: roll + rollDelta,
             dt: dt, tau: rollTau,
             maximumRate: isTouching ? 12 : 24,
-            snapThreshold: 0.004
+            snapThreshold: 0.005
         )
 
         let leanLength = min(sqrt(leanX * leanX + leanY * leanY), 0.999)

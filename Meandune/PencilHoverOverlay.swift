@@ -89,8 +89,8 @@ final class PencilHoverOverlayState: ObservableObject {
                 .truncatingRemainder(dividingBy: 2 * .pi) - .pi)
             let rollDelta = ((newPose.roll - current.roll + .pi)
                 .truncatingRemainder(dividingBy: 2 * .pi) - .pi)
-            if abs(newPose.location.x - current.location.x) < 0.6
-                && abs(newPose.location.y - current.location.y) < 0.6
+            if abs(newPose.location.x - current.location.x) < 0.8
+                && abs(newPose.location.y - current.location.y) < 0.8
                 && abs(newPose.altitude - current.altitude) < 0.01
                 && abs(azimuthDelta) < 0.02
                 && abs(rollDelta) < 0.02
