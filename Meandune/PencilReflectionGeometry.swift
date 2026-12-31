@@ -629,8 +629,13 @@ final class PencilReflectionView: UIView {
         super.layoutSubviews()
         if bounds.width > 0, bounds.height > 0, let metalView,
            metalView.superview == nil {
-            metalView.contentScaleFactor = window?.screen.scale ?? UIScreen.main.scale
+            let scale = window?.screen.scale ?? UIScreen.main.scale
+            metalView.contentScaleFactor = scale
             metalView.frame = bounds
+            metalView.drawableSize = CGSize(
+                width: max(1, (bounds.width * scale).rounded()),
+                height: max(1, (bounds.height * scale).rounded())
+            )
             addSubview(metalView)
             metalView.isHidden = pose == nil
         }
@@ -782,7 +787,8 @@ final class PencilReflectionView: UIView {
 
     private func requestRender() {
         guard let renderer = metalRenderer, let view = metalView,
-              view.superview != nil else {
+              view.superview != nil, view.window != nil,
+              view.bounds.width > 0, view.bounds.height > 0 else {
             setNeedsDisplay()
             return
         }
