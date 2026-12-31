@@ -154,3 +154,34 @@ were collapsed into one deterministic path.
   the release is published from the `v0.0.0.36` tag on merged `main`.
   On-device verification of hover/dismissal remains required and is
   not claimed.
+
+## Agent4 regression fix (0.0.0.37) — .36 killed all buttons
+
+User report on 0.0.0.36: "kein button reagiert mehr so kann ich kaum was
+testen" (no button reacts at all).
+
+Cause (introduced by Agent4 in .36): `MultiTouchWindow.hitTest`
+returned `canvasCatcher` whenever the hit view was "nil, the window,
+or the SwiftUI hosting view itself", based on the wrong assumption
+that a real SwiftUI control is always a platform *subview* of the
+hosting view. In fact SwiftUI buttons and gestures are dispatched
+through the hosting view itself — for a working SwiftUI control the
+hit result IS the hosting view. Returning the inert catcher for
+hosting-self hits therefore stole every SwiftUI button/drag touch,
+and nothing responded.
+
+Fix (0.0.0.37): the catcher is returned only for nil/window hits
+(truly empty canvas, where SwiftUI reports nothing hittable). The
+rest of the .36 architecture is unchanged and does not depend on the
+hit view: the dismissal began-net and the hover feed run point-based
+at the top of hitTest before any dispatch, the bubble rect is the
+deterministic computed one, and hover over hosting-view hits is
+covered by the window/root recognizers. The faulty assumption is
+documented at the return site in `MeanduneApp.swift` so it is not
+reintroduced.
+
+Verification: same local checks as .36 plus the IPA workflow compile
+check on a temporary non-release tag, then PR #42-style flow again:
+PR to main, merge, release tag `v0.0.0.37`. On-device verification
+(gestures/buttons reacting again) remains required and is not claimed
+from the sandbox.
