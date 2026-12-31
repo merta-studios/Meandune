@@ -573,6 +573,11 @@ final class PencilReflectionView: UIView {
     /// compositing stays cheap and the app never lags behind the Pencil.
     private let drawingView = UIView()
     private var lastRenderedPose: PencilHoverPoseData?
+    /// Exact frame of the last published raster. Between raster
+    /// completions the drawing layer is translated by the pose delta so
+    /// motion stays smooth at display rate instead of jumping at the
+    /// (irregular) raster publish cadence.
+    private var lastRenderedRect: CGRect = .zero
     private var pendingRender = false
     /// Rasterization runs on this serial background queue: per-vertex
     /// lighting and per-pixel barycentric tests took tens of milliseconds
@@ -606,6 +611,9 @@ final class PencilReflectionView: UIView {
         drawingView.backgroundColor = .clear
         drawingView.isOpaque = false
         drawingView.isUserInteractionEnabled = false
+        // Belt and braces against any residual aspect mismatch: never
+        // stretch the raster to fill the frame.
+        drawingView.layer.contentsGravity = .resizeAspect
         addSubview(drawingView)
 
         // Rendering deliberately stays on the CPU rasterizer into the
@@ -646,6 +654,7 @@ final class PencilReflectionView: UIView {
         contactTransitionPending = false
         drawingView.layer.contents = nil
         lastRenderedPose = nil
+        lastRenderedRect = .zero
         lastRenderedBoundsSize = .zero
     }
 
@@ -762,6 +771,19 @@ final class PencilReflectionView: UIView {
             )
             smoothing = state
         }
+        // Between background-raster completions, translate the published
+        // layer by the smoothed pose delta so the reflection tracks the
+        // display rate instead of juddering at the irregular raster
+        // publish cadence. The next completion replaces the frame with
+        // its exact rect (the residual snap is tiny: that raster was
+        // rendered for a near-current pose).
+        if rasterInFlight, let last = lastRenderedPose, let displayed = displayedPose,
+           lastRenderedRect != .zero {
+            drawingView.frame = lastRenderedRect.offsetBy(
+                dx: displayed.location.x - last.location.x,
+                dy: displayed.location.y - last.location.y
+            )
+        }
         if let displayedPose {
             // Once the smoothed pose matches the target, stop the link:
             // idle re-rendering every tick only costs battery and can make
@@ -867,6 +889,7 @@ final class PencilReflectionView: UIView {
                     self.drawingView.layer.contentsScale = rendered.scale
                     self.drawingView.layer.contents = rendered.image
                     self.lastRenderedPose = pose
+                    self.lastRenderedRect = rendered.rect
                     self.lastRenderedBoundsSize = viewSize
                 } else {
                     // Degenerate raster: clear rather than leave a
@@ -874,6 +897,7 @@ final class PencilReflectionView: UIView {
                     // next pose request retries the render.
                     self.drawingView.layer.contents = nil
                     self.lastRenderedPose = nil
+                    self.lastRenderedRect = .zero
                 }
                 if self.renderAgainAfterFlight {
                     self.renderAgainAfterFlight = false

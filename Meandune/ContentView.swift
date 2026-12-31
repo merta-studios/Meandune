@@ -136,17 +136,21 @@ struct AppTopBar: View {
                     TopBarButton(label: "Mehr", assetName: "mehr")
                 }
             }
-            // Buttons are centered between the top of the bar form and
-            // the straight docking line — not in the full frame, whose
-            // bottom 20pt are only the concave corner curves. Centering
-            // in the full frame left every glyph a constant 10pt (half
-            // the corner radius) too low in every orientation.
+            // Buttons are centered in the band between the status-bar
+            // allowance's bottom edge and the straight docking line:
+            // - App below the system bar (floating window, allowance 0):
+            //   center 18pt from the top — the known-perfect position.
+            // - App spanning the system bar (allowance 24): center 42pt.
+            // Centering in the full frame instead put glyphs a constant
+            // 10pt too low (the concave corners); centering from the
+            // frame top under the status bar put them 12pt too high.
             .frame(
                 maxWidth: .infinity,
-                minHeight: min(systemInsets.top, 24) + AppTopBarLayout.dockingLineOffset,
-                idealHeight: min(systemInsets.top, 24) + AppTopBarLayout.dockingLineOffset,
-                maxHeight: min(systemInsets.top, 24) + AppTopBarLayout.dockingLineOffset
+                minHeight: AppTopBarLayout.dockingLineOffset,
+                idealHeight: AppTopBarLayout.dockingLineOffset,
+                maxHeight: AppTopBarLayout.dockingLineOffset
             )
+            .padding(.top, min(systemInsets.top, 24))
             .padding(.leading, 12 + systemControlsLeadingInset)
             .padding(.trailing, 12)
         }
@@ -337,8 +341,13 @@ struct ContentArea: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
+                // Deliberately HITTABLE: with nothing hittable over the
+                // empty canvas, SwiftUI hit-testing returns nil there and
+                // window-level UIKit recognizers (Pencil hover, mini-window
+                // dismissal) are starved — they only ever fired over the
+                // bar. This clear layer makes the canvas a real hit target
+                // (it sits below every control, so buttons still win).
                 Color.clear
-                    .allowsHitTesting(false)
                 ToolbarView(systemInsets: toolbarInsets)
                     .zIndex(2000)
                 FloatingWindowHost(contentState: state)
