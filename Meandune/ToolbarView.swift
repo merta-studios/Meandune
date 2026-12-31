@@ -85,7 +85,9 @@ enum EraserSize: String, CaseIterable {
     case large = "Groß"
 
     var diameter: CGFloat {
-        let base = ToolbarLayout.buttonSize
+        // 32 / 48 / 72pt — each step x1.5; smallest deliberately tiny,
+        // largest comfortably inside the bar's section height.
+        let base: CGFloat = 32
         switch self {
         case .small: return base
         case .medium: return base * 1.5
@@ -1954,7 +1956,12 @@ struct ToolbarView: View {
                 Text(selectedEraserSubtool.title)
                     .font(AppTypography.font(size: 13))
                     .lineLimit(1)
+                    .fixedSize()
                     .foregroundStyle(ToolbarColors.icon(for: colorScheme))
+                    // Frame to the text's full width FIRST (the old 24pt
+                    // frame truncated "Standard" to "S…"), then rotate;
+                    // the outer frame restores the narrow layout box.
+                    .frame(width: 84, height: 20)
                     .rotationEffect(.degrees(-90))
                     .frame(width: 24, height: 84)
                     .animation(.easeInOut(duration: 0.18), value: selectedEraserSubtool)
@@ -1972,6 +1979,7 @@ struct ToolbarView: View {
                 Text(selectedEraserSubtool.title)
                     .font(AppTypography.font(size: 15))
                     .lineLimit(1)
+                    .fixedSize()
                     .frame(maxWidth: .infinity, alignment: .center)
                     .foregroundStyle(ToolbarColors.icon(for: colorScheme))
                     .animation(.easeInOut(duration: 0.18), value: selectedEraserSubtool)
@@ -2018,12 +2026,17 @@ struct ToolbarView: View {
                 selectedEraserSize = size
             }
         } label: {
-            Circle()
-                .strokeBorder(borderColor, lineWidth: isSelected ? 2.5 : 1.75)
-                .background(Circle().fill(Color.clear))
-                .frame(width: size.diameter, height: size.diameter)
-                .contentShape(Circle())
-                .scaleEffect(isSelected ? 1.05 : 1)
+            ZStack {
+                // Transparency-design raster fill (subtle checkerboard) —
+                // the same for the selected circle; only its border turns
+                // app blue.
+                EraserSizeCheckerboard(diameter: size.diameter)
+                Circle()
+                    .strokeBorder(borderColor, lineWidth: isSelected ? 2.5 : 1.75)
+            }
+            .frame(width: size.diameter, height: size.diameter)
+            .contentShape(Circle())
+            .scaleEffect(isSelected ? 1.05 : 1)
         }
         .buttonStyle(EraserSizeButtonStyle())
         .disabled(!isActive)
@@ -2751,6 +2764,44 @@ struct ToolbarInteractionProbe: UIViewRepresentable {
     }
 
     final class Coordinator {}
+}
+
+/// Subtle checkerboard "transparency" raster used as the eraser-size
+/// circles' fill: alternating squares at low opacity over the bar, so the
+/// field reads as designed transparency instead of empty glass.
+private struct EraserSizeCheckerboard: View {
+    let diameter: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Canvas { context, size in
+            let cell = max(5, diameter / 9)
+            let squareColor: Color = colorScheme == .dark
+                ? Color.white.opacity(0.14)
+                : Color.gray.opacity(0.18)
+            var row = 0
+            var y: CGFloat = 0
+            while y < size.height {
+                var column = 0
+                var x: CGFloat = 0
+                while x < size.width {
+                    if (row + column) % 2 == 0 {
+                        context.fill(
+                            Path(CGRect(x: x, y: y, width: cell, height: cell)),
+                            with: .color(squareColor)
+                        )
+                    }
+                    x += cell
+                    column += 1
+                }
+                y += cell
+                row += 1
+            }
+        }
+        .frame(width: diameter, height: diameter)
+        .clipShape(Circle())
+        .allowsHitTesting(false)
+    }
 }
 
 /// Press feedback for the eraser size circles: a quick spring dip.
