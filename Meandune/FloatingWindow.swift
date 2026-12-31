@@ -184,12 +184,11 @@ final class FloatingWindowManager: ObservableObject {
             if current.identifier == configuration.identifier,
                self.window === window {
                 if isDismissing {
-                    // A second tap during closing reverses the close instead
-                    // of leaving a invisible window stuck in the host.
-                    cancelDismissal()
+                    // Already closing (e.g. an outside touch dismissed it
+                    // at touch-down, then this same tap's action toggles):
+                    // stay closed instead of reversing the dismissal,
+                    // which made anchor taps appear to do nothing.
                     pendingPresentation = nil
-                    self.anchorFrame = anchorFrame
-                    self.window = window
                 } else {
                     dismiss()
                 }

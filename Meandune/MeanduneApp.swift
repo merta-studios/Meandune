@@ -231,7 +231,8 @@ final class MultiTouchWindow: UIWindow {
         // Reliability net for mini-window dismissal: releasing any press
         // that ends outside the mini-window (and off its own anchor
         // button) closes it, even if the began routing above missed it.
-        for touch in touches where touch.phase == .ended || touch.phase == .cancelled {
+        // Uses every touch of the event, not the window-filtered subset.
+        for touch in allTouches where touch.phase == .ended || touch.phase == .cancelled {
             FloatingWindowManager.shared.dismissUnlessTouchBeganInside(
                 at: touch.location(in: self),
                 in: self
@@ -248,6 +249,9 @@ final class MultiTouchWindow: UIWindow {
         guard targetSessions[key] == nil else { return }
 
         let point = touch.location(in: self)
+        // Any control press outside the mini-window (and off its anchor)
+        // closes it — an independent net beside the began/ended routing.
+        FloatingWindowManager.shared.dismissUnlessTouchBeganInside(at: point, in: self)
         let insideFloatingWindow = FloatingWindowManager.shared.contains(point, in: self)
         guard let target = ToolbarInteractionRegistry.shared.target(
             at: point,
