@@ -91,10 +91,10 @@ final class PencilHoverOverlayState: ObservableObject {
                 .truncatingRemainder(dividingBy: 2 * .pi) - .pi)
             if abs(newPose.location.x - current.location.x) < 1.0
                 && abs(newPose.location.y - current.location.y) < 1.0
-                && abs(newPose.altitude - current.altitude) < 0.01
-                && abs(azimuthDelta) < 0.02
-                && abs(rollDelta) < 0.02
-                && abs(newPose.hoverDistance - current.hoverDistance) < 0.01 {
+                && abs(newPose.altitude - current.altitude) < 0.016
+                && abs(azimuthDelta) < 0.035
+                && abs(rollDelta) < 0.035
+                && abs(newPose.hoverDistance - current.hoverDistance) < 0.02 {
                 return
             }
         }

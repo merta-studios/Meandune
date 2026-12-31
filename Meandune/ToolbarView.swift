@@ -2785,9 +2785,10 @@ struct ToolbarInteractionProbe: UIViewRepresentable {
 /// circles' fill: alternating squares at low opacity over the bar, so the
 /// field reads as designed transparency instead of empty glass.
 /// Eraser size circle: identical fixed-size transparency raster for
-/// every diameter, faint blue raster fill when selected, and strong
-/// hover/press animation — the circle grows with a spring, glows, the
-/// raster shimmers by half a cell, and pressing dips it with a bounce.
+/// every diameter, faint blue raster fill when selected. The circle's
+/// SIZE never changes — not on hover, not on press, not on selection.
+/// The strong hover/press animation plays entirely with rotation
+/// wobble, raster shimmer, border/glow/color pulses.
 private struct EraserSizeCircleButton: View {
     let size: EraserSize
     let isSelected: Bool
@@ -2802,9 +2803,6 @@ private struct EraserSizeCircleButton: View {
         let borderColor: Color = isSelected
             ? accent
             : ToolbarColors.icon(for: colorScheme).opacity(isHovered ? 0.95 : 0.55)
-        let scale: CGFloat = isHovered
-            ? (isSelected ? 1.40 : 1.32)
-            : (isSelected ? 1.12 : 1)
         Button(action: onSelect) {
             ZStack {
                 EraserSizeCheckerboard(
@@ -2816,13 +2814,13 @@ private struct EraserSizeCircleButton: View {
                 Circle()
                     .strokeBorder(
                         borderColor,
-                        lineWidth: isSelected ? 3 : (isHovered ? 2.75 : 1.75)
+                        lineWidth: isSelected ? 2.75 : (isHovered ? 2.5 : 1.75)
                     )
             }
             .frame(width: size.diameter, height: size.diameter)
             .contentShape(Circle())
-            .scaleEffect(scale)
-            .shadow(color: accent.opacity(isHovered ? 0.7 : 0), radius: isHovered ? 14 : 0)
+            .rotationEffect(.degrees(isHovered ? 6 : 0))
+            .shadow(color: accent.opacity(isHovered ? 0.6 : 0), radius: isHovered ? 12 : 0)
         }
         .buttonStyle(EraserSizeButtonStyle())
         .disabled(!isActive)
@@ -2899,13 +2897,13 @@ private struct EraserSizeCheckerboard: View {
     }
 }
 
-/// Press feedback for the eraser size circles: a deep springy dip
-/// with a pronounced bounce-back on release.
+/// Press feedback for the eraser size circles: NO size change — a
+/// strong springy opacity flash with a soft shadow pulse instead.
 private struct EraserSizeButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.82 : 1)
-            .animation(.spring(response: 0.32, dampingFraction: 0.35), value: configuration.isPressed)
+            .opacity(configuration.isPressed ? 0.55 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.5), value: configuration.isPressed)
     }
 }
 

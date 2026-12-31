@@ -370,8 +370,8 @@ enum PencilReflectionTransform {
         // Shaft (verified: shaft mesh occupies z in [-74.3, +83], the
         // long body): clearly darker cool gray-blue against the bright
         // tip/front — sharp, high-contrast separation from the real
-        // white Pencil, but a visible gray (not near-black).
-        return SIMD3<Float>(x: 0.52, y: 0.56, z: 0.63)
+        // white Pencil, tuned to a visible mid gray (not near-black).
+        return SIMD3<Float>(x: 0.60, y: 0.63, z: 0.69)
     }
 
     /// Linear-light shader calculation from section 7 of the guide. The text
@@ -413,7 +413,7 @@ enum PencilReflectionTransform {
         // High ambient floor: the white plastic reads bright from the
         // front at every orientation; the key term adds the light-to-
         // shadow ramp toward the edges instead of graying the whole body.
-        let light = 0.50 + 0.56 * key + 0.10 * fill
+        let light = 0.54 + 0.52 * key + 0.10 * fill
         // The supplied model's flat side is local -x. A separate, narrow
         // flat-face term keeps that plane visibly shaded instead of letting
         // the ambient term flatten the whole silhouette to white.
