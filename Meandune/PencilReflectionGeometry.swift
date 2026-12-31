@@ -618,22 +618,7 @@ final class PencilReflectionView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if PencilHoverOverlayState.shared.debugBounds != bounds.size {
-            PencilHoverOverlayState.shared.debugBounds = bounds.size
-        }
         requestRender()
-    }
-
-    override func sizeThatFits(_ size: CGSize) -> CGSize {
-        // Always accept the proposed size: SwiftUI must be able to give
-        // this view the full window, because every pose, projection and
-        // raster rect is computed in window coordinates.
-        guard size.width.isFinite, size.height.isFinite,
-              size.width > 0, size.height > 0,
-              size.width <= 4000, size.height <= 4000 else {
-            return super.sizeThatFits(size)
-        }
-        return size
     }
 
     deinit {
@@ -840,7 +825,6 @@ final class PencilReflectionView: UIView {
             return
         }
         renderToken += 1
-        let token = renderToken
         let pose = displayedPose
         let viewSize = bounds.size
         let screen = window?.screen ?? UIScreen.main
@@ -862,7 +846,6 @@ final class PencilReflectionView: UIView {
         let rasterScale = max(screen.scale, 1)
         let meshes = PencilReflectionModel.backToFrontMeshes
         rasterInFlight = true
-        PencilHoverOverlayState.shared.debugRenderInFlight = true
         rasterQueue.async { [weak self] in
             guard let self else { return }
             let rendered = self.rasterizer.render(
@@ -875,25 +858,27 @@ final class PencilReflectionView: UIView {
             )
             DispatchQueue.main.async {
                 self.rasterInFlight = false
-                PencilHoverOverlayState.shared.debugRenderInFlight = false
+                // Always publish the just-finished raster (at most one
+                // pose behind), then immediately render the newest pose
+                // if one was requested during the flight. Discarding
+                // results here could leave the view permanently empty.
+                if let rendered {
+                    self.drawingView.frame = rendered.rect
+                    self.drawingView.layer.contentsScale = rendered.scale
+                    self.drawingView.layer.contents = rendered.image
+                    self.lastRenderedPose = pose
+                    self.lastRenderedBoundsSize = viewSize
+                } else {
+                    // Degenerate raster: clear rather than leave a
+                    // frozen ghost pencil at the previous pose. The
+                    // next pose request retries the render.
+                    self.drawingView.layer.contents = nil
+                    self.lastRenderedPose = nil
+                }
                 if self.renderAgainAfterFlight {
                     self.renderAgainAfterFlight = false
                     self.renderNow()
-                    return
                 }
-                guard token == self.renderToken else { return }
-                guard let rendered else {
-                    self.drawingView.layer.contents = nil
-                    self.lastRenderedPose = nil
-                    return
-                }
-                self.drawingView.frame = rendered.rect
-                self.drawingView.layer.contentsScale = rendered.scale
-                PencilHoverOverlayState.shared.debugRenderedRect = rendered.rect
-                PencilHoverOverlayState.shared.debugRenderCount += 1
-                self.drawingView.layer.contents = rendered.image
-                self.lastRenderedPose = pose
-                self.lastRenderedBoundsSize = viewSize
             }
         }
     }
