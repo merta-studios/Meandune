@@ -292,10 +292,16 @@ final class FloatingWindowManager: ObservableObject {
     }
 
     private var containerFrame: CGRect {
+        // The mini-window host is full-window. Prefer the actual window bounds
+        // for hit testing so a stale/content-frame observation cannot make an
+        // outside touch look like an inside touch (or vice versa).
+        if let bounds = window?.bounds, bounds.width > 0, bounds.height > 0 {
+            return bounds
+        }
         if visibleFrame.width > 0, visibleFrame.height > 0 {
             return visibleFrame
         }
-        return window?.bounds ?? .zero
+        return .zero
     }
 
     private func localAnchor() -> CGRect {
@@ -493,6 +499,9 @@ struct FloatingWindowHost: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .zIndex(3000)
+        // Once an outside touch starts dismissal, the full-screen host must
+        // not intercept the next interaction while the reverse animation runs.
+        .allowsHitTesting(!manager.isDismissing)
         .background(
             ContentFrameObserver { frame in
                 if contentState.frameInWindow != frame {
@@ -512,10 +521,11 @@ struct FloatingWindowHost: View {
 }
 
 struct LiquidGlassCloseButton: View {
-    private static let buttonSize: CGFloat = 32
-    private static let closeIconSize: CGFloat = 22
+    private static let buttonSize: CGFloat = 40
+    private static let closeIconSize: CGFloat = 26
 
     @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
     @StateObject private var interactionTarget = ToolbarInteractionTarget(
         hapticStyle: .impact,
         impactIntensity: 0.35,
@@ -575,6 +585,8 @@ struct LiquidGlassCloseButton: View {
         ZStack {
             nativeButton
                 .accessibilityLabel("Fenster schließen")
+                .scaleEffect(isHovered ? 1.08 : 1)
+                .animation(.spring(response: 0.18, dampingFraction: 0.65), value: isHovered)
 
             // This transparent probe only supplies input geometry and haptics.
             // It does not implement a second visual or magnetic animation.
@@ -586,7 +598,13 @@ struct LiquidGlassCloseButton: View {
             .allowsHitTesting(false)
         }
         .frame(width: Self.buttonSize, height: Self.buttonSize)
+        .onHover { hovering in
+            withAnimation(.spring(response: 0.18, dampingFraction: 0.65)) {
+                isHovered = hovering
+            }
+        }
         .onDisappear {
+            isHovered = false
             interactionTarget.end()
         }
     }
@@ -670,8 +688,8 @@ struct FloatingWindow: View {
         }
         .overlay(alignment: .topTrailing) {
             LiquidGlassCloseButton()
-                .padding(.top, 4)
-                .padding(.trailing, 6)
+                .padding(.top, 8)
+                .padding(.trailing, 10)
         }
         .scaleEffect(appeared ? 1 : FloatingWindowAnimation.openingScale, anchor: animationAnchor)
         .opacity(appeared ? 1 : 0)

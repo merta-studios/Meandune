@@ -65,49 +65,66 @@ fragment float4 pencilFragmentShader(
         eye.xyz - input.worldPosition,
         float3(0.0, 0.0, 1.0)
     );
+    float3 axisDirection = safeNormalize(axis.xyz, float3(0.0, 0.0, 1.0));
+    // White/light-gray albedo is independent of the illumination.
     float3 baseColor;
     if (input.modelPosition.z < -74.48) {
-        // Neutral white-studio tip material.
-        baseColor = float3(0.76, 0.78, 0.82);
+        baseColor = float3(0.84, 0.87, 0.92);
     } else {
-        baseColor = float3(0.88, 0.90, 0.94);
+        baseColor = float3(0.94, 0.95, 0.97);
     }
 
-    // Match the CPU renderer's white-studio key/fill lighting. The soft key
-    // produces a readable light-to-shadow ramp on the rounded body.
-    float3 keyDirection = normalize(float3(-0.38, 0.82, -0.62));
-    float3 fillDirection = normalize(float3(0.72, 0.18, -0.55));
-    float key = pow(saturate((dot(normal, keyDirection) + 0.30) / 1.30), 1.15);
-    float fill = saturate(dot(normal, fillDirection));
-    float light = 0.30 + 0.72 * key + 0.16 * fill;
-    // The model's flat side is local -x. This term is intentionally separate
-    // from the key light so the flat plane remains visibly shaded.
-    float3 modelNormal = safeNormalize(input.modelNormal, float3(0.0, 0.0, 1.0));
-    float flatFace = pow(saturate(-modelNormal.x), 12.0);
-    float flatShade = 1.0 - 0.20 * flatFace;
-    float3 color = baseColor * light * flatShade;
+    // Match the CPU renderer's above/front key, broad fill, ambient and rim.
+    // axis.w carries normalized hover height; the small orientation term keeps
+    // the specular highlight attached to the moving Pencil.
+    float hover = saturate(axis.w);
+    float3 keyDirection = normalize(float3(
+        -0.35 + 0.10 * axisDirection.x,
+        0.82 + 0.10 * axisDirection.y,
+        -0.45 - 0.10 * hover
+    ));
+    float3 fillDirection = normalize(float3(0.65, 0.25, -0.72));
+    float keyDiffuse = saturate(dot(normal, keyDirection));
+    float fillDiffuse = saturate(dot(normal, fillDirection));
+    float diffuse = 0.58 * keyDiffuse + 0.16 * fillDiffuse;
     float3 halfVector = safeNormalize(
         viewDirection + keyDirection,
         float3(0.0, 0.0, 1.0)
     );
-    float sheen = 0.045 * pow(saturate(dot(normal, halfVector)), 32.0);
-    color += float3(sheen, sheen, sheen);
+    float specular = 0.20 * pow(saturate(dot(normal, halfVector)), 48.0);
+    float rim = 0.10 * pow(1.0 - saturate(dot(normal, viewDirection)), 3.0);
+    float3 acrossAxis = safeNormalize(
+        cross(axisDirection, keyDirection),
+        float3(0.0, 0.0, 1.0)
+    );
+    float longitudinal = 0.08 * pow(
+        saturate(1.0 - abs(dot(normal, acrossAxis))),
+        24.0
+    );
+    float3 modelNormal = safeNormalize(input.modelNormal, float3(0.0, 0.0, 1.0));
+    float flatFace = pow(saturate(-modelNormal.x), 12.0);
+    float flatShade = 1.0 - 0.08 * flatFace;
+    float3 color = baseColor * (0.32 + diffuse) * flatShade;
+    color += float3(specular + longitudinal, specular + longitudinal, specular + longitudinal);
+    color += baseColor * rim;
 
-    // A narrow material seam between tip and shaft, not per-fragment fog.
-    float slotDistance = abs(input.modelPosition.z + 74.48);
-    float slot = 1.0 - smoothstep(0.04, 0.28, slotDistance);
-    color *= 1.0 - 0.62 * slot;
-    // settings.w is the shared CPU/Metal shadow tint, not an alpha change.
+    // Smooth local contact/collar shading; no global gray material filter.
+    float collarDistance = abs(input.modelPosition.z + 74.5);
+    float collar = 1.0 - smoothstep(0.04, 0.42, collarDistance);
+    float tipDistance = abs(input.modelPosition.z + 83.0);
+    float tipContact = 1.0 - smoothstep(0.0, 0.65, tipDistance);
+    float contactShade = max(collar * 0.55, tipContact * 0.22);
+    color *= 1.0 - contactShade;
     color *= settings.w;
 
-    // The scene pass writes unpremultiplied color and the coverage of the
-    // nearest visible fragment. The final pass applies this coverage to the
-    // completed image, so internal surfaces cannot show through the model.
+    // The scene pass writes premultiplied color. MSAA resolve averages both
+    // color and coverage, so the final pass must not apply alpha a second time.
+    // This is what keeps tip, collar and lower-end silhouettes free of dark rims.
     float fog = smoothstep(settings.x, settings.y, input.worldPosition.z);
     float alpha = settings.z * (1.0 - fog);
     // Match the CPU rasterizer's linear-light to display gamma conversion.
     float3 displayColor = sqrt(saturate(color));
-    return float4(displayColor, alpha);
+    return float4(displayColor * alpha, alpha);
 }
 
 struct PencilPostOut {
@@ -140,7 +157,7 @@ fragment float4 pencilPostFragmentShader(
 ) {
     constexpr sampler sceneSampler(filter::linear, address::clamp_to_edge);
     float4 scene = sceneTexture.sample(sceneSampler, input.textureCoordinate);
-    float alpha = saturate(scene.a);
-    // MTKView expects premultiplied alpha on the final drawable.
-    return float4(scene.rgb * alpha, alpha);
+    // The resolved offscreen texture is already premultiplied by coverage and
+    // fog alpha. MTKView expects that same representation on the drawable.
+    return float4(scene.rgb, saturate(scene.a));
 }

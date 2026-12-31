@@ -9,7 +9,8 @@ Meandune ist eine **iPad-Notizen-App**. Derzeit ist nur das technische Grundger�
 - Den zugewiesenen Branch verwenden und nicht ohne ausdrückliche Anweisung zu einem anderen Branch wechseln.
 - Vor dem Arbeiten die relevanten Projektdateien vollständig lesen, einschließlich Build-, Test- und Release-Konfiguration.
 - Keine Geheimnisse, Zertifikate, Provisioning-Profile oder generierten IPA-Dateien ins Repository committen.
-- Lokale Builds erfolgen mit Xcode. Eine optionale Installation erfolgt manuell mit **Sideloadly unter Windows**; Apple-Zugangsdaten gehören nicht ins Repository. Als einziger automatisierter Workflow bleibt `.github/workflows/00-ipa.yml` erhalten; Code- und Repository-Workflows werden nicht wiederhergestellt.
+- Lokale Builds erfolgen mit Xcode. Eine optionale Installation erfolgt manuell mit **Sideloadly unter Windows**; Apple-Zugangsdaten gehören nicht ins Repository.
+- **Verbindliches Workflow-Verbot:** Es dürfen keine neuen CI-, Test-, Diagnose- oder Repository-Workflows erstellt werden. Für automatisierte Builds und Releases ist ausschließlich der bereits bestehende `.github/workflows/00-ipa.yml` zu verwenden. Andere Workflows sind zu entfernen und dürfen nicht wiederhergestellt werden; auch keine zusätzlichen Diagnose- oder Test-Trigger/Tags dafür anlegen.
 - Ergebnisse ehrlich ausweisen: Was wurde ausgeführt, was nicht und warum?
 
 ## Icons
