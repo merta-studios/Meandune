@@ -368,10 +368,10 @@ enum PencilReflectionTransform {
             return SIMD3<Float>(x: 0.93, y: 0.94, z: 0.97)
         }
         // Shaft (verified: shaft mesh occupies z in [-74.3, +83], the
-        // long body): clearly dark cool gray-blue against the bright
+        // long body): clearly darker cool gray-blue against the bright
         // tip/front — sharp, high-contrast separation from the real
-        // white Pencil.
-        return SIMD3<Float>(x: 0.34, y: 0.38, z: 0.45)
+        // white Pencil, but a visible gray (not near-black).
+        return SIMD3<Float>(x: 0.52, y: 0.56, z: 0.63)
     }
 
     /// Linear-light shader calculation from section 7 of the guide. The text

@@ -172,7 +172,7 @@ struct AppTopBar: View {
         let allowance = min(systemInsets.top, 24)
         // Below the system bar the row sits a tiny bit higher; on/under
         // the system bar the established allowance stays untouched.
-        return allowance > 0 ? allowance : -10
+        return allowance > 0 ? allowance : -12
     }
 }
 
@@ -360,43 +360,18 @@ struct ContentArea: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                // Deliberately HITTABLE: with nothing hittable over the
-                // empty canvas, SwiftUI hit-testing returns nil there and
-                // window-level UIKit recognizers (Pencil hover, mini-window
-                // dismissal) are starved — they only ever fired over the
-                // bar. This clear layer makes the canvas a real hit target
-                // (it sits below every control, so buttons still win).
-                // NOTE: a bare Color.clear has NO hit area in SwiftUI
-                // (fully transparent views are not tappable — verified);
-                // Rectangle + contentShape is what makes the canvas a
-                // real target for touches AND hover. This was the root
-                // cause of a dozen failed canvas fixes.
+                // Canvas backdrop (renders nothing). The dismissal
+                // gesture and hover tracking live on the ZStack
+                // CONTAINER below instead of this Rectangle: SwiftUI
+                // hit-testing kept returning nil over the empty canvas
+                // even with a contentShape'd Rectangle child (sixteen
+                // versions of evidence), while container-level
+                // continuous hover plus a container contentShape are
+                // the documented workaround that reliably covers the
+                // whole area. Descendants (toolbar, bubble) still win
+                // their own touches where they are hittable.
                 Rectangle()
                     .fill(Color.clear)
-                    .contentShape(Rectangle())
-                    // Any input beginning on the bare canvas closes the
-                    // mini-window. This gesture lives on the canvas view
-                    // itself — the very view that receives the touch — so
-                    // it cannot be starved the way window-level hooks were.
-                    // Touches on the toolbar/bubble hit those views first
-                    // and never reach this gesture.
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { value in
-                                FloatingWindowManager.shared.handleTouch(at: value.location)
-                            }
-                    )
-                    // Pencil hover over the bare canvas (location-only;
-                    // gated inside the state so it never alternates with
-                    // the full-angle hover sources).
-                    .toolbarContinuousHover { phase in
-                        switch phase {
-                        case .active(let location):
-                            PencilHoverOverlayState.shared.showHoverLocation(location)
-                        case .ended:
-                            PencilHoverOverlayState.shared.swiftUILocationEnded()
-                        }
-                    }
                 ToolbarView(systemInsets: toolbarInsets)
                     .zIndex(2000)
                 FloatingWindowHost(contentState: state)
@@ -405,11 +380,28 @@ struct ContentArea: View {
                     .zIndex(4000)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // NOTE: no SwiftUI location-only hover is published here any
-            // more. Alternating full-angle recognizer poses with stale-
-            // angle location-only poses made the reflection jitter, and
-            // the window-level hover events (sendEvent .hover) now cover
-            // the whole window independent of hit-testing.
+            // Container-level canvas nets (see the Rectangle note): the
+            // contentShape makes the whole container a hit region, the
+            // simultaneous drag reports every input beginning anywhere
+            // (button touches inside the bubble classify as inside and
+            // no-op), and container hover tracks the Pencil over the
+            // bare canvas. Coordinates are this container's local
+            // space, whose origin sits at the window origin.
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        FloatingWindowManager.shared.handleTouch(at: value.location)
+                    }
+            )
+            .toolbarContinuousHover { phase in
+                switch phase {
+                case .active(let location):
+                    PencilHoverOverlayState.shared.showHoverLocation(location)
+                case .ended:
+                    PencilHoverOverlayState.shared.swiftUILocationEnded()
+                }
+            }
             // The host is full-window now. Clipping is left to the root window,
             // so floating controls can pass above a sidebar or the top bar.
             .background(
