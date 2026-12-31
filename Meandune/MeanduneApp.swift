@@ -168,7 +168,9 @@ final class MiniWindowDismissGestureRecognizer: UIGestureRecognizer, UIGestureRe
 /// hit-test finds nothing (or only the window itself), giving empty
 /// canvas a real hit view. Where SwiftUI does have a hittable view
 /// (buttons, toolbar), that view still wins unchanged.
-final class CanvasCatcherView: UIView {
+final class CanvasCatcherView: UIView, UIGestureRecognizerDelegate {
+    private let hoverRecognizer = UIHoverGestureRecognizer()
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
@@ -178,10 +180,73 @@ final class CanvasCatcherView: UIView {
         isUserInteractionEnabled = true
         isAccessibilityElement = false
         accessibilityElementsHidden = true
+        // Hover recognizer ON the catcher itself: when the catcher is
+        // the hit view (empty canvas), recognizers on the hosting view
+        // or window are not in its ancestor path for hover delivery —
+        // this one is on the hit view, so it always receives the events
+        // the system generates for empty-canvas points. Full pose
+        // (angles included) comes from the recognizer, exactly like the
+        // window/root recognizers in PencilHoverController.
+        hoverRecognizer.allowedTouchTypes = [UITouch.TouchType.pencil.rawValue as NSNumber]
+        hoverRecognizer.cancelsTouchesInView = false
+        hoverRecognizer.delaysTouchesEnded = false
+        hoverRecognizer.delegate = self
+        hoverRecognizer.addTarget(self, action: #selector(handleHover(_:)))
+        addGestureRecognizer(hoverRecognizer)
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+
+    @objc private func handleHover(_ sender: UIHoverGestureRecognizer) {
+        let state = PencilHoverOverlayState.shared
+        switch sender.state {
+        case .began, .changed:
+            guard let window, !state.shouldSuppressHover else { return }
+            let altitude: CGFloat
+            let azimuth: CGFloat
+            if #available(iOS 16.4, *) {
+                altitude = sender.altitudeAngle
+                let vector = sender.azimuthUnitVector(in: window)
+                let lengthSquared = vector.dx * vector.dx + vector.dy * vector.dy
+                azimuth = (vector.dx.isFinite && vector.dy.isFinite && lengthSquared > 0.000001)
+                    ? CGFloat(atan2(Double(vector.dy), Double(vector.dx)))
+                    : sender.azimuthAngle(in: window)
+            } else {
+                altitude = .pi / 3
+                azimuth = 0
+            }
+            let hoverDistance: CGFloat = {
+                if #available(iOS 16.1, *) { return sender.zOffset }
+                return 0
+            }()
+            let roll: CGFloat = {
+                if #available(iOS 17.5, *) { return sender.rollAngle }
+                return 0
+            }()
+            state.showHover(
+                PencilHoverPoseData(
+                    location: sender.location(in: window),
+                    altitude: altitude,
+                    azimuth: azimuth,
+                    hoverDistance: hoverDistance,
+                    roll: roll
+                ),
+                millimetersPerPoint: PencilHoverOverlayState.millimetersPerPoint(for: window)
+            )
+        case .ended, .cancelled, .failed:
+            state.swiftUILocationEnded()
+        default:
+            break
+        }
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {

@@ -321,6 +321,24 @@ enum ToolbarLayout {
         naturalWidth(forToolPageWidth: toolPageWidth)
     }
 
+    /// Widest page the bar can show. The scrollable content is padded
+    /// to a fixed width derived from this so UIScrollView's
+    /// contentSize never changes with the selection — a changing
+    /// contentSize makes the scroll view clamp/re-anchor its offset,
+    /// which read as the bar slipping sideways while interacting.
+    static var maximumPageWidth: CGFloat {
+        max(
+            toolPageWidth,
+            eraserToolPageWidth,
+            emptyDetailToolPageWidth,
+            emptyMainToolPageWidth
+        )
+    }
+
+    static func fixedScrollContentWidth(verticalDock: Bool) -> CGFloat {
+        naturalWidth(forToolPageWidth: maximumPageWidth, verticalDock: verticalDock)
+    }
+
     static func visibleSize(
         for container: CGSize,
         contentWidth: CGFloat = ToolbarLayout.naturalWidth
@@ -1060,6 +1078,20 @@ struct ToolbarView: View {
                         )
                     )
                     .padding(.horizontal, horizontalScrollPadding)
+                    // Constant total scroll-content width (see
+                    // ToolbarLayout.fixedScrollContentWidth): selection
+                    // changes grow/shrink the bar inside a fixed-size
+                    // scroll content, so the scroll view never
+                    // re-anchors and the bar cannot slip.
+                    .padding(
+                        .trailing,
+                        max(
+                            0,
+                            ToolbarLayout.fixedScrollContentWidth(
+                                verticalDock: dock == .leading || dock == .trailing
+                            ) - contentSize.width
+                        )
+                    )
                     .padding(.vertical, verticalScrollPadding)
                 }
                 .frame(width: visibleSize.width, height: visibleSize.height)
@@ -2753,9 +2785,9 @@ struct ToolbarInteractionProbe: UIViewRepresentable {
 /// circles' fill: alternating squares at low opacity over the bar, so the
 /// field reads as designed transparency instead of empty glass.
 /// Eraser size circle: identical fixed-size transparency raster for
-/// every diameter, faint blue raster fill when selected. The circle's
-/// SIZE never animates (hover/click included) — hover plays only with
-/// grays: border and raster squares deepen, plus a soft shadow.
+/// every diameter, faint blue raster fill when selected, and strong
+/// hover/press animation — the circle grows with a spring, glows, the
+/// raster shimmers by half a cell, and pressing dips it with a bounce.
 private struct EraserSizeCircleButton: View {
     let size: EraserSize
     let isSelected: Bool
@@ -2769,23 +2801,28 @@ private struct EraserSizeCircleButton: View {
         let accent = ToolbarColors.accentForeground(for: colorScheme)
         let borderColor: Color = isSelected
             ? accent
-            : ToolbarColors.icon(for: colorScheme).opacity(isHovered ? 0.9 : 0.55)
+            : ToolbarColors.icon(for: colorScheme).opacity(isHovered ? 0.95 : 0.55)
+        let scale: CGFloat = isHovered
+            ? (isSelected ? 1.24 : 1.18)
+            : (isSelected ? 1.07 : 1)
         Button(action: onSelect) {
             ZStack {
                 EraserSizeCheckerboard(
                     diameter: size.diameter,
                     isSelected: isSelected,
-                    isHovered: isHovered
+                    isHovered: isHovered,
+                    phase: isHovered ? 3 : 0
                 )
                 Circle()
                     .strokeBorder(
                         borderColor,
-                        lineWidth: isSelected ? 2.5 : (isHovered ? 2.1 : 1.75)
+                        lineWidth: isSelected ? 2.75 : (isHovered ? 2.5 : 1.75)
                     )
             }
             .frame(width: size.diameter, height: size.diameter)
             .contentShape(Circle())
-            .shadow(color: accent.opacity(isHovered ? 0.3 : 0), radius: isHovered ? 7 : 0)
+            .scaleEffect(scale)
+            .shadow(color: accent.opacity(isHovered ? 0.55 : 0), radius: isHovered ? 11 : 0)
         }
         .buttonStyle(EraserSizeButtonStyle())
         .disabled(!isActive)
@@ -2804,6 +2841,8 @@ private struct EraserSizeCheckerboard: View {
     let diameter: CGFloat
     var isSelected: Bool = false
     var isHovered: Bool = false
+    /// Raster slide offset for the hover shimmer (0 or half a cell).
+    var phase: CGFloat = 0
     @Environment(\.colorScheme) private var colorScheme
 
     /// Fixed cell size for ALL diameters — the transparency pattern
@@ -2836,10 +2875,10 @@ private struct EraserSizeCheckerboard: View {
                 )
             }
             var row = 0
-            var y: CGFloat = -cell
+            var y: CGFloat = -cell + phase
             while y < size.height {
                 var column = 0
-                var x: CGFloat = -cell
+                var x: CGFloat = -cell + phase
                 while x < size.width {
                     if (row + column) % 2 == 0 {
                         context.fill(
@@ -2860,13 +2899,13 @@ private struct EraserSizeCheckerboard: View {
     }
 }
 
-/// Press feedback for the eraser size circles: the size never changes;
-/// a press only dips the opacity briefly.
+/// Press feedback for the eraser size circles: a strong springy dip
+/// with a bounce-back on release.
 private struct EraserSizeButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .opacity(configuration.isPressed ? 0.75 : 1)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.88 : 1)
+            .animation(.spring(response: 0.28, dampingFraction: 0.45), value: configuration.isPressed)
     }
 }
 

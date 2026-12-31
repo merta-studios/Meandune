@@ -172,7 +172,7 @@ struct AppTopBar: View {
         let allowance = min(systemInsets.top, 24)
         // Below the system bar the row sits a tiny bit higher; on/under
         // the system bar the established allowance stays untouched.
-        return allowance > 0 ? allowance : -8
+        return allowance > 0 ? allowance : -10
     }
 }
 
