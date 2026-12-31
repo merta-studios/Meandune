@@ -511,20 +511,23 @@ enum ToolbarDockGeometry {
         safeAreaInsets: UIEdgeInsets = .zero,
         additionalTopClearance: CGFloat = 0
     ) -> ClosedRange<CGFloat> {
-        _ = safeAreaInsets
-        _ = additionalTopClearance
-        // Equal distance from the window edges on every side (see
-        // horizontalRange): identical margin to the top and bottom edges.
-        let availableHeight = max(0, container.height)
+        // The top edge is special: a top-docked bar sits UNDER the app
+        // top bar, so its distance is measured from the top bar's
+        // docking line (safeAreaInsets.top already is that line;
+        // ContentView caps it consistently with the bar's own frame).
+        // The gap below the line is the same edge margin as to every
+        // other window edge.
+        let top = safeAreaInsets.top + additionalTopClearance
+        let availableHeight = max(0, container.height - top)
         guard bounds.height < availableHeight else {
-            let center = availableHeight / 2
+            let center = top + availableHeight / 2
             return center...center
         }
         let margin = min(
             ToolbarLayout.edgeMargin,
             max(0, (availableHeight - bounds.height) / 2)
         )
-        let lower = margin + bounds.height / 2
+        let lower = top + margin + bounds.height / 2
         let upper = container.height - margin - bounds.height / 2
         return lower...max(lower, upper)
     }

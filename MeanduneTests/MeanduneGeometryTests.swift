@@ -707,10 +707,11 @@ final class MeanduneGeometryTests: XCTestCase {
             safeAreaInsets: newInsets
         )
         assertPoint(updated, expected)
-        // Dock-edge distance is the same edge margin on every side,
-        // independent of the safe-area insets.
+        // Top-docked distance is measured from the top bar's docking
+        // line (the passed-in top inset) with the same edge margin as
+        // every other edge.
         let bounds = ToolbarDockGeometry.boundsSize(for: expectedVisible, dock: .top, in: resized)
-        XCTAssertEqual(updated.y, ToolbarLayout.edgeMargin + bounds.height / 2, accuracy: 0.01)
+        XCTAssertEqual(updated.y, newInsets.top + ToolbarLayout.edgeMargin + bounds.height / 2, accuracy: 0.01)
     }
 
     func testVerticalScrollingAndMiniWindowAnimationConstants() {
