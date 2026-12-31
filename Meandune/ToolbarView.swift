@@ -2078,7 +2078,7 @@ struct ToolbarAssetImage: View {
             // platzhalter square, so a missing asset can never silently
             // render as an empty button again.
             Text("?")
-                .font(AppTypography.font(size: ToolbarLayout.iconSize * 0.7, weight: .bold))
+                .font(AppTypography.font(size: ToolbarLayout.iconSize * 0.7, emphasized: true))
                 .foregroundStyle(ToolbarColors.icon(for: colorScheme))
                 .frame(width: ToolbarLayout.iconSize, height: ToolbarLayout.iconSize)
         }
