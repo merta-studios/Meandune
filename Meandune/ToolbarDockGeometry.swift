@@ -485,15 +485,11 @@ enum ToolbarDockGeometry {
             ToolbarLayout.edgeMargin,
             max(0, (availableHeight - bounds.height) / 2)
         )
-        // The bottom edge deliberately keeps a much smaller clearance than
-        // the other edges; a bottom-docked bar otherwise floats noticeably
-        // far above the screen edge.
-        let bottomMargin = min(
-            ToolbarLayout.bottomEdgeMargin,
-            max(0, (availableHeight - bounds.height) / 2)
-        )
         let lower = top + margin + bounds.height / 2
-        let upper = container.height - safeAreaInsets.bottom - bottomMargin - bounds.height / 2
+        // The same edge distance on every side: the lower bound is measured
+        // from the screen's bottom edge with the identical margin (the
+        // bottom safe-area inset must not add extra distance there).
+        let upper = container.height - margin - bounds.height / 2
         return lower...max(lower, upper)
     }
 

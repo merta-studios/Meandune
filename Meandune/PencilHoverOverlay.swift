@@ -133,17 +133,10 @@ final class PencilHoverOverlayState: ObservableObject {
         millimetersPerPoint: CGFloat = 1
     ) {
         guard !shouldSuppressHover else { return }
-        // The hover recognizer reports a different sensor-frame azimuth than
-        // contact touches. Apply the calibrated quarter-turn only at this
-        // boundary; contact and the release fade retain the same orientation.
-        let studioPose = PencilHoverPoseData(
-            location: newPose.location,
-            altitude: newPose.altitude,
-            azimuth: newPose.azimuth - .pi / 2,
-            hoverDistance: newPose.hoverDistance,
-            roll: newPose.roll
-        )
-        show(studioPose, millimetersPerPoint: millimetersPerPoint)
+        // No quarter-turn calibration here: the reflection is a mirror of
+        // the real pencil, so the raw azimuth must match the physical pen
+        // for hover and contact alike (see PencilReflectionGeometry).
+        show(newPose, millimetersPerPoint: millimetersPerPoint)
     }
 
     /// Hide only a hover session. An active contact must remain visible even

@@ -218,9 +218,6 @@ enum ToolbarLayout {
     static let dividerHeight: CGFloat = 68
     static let cornerRadius: CGFloat = 28
     static let edgeMargin: CGFloat = 12
-    /// Clearance kept beyond the bottom safe area for a bottom-docked bar.
-    /// Much smaller than the other edges so the bar sits close to the edge.
-    static let bottomEdgeMargin: CGFloat = 4
     // Kept as a source-compatible constant; active dragging is intentionally
     // unrestricted and only the release path applies settled bounds.
     static let dragOvershoot: CGFloat = 48
@@ -793,9 +790,25 @@ struct ToolbarView: View {
             let containerSize = geometry.size
             let dock = toolbarDockSide
             let visibleSize = ToolbarDockGeometry.visibleSize(for: containerSize, dock: dock, safeAreaInsets: systemInsets, naturalWidth: naturalWidth)
-            let center = hasPosition
-                ? toolbarCenter
-                : ToolbarDockGeometry.initialCenter(for: containerSize, dock: dock, safeAreaInsets: systemInsets, naturalWidth: naturalWidth)
+            // Width-only changes are corrected in this very render pass:
+            // the remembered gripper anchor positions the bar before any
+            // onChange handler runs, so the leading edge (and everything
+            // from the left) never moves — only the far edge grows or
+            // shrinks. (OnChange alone painted one frame with the new
+            // width around the old center, which read as a shift.)
+            let widthAdjustedCenter: CGPoint?
+            if !isDragging, let memory = positionMemory,
+               memory.containerSize == containerSize,
+               memory.dock == dock,
+               abs(memory.naturalWidth - naturalWidth) > 0.5 {
+                widthAdjustedCenter = memory.centerPreservingGripper(for: naturalWidth)
+            } else {
+                widthAdjustedCenter = nil
+            }
+            let center = widthAdjustedCenter
+                ?? (hasPosition
+                    ? toolbarCenter
+                    : ToolbarDockGeometry.initialCenter(for: containerSize, dock: dock, safeAreaInsets: systemInsets, naturalWidth: naturalWidth))
 
             ZStack(alignment: .topLeading) {
                 toolbarScrollContent(
@@ -1092,7 +1105,7 @@ struct ToolbarView: View {
                     .opacity(selectedMainTool == tool ? 1 : 0)
                     .allowsHitTesting(selectedMainTool == tool)
                     .animation(pageAnimation, value: selectedMainTool)
-                    .animation(pageAnimation, value: toolPageWidth(for: tool))
+                    .animation(nil, value: toolPageWidth(for: tool))
             }
         }
         .frame(
@@ -1100,7 +1113,7 @@ struct ToolbarView: View {
             height: ToolbarLayout.sectionHeight
         )
         .clipped()
-        .animation(pageAnimation, value: currentToolPageWidth)
+        .animation(nil, value: currentToolPageWidth)
     }
 
     @ViewBuilder
@@ -1131,7 +1144,7 @@ struct ToolbarView: View {
             height: ToolbarLayout.sectionHeight
         )
         .clipped()
-        .animation(pageAnimation, value: toolPageWidth(for: tool))
+        .animation(nil, value: toolPageWidth(for: tool))
     }
 
     private func subtoolDetailPages(isActive: Bool) -> some View {
@@ -1168,8 +1181,8 @@ struct ToolbarView: View {
             width: currentDetailPageWidth,
             height: ToolbarLayout.sectionHeight
         )
-        .animation(pageAnimation, value: currentDetailPageWidth)
-        .animation(pageAnimation, value: usesPenDetails)
+        .animation(nil, value: currentDetailPageWidth)
+        .animation(nil, value: usesPenDetails)
     }
 
     private var gripperBackdrop: some View {
@@ -1482,14 +1495,9 @@ struct ToolbarView: View {
                     translation: value.translation,
                     size: size
                 ) {
-                    let dockChanged = request.dock != toolbarDockSide
-                    if dockChanged, dragSafetyCircleExpired,
-                       let feedbackView = gripperInteractionTarget.feedbackView {
-                        gripperInteractionTarget.alignmentOccurred(
-                            view: feedbackView,
-                            location: feedbackLocation(in: feedbackView, globalLocation: value.location)
-                        )
-                    }
+                    // Haptics at the gripper fire only when the drag begins
+                    // (the gripper target's first-touch feedback). Dock or
+                    // orientation changes during the drag stay silent.
                     // No clamp and no animation here. Ordinary dragging keeps
                     // its original offset; a dock/orientation switch jumps
                     // immediately (no interpolation through the turn).
@@ -1694,7 +1702,7 @@ struct ToolbarView: View {
             contentScale: 1,
             selectionStyle: .history,
             onHoverChanged: { hovering in
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.75)) {
+                withAnimation(.easeOut(duration: 0.12)) {
                     if hovering {
                         historyHovered = index
                     } else if historyHovered == index {
@@ -1703,7 +1711,7 @@ struct ToolbarView: View {
                 }
             },
             onPressedChanged: { pressed in
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.65)) {
+                withAnimation(.easeOut(duration: 0.12)) {
                     if pressed {
                         historyPressed = index
                     } else if historyPressed == index {
@@ -1759,7 +1767,7 @@ struct ToolbarView: View {
             selectionID: "main-tool-selection",
             floatingWindowTitle: tool.rawValue,
             onHoverChanged: { hovering in
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.75)) {
+                withAnimation(.easeOut(duration: 0.12)) {
                     if hovering {
                         mainHovered = tool
                     } else if mainHovered == tool {
@@ -1768,7 +1776,7 @@ struct ToolbarView: View {
                 }
             },
             onPressedChanged: { pressed in
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.65)) {
+                withAnimation(.easeOut(duration: 0.12)) {
                     if pressed {
                         mainPressed = tool
                     } else if mainPressed == tool {
@@ -1781,7 +1789,7 @@ struct ToolbarView: View {
                 // transient press layer is then removed instead of flashing
                 // blue; matchedGeometryEffect moves the persistent circle.
                 mainPressed = nil
-                withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) {
+                withAnimation(.spring(response: 0.55, dampingFraction: 0.85)) {
                     selectedMainTool = tool
                 }
             }
@@ -1831,7 +1839,7 @@ struct ToolbarView: View {
             selectionID: "subtool-selection",
             floatingWindowTitle: tool.rawValue,
             onHoverChanged: { hovering in
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.75)) {
+                withAnimation(.easeOut(duration: 0.12)) {
                     if hovering {
                         subHovered = tool
                     } else if subHovered == tool {
@@ -1840,7 +1848,7 @@ struct ToolbarView: View {
                 }
             },
             onPressedChanged: { pressed in
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.65)) {
+                withAnimation(.easeOut(duration: 0.12)) {
                     if pressed {
                         subPressed = tool
                     } else if subPressed == tool {
@@ -1850,39 +1858,32 @@ struct ToolbarView: View {
             },
             action: {
                 subPressed = nil
-                withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) {
+                withAnimation(.spring(response: 0.55, dampingFraction: 0.85)) {
                     selectedSubtool = tool
                 }
             }
         )
     }
 
+    @ViewBuilder
     private func eraserSubtoolsSection(isActive: Bool) -> some View {
         let verticalDock = toolbarDockSide == .leading || toolbarDockSide == .trailing
-        let orderedTools = ToolbarReadingOrder.items(
-            EraserSubtool.allCases,
-            columns: 3,
-            vertical: verticalDock
-        )
-        let buttons = LazyVGrid(
-            columns: Array(
-                repeating: GridItem(.fixed(ToolbarLayout.buttonSize), spacing: ToolbarLayout.gridSpacing),
-                count: 3
-            ),
-            spacing: ToolbarLayout.gridSpacing
-        ) {
-            ForEach(orderedTools.indices, id: \.self) { index in
-                if let tool = orderedTools[index] {
+        if verticalDock {
+            // Side dock: no type title above the buttons. The local column
+            // becomes a screen row after the quarter-turn, so list them
+            // bottom-up to keep Präzision → Standard → Strich on screen.
+            VStack(spacing: ToolbarLayout.gridSpacing) {
+                ForEach(Array(EraserSubtool.allCases.reversed()), id: \.self) { tool in
                     eraserSubtoolButton(tool, isActive: isActive)
-                } else {
-                    Color.clear
-                        .frame(width: ToolbarLayout.buttonSize, height: ToolbarLayout.buttonSize)
-                        .allowsHitTesting(false)
                 }
             }
-        }
-        return VStack(spacing: verticalDock ? 0 : 2) {
-            if !verticalDock {
+            .padding(.vertical, 6)
+            .frame(
+                width: ToolbarLayout.eraserSubtoolSectionWidth,
+                height: ToolbarLayout.sectionHeight
+            )
+        } else {
+            VStack(spacing: 2) {
                 // One title belongs to the selection, not to every possible
                 // eraser type. The buttons sit slightly below its baseline.
                 Text(selectedEraserSubtool.title)
@@ -1891,15 +1892,22 @@ struct ToolbarView: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .foregroundStyle(ToolbarColors.icon(for: colorScheme))
                     .animation(.easeInOut(duration: 0.18), value: selectedEraserSubtool)
+                // Eager HStack (not LazyVGrid): this page starts at opacity
+                // zero inside the crossfade stack, and a lazy grid there
+                // rendered empty on device.
+                HStack(spacing: ToolbarLayout.gridSpacing) {
+                    ForEach(EraserSubtool.allCases, id: \.self) { tool in
+                        eraserSubtoolButton(tool, isActive: isActive)
+                    }
+                }
             }
-            buttons
+            .padding(.horizontal, ToolbarLayout.mainSectionPadding)
+            .padding(.vertical, 1)
+            .frame(
+                width: ToolbarLayout.eraserSubtoolSectionWidth,
+                height: ToolbarLayout.sectionHeight
+            )
         }
-        .padding(.horizontal, ToolbarLayout.mainSectionPadding)
-        .padding(.vertical, verticalDock ? 6 : 1)
-        .frame(
-            width: ToolbarLayout.eraserSubtoolSectionWidth,
-            height: ToolbarLayout.sectionHeight
-        )
     }
 
     @ViewBuilder
@@ -1916,7 +1924,7 @@ struct ToolbarView: View {
             selectionNamespace: eraserSelectionNamespace,
             selectionID: "eraser-subtool-selection",
             onHoverChanged: { hovering in
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.75)) {
+                withAnimation(.easeOut(duration: 0.12)) {
                     if hovering {
                         eraserHovered = tool
                     } else if eraserHovered == tool {
@@ -1925,7 +1933,7 @@ struct ToolbarView: View {
                 }
             },
             onPressedChanged: { pressed in
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.65)) {
+                withAnimation(.easeOut(duration: 0.12)) {
                     if pressed {
                         eraserPressed = tool
                     } else if eraserPressed == tool {
@@ -1935,7 +1943,7 @@ struct ToolbarView: View {
             },
             action: {
                 eraserPressed = nil
-                withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) {
+                withAnimation(.spring(response: 0.55, dampingFraction: 0.85)) {
                     selectedEraserSubtool = tool
                 }
             }
@@ -1991,7 +1999,7 @@ struct ToolbarView: View {
             selectionID: "line-width-selection",
             floatingWindowTitle: width.rawValue,
             onHoverChanged: { hovering in
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.75)) {
+                withAnimation(.easeOut(duration: 0.12)) {
                     if hovering {
                         widthHovered = width
                     } else if widthHovered == width {
@@ -2000,7 +2008,7 @@ struct ToolbarView: View {
                 }
             },
             onPressedChanged: { pressed in
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.65)) {
+                withAnimation(.easeOut(duration: 0.12)) {
                     if pressed {
                         widthPressed = width
                     } else if widthPressed == width {
@@ -2010,7 +2018,7 @@ struct ToolbarView: View {
             },
             action: {
                 widthPressed = nil
-                withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) {
+                withAnimation(.spring(response: 0.55, dampingFraction: 0.85)) {
                     selectedLineWidth = width
                 }
             }
@@ -2682,9 +2690,9 @@ struct ToolbarButton<Content: View>: View {
         releaseFeedbackGeneration += 1
         let generation = releaseFeedbackGeneration
         releaseFeedback = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.045) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
             guard generation == releaseFeedbackGeneration else { return }
-            withAnimation(.easeOut(duration: 0.08)) {
+            withAnimation(.easeOut(duration: 0.30)) {
                 releaseFeedback = false
             }
         }
@@ -2725,7 +2733,13 @@ struct ToolbarButton<Content: View>: View {
                 // selection slide in (via the caller's action below). Colors
                 // are the exception and keep ColorButton's own bounce.
                 suppressInteractionBackground = false
-                hideReleaseFeedback()
+                // Colors keep their immediate reset; every other button
+                // lets the gray circle linger and fade via the touch-end
+                // path instead of vanishing the instant it is released.
+                if selectionStyle == .neutral && selectionNamespace == nil
+                    && size == ToolbarLayout.colorButtonSize {
+                    hideReleaseFeedback()
+                }
                 selectionPulseScale = 1
                 let opensMiniWindow = wasSelected && floatingWindowTitle != nil
                 if !opensMiniWindow {
@@ -2840,12 +2854,14 @@ struct ToolbarButton<Content: View>: View {
         }
         .onChange(of: interactionTarget.isTouching) { touching in
             suppressInteractionBackground = false
-            // Press-down growth is driven by the style's pressed state.
-            // Release only resets to normal size; there is no release pulse
-            // and no lingering press circle (the style fades it out).
-            hideReleaseFeedback()
-            if !touching {
-                withAnimation(.spring(response: 0.12, dampingFraction: 0.70)) {
+            if touching {
+                hideReleaseFeedback()
+            } else {
+                // Growth is driven by the style's pressed spring; on
+                // release the button returns smoothly and the gray press
+                // circle lingers briefly before fading out.
+                showReleaseFeedback()
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.72)) {
                     selectionPulseScale = 1
                 }
             }
@@ -2906,8 +2922,7 @@ struct ToolbarButtonStyle: ButtonStyle {
         // it fades out (see interactionVisible/animation below) and the
         // persistent selection, if any, becomes the only circle again.
         // Color dots keep their previous press/bounce path.
-        _ = releaseFeedback
-        let interactionActive = pressed
+        let interactionActive = isColorControl ? pressed : (pressed || releaseFeedback)
         let isThicknessControl = selectionStyle == .neutral
             && selectionNamespace != nil
         let selectionColor: Color
@@ -2972,7 +2987,7 @@ struct ToolbarButtonStyle: ButtonStyle {
         )
         let interactionAnimation: Animation? = (suppressInteractionBackground || animationsDisabled)
             ? nil
-            : .easeOut(duration: 0.08)
+            : .easeOut(duration: pressed ? 0.10 : 0.30)
         return ZStack {
             ZStack {
                 selectionBackground(
@@ -3000,15 +3015,15 @@ struct ToolbarButtonStyle: ButtonStyle {
                 .offset(labelMagneticOffset)
         }
         .frame(width: size, height: size)
-        .animation(animationsDisabled ? nil : .spring(response: 0.10, dampingFraction: 0.60), value: pressed)
+        .animation(animationsDisabled ? nil : .spring(response: 0.25, dampingFraction: 0.72), value: pressed)
         .animation(animationsDisabled ? nil : .spring(response: 0.30, dampingFraction: 0.65), value: contentScale)
-        .animation(animationsDisabled ? nil : .easeOut(duration: 0.15), value: hovered)
+        .animation(animationsDisabled ? nil : .easeOut(duration: 0.12), value: hovered)
         .animation(interactionAnimation, value: interactionVisible)
         .animation(nil, value: suppressInteractionBackground)
         // Selection movement keeps its established spring on release; during
         // a toolbar drag everything jumps instead of interpolating.
-        .animation(animationsDisabled ? nil : .spring(response: 0.42, dampingFraction: 0.78), value: selectionHighlighted)
-        .animation(animationsDisabled ? nil : .spring(response: 0.10, dampingFraction: 0.65), value: selectionPulseScale)
+        .animation(animationsDisabled ? nil : .spring(response: 0.55, dampingFraction: 0.85), value: selectionHighlighted)
+        .animation(animationsDisabled ? nil : .spring(response: 0.25, dampingFraction: 0.72), value: selectionPulseScale)
     }
 
     @ViewBuilder

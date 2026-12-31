@@ -508,7 +508,7 @@ final class MeanduneGeometryTests: XCTestCase {
         case .top:
             XCTAssertEqual(settled.y, ToolbarLayout.edgeMargin + bounds.height / 2, accuracy: 0.01)
         case .bottom:
-            XCTAssertEqual(settled.y, container.height - ToolbarLayout.bottomEdgeMargin - bounds.height / 2, accuracy: 0.01)
+            XCTAssertEqual(settled.y, container.height - ToolbarLayout.edgeMargin - bounds.height / 2, accuracy: 0.01)
         }
         XCTAssertNotEqual(settled, requested)
 

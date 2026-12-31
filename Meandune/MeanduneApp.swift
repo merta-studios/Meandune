@@ -227,6 +227,16 @@ final class MultiTouchWindow: UIWindow {
         for touch in touches where touch.phase == .ended || touch.phase == .cancelled {
             endTargetSession(for: touch)
         }
+
+        // Reliability net for mini-window dismissal: releasing any press
+        // that ends outside the mini-window (and off its own anchor
+        // button) closes it, even if the began routing above missed it.
+        for touch in touches where touch.phase == .ended || touch.phase == .cancelled {
+            FloatingWindowManager.shared.dismissUnlessTouchBeganInside(
+                at: touch.location(in: self),
+                in: self
+            )
+        }
         super.sendEvent(event)
         finishEndedTouches(touches)
     }

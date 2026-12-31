@@ -569,6 +569,10 @@ final class PencilReflectionView: UIView {
     private let rasterizer = PencilReflectionRasterizer()
     private var metalView: MTKView?
     private var metalRenderer: PencilReflectionMetalRenderer?
+    /// Region drawn by the previous frame (in y-down point coordinates,
+    /// matching the renderer's rect). Cleared before the next draw so a
+    /// moving pencil leaves no trails.
+    private var previouslyDrawnPencilRect: CGRect?
     private var previousTimestamp: CFTimeInterval = 0
     private var contactTransitionPending = false
     private var softness: Float = 0.00025
@@ -743,6 +747,27 @@ final class PencilReflectionView: UIView {
             )
             smoothing = state
         }
+        if let displayedPose {
+            // Once the smoothed pose matches the target, stop the link:
+            // idle re-rendering every tick only costs battery and can make
+            // a resting pencil look like it is trembling. The next pose
+            // change restarts the link via updatePose/show.
+            let azimuthDelta = ((targetPose.azimuth - displayedPose.azimuth + .pi)
+                .truncatingRemainder(dividingBy: 2 * .pi) - .pi)
+            let rollDelta = ((targetPose.roll - displayedPose.roll + .pi)
+                .truncatingRemainder(dividingBy: 2 * .pi) - .pi)
+            let converged = abs(displayedPose.location.x - targetPose.location.x) < 0.05
+                && abs(displayedPose.location.y - targetPose.location.y) < 0.05
+                && abs(displayedPose.altitude - targetPose.altitude) < 0.001
+                && abs(azimuthDelta) < 0.002
+                && abs(displayedPose.hoverDistance - targetPose.hoverDistance) < 0.001
+                && abs(rollDelta) < 0.002
+            if converged {
+                requestRender()
+                stopDisplayLink()
+                return
+            }
+        }
         requestRender()
     }
 
@@ -784,7 +809,6 @@ final class PencilReflectionView: UIView {
         guard let displayedPose, bounds.width > 0, bounds.height > 0,
               let context = UIGraphicsGetCurrentContext() else { return }
         let screen = window?.screen ?? UIScreen.main
-        let pixelScale = min(max(screen.scale, 1), 2)
         let sample = PencilReflectionTransform.sample(
             for: displayedPose,
             viewSize: bounds.size,
@@ -800,22 +824,47 @@ final class PencilReflectionView: UIView {
                 pixelSize: screen.nativeBounds.size
             )
         )
-        // A transparent UIView does not reliably erase custom drawing between
-        // frames. Clear the whole view to prevent reflection trails.
-        context.clear(bounds)
-        context.saveGState()
-        defer { context.restoreGState() }
         context.setBlendMode(.normal)
         context.interpolationQuality = .high
-        guard let image = rasterizer.render(
+        // The remembered rect is in the renderer's y-down coordinates;
+        // clearing happens in this context's y-up space, so convert first.
+        func clearRect(for rect: CGRect) -> CGRect {
+            CGRect(
+                x: rect.minX,
+                y: bounds.height - rect.maxY,
+                width: rect.width,
+                height: rect.height
+            )
+        }
+        guard let rendered = rasterizer.render(
             meshes: PencilReflectionModel.backToFrontMeshes,
             worldFromModel: world,
             projection: projection,
             sample: sample,
             viewSize: bounds.size,
-            pixelScale: pixelScale
-        ) else { return }
-        context.draw(image, in: CGRect(origin: .zero, size: bounds.size))
+            pixelScale: screen.scale
+        ) else {
+            if let previous = previouslyDrawnPencilRect {
+                context.clear(clearRect(for: previous).insetBy(dx: -4, dy: -4))
+                previouslyDrawnPencilRect = nil
+            }
+            return
+        }
+        // Clear only the region the previous frame drew; clearing the whole
+        // transparent view would punch a visible hole into opaque content
+        // below this layer.
+        if let previous = previouslyDrawnPencilRect {
+            context.clear(clearRect(for: previous).insetBy(dx: -4, dy: -4))
+        }
+        // screenPoint and the rasterizer work in y-down coordinates, while
+        // this context is y-up: flip before drawing so the pencil lands at
+        // its true position instead of mirrored around the view center.
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.translateBy(x: 0, y: bounds.height)
+        context.scaleBy(x: 1, y: -1)
+        context.draw(rendered.image, in: rendered.rect)
+        previouslyDrawnPencilRect = rendered.rect
     }
 }
 
