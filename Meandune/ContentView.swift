@@ -136,7 +136,15 @@ struct AppTopBar: View {
                     TopBarButton(label: "Mehr", assetName: "mehr")
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Buttons are centered between the top of the bar form and
+            // the straight docking line — not in the full frame, whose
+            // bottom 20pt are only the concave corner curves. Centering
+            // in the full frame left every glyph a constant 10pt (half
+            // the corner radius) too low in every orientation.
+            .frame(
+                maxWidth: .infinity,
+                height: min(systemInsets.top, 24) + AppTopBarLayout.dockingLineOffset
+            )
             .padding(.leading, 12 + systemControlsLeadingInset)
             .padding(.trailing, 12)
         }
@@ -315,55 +323,6 @@ final class ContentAreaState: ObservableObject {
     }
 }
 
-/// Temporary diagnostics overlay (.26): live values for the unresolved
-/// mini-window / width / eraser / pencil issues, so one screenshot shows
-/// exactly where each one diverges. Removed once values confirm the
-/// fixes. Never intercepts touches.
-struct DebugHUD: View {
-    @ObservedObject var contentState: ContentAreaState
-    @ObservedObject private var pencil = PencilHoverOverlayState.shared
-    @ObservedObject private var windows = FloatingWindowManager.shared
-    @ObservedObject private var toolbarDebug = ToolbarDebugState.shared
-
-    private func i(_ v: CGFloat) -> String { String(Int(v.rounded())) }
-    private func p(_ point: CGPoint) -> String { "(\(i(point.x)),\(i(point.y)))" }
-    private func r(_ rect: CGRect) -> String {
-        "(\(i(rect.minX)),\(i(rect.minY)),\(i(rect.width)),\(i(rect.height)))"
-    }
-    private func s(_ size: CGSize) -> String { "\(i(size.width))x\(i(size.height))" }
-
-    private var assetFlags: String {
-        ["radierer-praezision", "radierer-teil", "radierer-strich"]
-            .map { UIImage(named: $0) != nil ? "1" : "0" }
-            .joined(separator: "/")
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text("DIAG26 insetTop=\(i(contentState.systemInsets?.top ?? -1))")
-            if let pose = pencil.pose {
-                Text("PN pose=\(p(pose.location)) alt=\(i(pose.altitude * 57.3))az=\(i(pose.azimuth * 57.3)) vis=\(i(pencil.visibility * 100)) t=\(pencil.isTouching ? 1 : 0)")
-            } else {
-                Text("PN pose=nil vis=\(i(pencil.visibility * 100)) t=\(pencil.isTouching ? 1 : 0)")
-            }
-            Text("   bnd=\(s(pencil.debugBounds)) rend=\(r(pencil.debugRenderedRect)) #\(pencil.debugRenderCount) fly=\(pencil.debugRenderInFlight ? 1 : 0)")
-            Text("MN open=\(windows.configuration != nil ? 1 : 0) id=\(windows.configuration?.identifier ?? "-") bub=\(windows.bubbleFrameInWindow.map(r) ?? "nil")")
-            Text("   touch=\(p(windows.lastTouchDebugPoint)) in=\(windows.lastTouchInsideBubble ? 1 : 0) n=\(windows.lastTouchDebugCount) anch=\(r(windows.anchorFrame)) dism=\(windows.isDismissing ? 1 : 0)")
-            Text("BAR \(toolbarDebug.selectedMainToolRaw) nat=\(i(toolbarDebug.naturalWidth)) vis=\(i(toolbarDebug.visibleWidth)) leadD=\(i(toolbarDebug.lastLeadingDelta))")
-            Text("   ctr=\(p(CGPoint(x: toolbarDebug.centerX, y: toolbarDebug.centerY))) dock=\(toolbarDebug.dockRaw) memNat=\(i(toolbarDebug.memoryNaturalWidth)) n=\(toolbarDebug.widthChangeCount)")
-            Text("ER pageW=\(i(ToolbarLayout.eraserToolPageWidth)) assets=\(assetFlags)")
-        }
-        .font(.system(size: 8.5, design: .monospaced))
-        .foregroundStyle(.white)
-        .padding(6)
-        .background(Color.black.opacity(0.55))
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-        .padding(.leading, 8)
-        .padding(.bottom, 8)
-        .allowsHitTesting(false)
-    }
-}
-
 struct ContentArea: View {
     @ObservedObject var state: ContentAreaState
     let toolbarInsets: UIEdgeInsets
@@ -384,8 +343,6 @@ struct ContentArea: View {
                     .zIndex(3000)
                 PencilHoverOverlay(contentState: state)
                     .zIndex(4000)
-                DebugHUD(contentState: state)
-                    .zIndex(5000)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // Location-only Pencil hover source spanning the whole

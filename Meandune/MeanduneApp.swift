@@ -50,8 +50,24 @@ final class MeanduneSceneDelegate: UIResponder, UIWindowSceneDelegate {
         let hoverController = PencilHoverController(state: .shared)
         hoverController.attach(to: window)
         pencilHoverController = hoverController
+        // Independent mini-window dismissal net: observes every touch
+        // beginning in the window (finger and Pencil alike).
+        let dismissRecognizer = MiniWindowDismissGestureRecognizer()
+        dismissRecognizer.cancelsTouchesInView = false
+        dismissRecognizer.delaysTouchesBegan = false
+        dismissRecognizer.delegate = dismissRecognizer
+        dismissRecognizer.addTarget(self, action: #selector(handleMiniWindowDismissTouch(_:)))
+        window.addGestureRecognizer(dismissRecognizer)
         self.window = window
         window.makeKeyAndVisible()
+    }
+
+    @objc private func handleMiniWindowDismissTouch(_ recognizer: UIGestureRecognizer) {
+        guard let window else { return }
+        FloatingWindowManager.shared.handleTouch(
+            at: recognizer.location(in: window),
+            in: window
+        )
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {
@@ -61,6 +77,39 @@ final class MeanduneSceneDelegate: UIResponder, UIWindowSceneDelegate {
         PencilHoverOverlayState.shared.reset()
         FloatingWindowManager.shared.dismissImmediately()
         window = nil
+    }
+}
+
+/// One-shot observer: reports the first touch-down point of every
+/// contact in the window. Used solely to close the mini-window whenever
+/// any input begins outside it — an independent net beside the
+/// sendEvent routing, so dismissal does not depend on one code path.
+final class MiniWindowDismissGestureRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        state = .began
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        state = .failed
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        state = .failed
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        state = .failed
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
     }
 }
 

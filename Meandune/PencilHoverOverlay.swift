@@ -26,11 +26,6 @@ final class PencilHoverOverlayState: ObservableObject {
     @Published var visibility: CGFloat = 0
     @Published var fadeDuration: TimeInterval = 0.3
     @Published var isTouching = false
-    /// Diagnostics (.26): live render geometry for the debug HUD.
-    @Published var debugBounds: CGSize = .zero
-    @Published var debugRenderedRect: CGRect = .zero
-    @Published var debugRenderInFlight = false
-    @Published var debugRenderCount = 0
 
     private var generation = 0
     private var sessionTransition = false
@@ -503,14 +498,10 @@ struct PencilHoverOverlay: View {
                 if let pose = state.pose {
                     // Hover and contact poses share the same azimuth
                     // convention; the release fade keeps the orientation.
-                    // The representable must fill the window: pose and
-                    // raster geometry are computed in window coordinates,
-                    // and a smaller platform view would offset or clip it.
                     PencilReflectionRepresentable(
                         pose: pose,
                         isTouching: state.isTouching
                     )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

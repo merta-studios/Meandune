@@ -629,24 +629,6 @@ enum ToolbarReadingOrder {
     }
 }
 
-/// Temporary diagnostics (.26): live bar geometry for the debug HUD so
-/// width-anchor failures can be seen as numbers on device instead of
-/// guessed. Removed once the values confirm the fix.
-final class ToolbarDebugState: ObservableObject {
-    static let shared = ToolbarDebugState()
-    @Published var selectedMainToolRaw = ""
-    @Published var naturalWidth: CGFloat = 0
-    @Published var visibleWidth: CGFloat = 0
-    @Published var centerX: CGFloat = 0
-    @Published var centerY: CGFloat = 0
-    @Published var leadingEdge: CGFloat = 0
-    @Published var memoryNaturalWidth: CGFloat = -1
-    @Published var dockRaw = ""
-    @Published var lastLeadingDelta: CGFloat = 0
-    @Published var widthChangeCount = 0
-    private init() {}
-}
-
 struct ToolbarView: View {
     @Environment(\.colorScheme) private var colorScheme
 
@@ -815,11 +797,14 @@ struct ToolbarView: View {
             // from the left) never moves — only the far edge grows or
             // shrinks. (OnChange alone painted one frame with the new
             // width around the old center, which read as a shift.)
+            // The anchor applies on EVERY settled width-only change,
+            // computed from the saved center/visible size. No container
+            // or dock equality requirements: any of those silently
+            // disabling the anchor makes the bar grow/shrink around its
+            // old center and every control visibly slides. (Dock changes
+            // settle through resizeContainer in the same pass.)
             let widthAdjustedCenter: CGPoint? =
                 if !isDragging, let memory = positionMemory,
-                   abs(memory.containerSize.width - containerSize.width) < 1
-                       && abs(memory.containerSize.height - containerSize.height) < 1,
-                   memory.dock == dock,
                    abs(memory.naturalWidth - naturalWidth) > 0.5 {
                     memory.centerPreservingLeadingEdge(for: naturalWidth)
                 } else {
@@ -879,54 +864,11 @@ struct ToolbarView: View {
                 // travel ratio as well as the visible viewport. Do not interfere
                 // with the in-flight drag's own immediate repositioning.
                 guard !isDragging else { return }
-                // Diagnostics (.26): leading edge before this width change,
-                // latched against the value after repositioning so the HUD
-                // shows whether contents truly stayed put (delta == 0).
-                let leadingBefore: CGFloat? = positionMemory.map { memory in
-                    switch memory.dock {
-                    case .top, .bottom:
-                        return memory.center.x - memory.visibleSize.width / 2
-                    case .leading, .trailing:
-                        return memory.center.y - memory.visibleSize.width / 2
-                    }
-                }
                 resizeContainer(to: currentContainerSize == .zero ? containerSize : currentContainerSize)
-                publishToolbarDebug(leadingBefore: leadingBefore)
-            }
-            .onChange(of: toolbarCenter) { _ in
-                publishToolbarDebug()
             }
             .onChange(of: geometry.frame(in: .global)) { newFrame in
                 containerOrigin = newFrame.origin
             }
-        }
-    }
-
-    /// Diagnostics (.26): publish live bar geometry for the debug HUD.
-    private func publishToolbarDebug(leadingBefore: CGFloat? = nil) {
-        let debug = ToolbarDebugState.shared
-        debug.selectedMainToolRaw = selectedMainTool.rawValue
-        debug.naturalWidth = naturalWidth
-        debug.dockRaw = toolbarDockSide.rawValue
-        debug.centerX = toolbarCenter.x
-        debug.centerY = toolbarCenter.y
-        debug.memoryNaturalWidth = positionMemory?.naturalWidth ?? -1
-        let visible = ToolbarDockGeometry.visibleSize(
-            for: currentContainerSize,
-            dock: toolbarDockSide,
-            safeAreaInsets: systemInsets,
-            naturalWidth: naturalWidth
-        )
-        debug.visibleWidth = visible.width
-        let leading: CGFloat
-        switch toolbarDockSide {
-        case .top, .bottom: leading = toolbarCenter.x - visible.width / 2
-        case .leading, .trailing: leading = toolbarCenter.y - visible.width / 2
-        }
-        debug.leadingEdge = leading
-        if let leadingBefore {
-            debug.lastLeadingDelta = leading - leadingBefore
-            debug.widthChangeCount += 1
         }
     }
 
@@ -1061,7 +1003,32 @@ struct ToolbarView: View {
         let horizontalScrollPadding = canScrollLongAxis ? ToolbarLayout.edgeMargin : 0
         let verticalScrollPadding = canScrollShortAxis ? ToolbarLayout.edgeMargin : 0
         ZStack {
-            ScrollView(scrollAxes, showsIndicators: false) {
+            if canScroll {
+                ScrollView(scrollAxes, showsIndicators: false) {
+                    ZStack(alignment: .topLeading) {
+                        toolbarBackground
+                            .frame(width: contentSize.width, height: contentSize.height)
+                        toolbarContent(containerSize: containerSize)
+                            .frame(width: contentSize.width, height: contentSize.height)
+                        toolbarBorder(for: contentSize)
+                    }
+                    .frame(width: contentSize.width, height: contentSize.height)
+                    .clipShape(
+                        RoundedRectangle(
+                            cornerRadius: ToolbarLayout.cornerRadius,
+                            style: .continuous
+                        )
+                    )
+                    .padding(.horizontal, horizontalScrollPadding)
+                    .padding(.vertical, verticalScrollPadding)
+                }
+                .frame(width: visibleSize.width, height: visibleSize.height)
+                .scrollDisabled(isDragging || isGripperPressed)
+            } else {
+                // No ScrollView when the bar fits its viewport: even a
+                // disabled ScrollView re-anchors its content when the
+                // content size changes, which made existing controls
+                // slide on every width change. The plain stack cannot.
                 ZStack(alignment: .topLeading) {
                     toolbarBackground
                         .frame(width: contentSize.width, height: contentSize.height)
@@ -1076,11 +1043,7 @@ struct ToolbarView: View {
                         style: .continuous
                     )
                 )
-                .padding(.horizontal, horizontalScrollPadding)
-                .padding(.vertical, verticalScrollPadding)
             }
-            .frame(width: visibleSize.width, height: visibleSize.height)
-            .scrollDisabled(!canScroll || isDragging || isGripperPressed)
         }
         .frame(width: visibleSize.width, height: visibleSize.height)
         .shadow(
@@ -1926,46 +1889,29 @@ struct ToolbarView: View {
     @ViewBuilder
     private func eraserSubtoolsSection(isActive: Bool) -> some View {
         let verticalDock = toolbarDockSide == .leading || toolbarDockSide == .trailing
-        // Exactly the pencil subtools section's proven construction: a
-        // lazy grid of fixed 40pt buttons in the fixed section frame.
-        // Horizontal docks add the selected type's title above the row
-        // (buttons sit slightly below the middle); side docks show the
-        // plain grid, which the quarter-turn reads as a top-to-bottom
-        // column. No reading-order remapping: local left-to-right IS
-        // screen top-to-bottom after the turn.
-        let grid = LazyVGrid(
-            columns: Array(
-                repeating: GridItem(.fixed(ToolbarLayout.buttonSize), spacing: ToolbarLayout.gridSpacing),
-                count: 3
-            ),
-            spacing: ToolbarLayout.gridSpacing
-        ) {
+        // Dead-simple explicit construction: a fixed row of the three
+        // subtool buttons centered in the fixed section frame, with the
+        // selected type's title overlaid above the row on horizontal
+        // docks (buttons sit slightly below the middle, title above).
+        // Side docks get the plain row — the quarter-turn reads it as a
+        // top-to-bottom column. No grids and no measuring stacks: every
+        // size here is fixed, so nothing can collapse.
+        HStack(spacing: ToolbarLayout.gridSpacing) {
             ForEach(EraserSubtool.allCases, id: \.self) { tool in
                 eraserSubtoolButton(tool, isActive: isActive)
             }
         }
-        if verticalDock {
-            grid
-                .padding(.horizontal, ToolbarLayout.mainSectionPadding)
-                .padding(.vertical, 6)
-                .frame(width: ToolbarLayout.eraserSubtoolSectionWidth, height: ToolbarLayout.sectionHeight)
-                .border(Color.red)
-        } else {
-            VStack(spacing: 2) {
-                // One title belongs to the selection, not to every possible
-                // eraser type. The buttons sit slightly below its baseline.
+        .padding(.top, verticalDock ? 0 : 10)
+        .frame(width: ToolbarLayout.eraserSubtoolSectionWidth, height: ToolbarLayout.sectionHeight)
+        .overlay(alignment: .top) {
+            if !verticalDock {
                 Text(selectedEraserSubtool.title)
                     .font(AppTypography.font(size: 9))
                     .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .center)
                     .foregroundStyle(ToolbarColors.icon(for: colorScheme))
+                    .padding(.top, 16)
                     .animation(.easeInOut(duration: 0.18), value: selectedEraserSubtool)
-                grid
             }
-            .padding(.horizontal, ToolbarLayout.mainSectionPadding)
-            .padding(.vertical, 4)
-            .frame(width: ToolbarLayout.eraserSubtoolSectionWidth, height: ToolbarLayout.sectionHeight)
-            .border(Color.red)
         }
     }
 
