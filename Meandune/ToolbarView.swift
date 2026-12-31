@@ -796,15 +796,15 @@ struct ToolbarView: View {
             // from the left) never moves — only the far edge grows or
             // shrinks. (OnChange alone painted one frame with the new
             // width around the old center, which read as a shift.)
-            let widthAdjustedCenter: CGPoint?
-            if !isDragging, let memory = positionMemory,
-               memory.containerSize == containerSize,
-               memory.dock == dock,
-               abs(memory.naturalWidth - naturalWidth) > 0.5 {
-                widthAdjustedCenter = memory.centerPreservingGripper(for: naturalWidth)
-            } else {
-                widthAdjustedCenter = nil
-            }
+            let widthAdjustedCenter: CGPoint? =
+                if !isDragging, let memory = positionMemory,
+                   memory.containerSize == containerSize,
+                   memory.dock == dock,
+                   abs(memory.naturalWidth - naturalWidth) > 0.5 {
+                    memory.centerPreservingGripper(for: naturalWidth)
+                } else {
+                    nil
+                }
             let center = widthAdjustedCenter
                 ?? (hasPosition
                     ? toolbarCenter
