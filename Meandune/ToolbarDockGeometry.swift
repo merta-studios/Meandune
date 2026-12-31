@@ -278,13 +278,12 @@ enum ToolbarDockGeometry {
         for container: CGSize,
         visibleSize: CGSize,
         dock: ToolbarDockSide,
-        safeAreaInsets: UIEdgeInsets = .zero,
-        scrollOffset: CGSize = .zero
+        safeAreaInsets: UIEdgeInsets = .zero
     ) -> CGPoint {
         let offset = gripperOffset(for: visibleSize, dock: dock, in: container)
         var center = CGPoint(
-            x: gripper.x - offset.width - scrollOffset.width,
-            y: gripper.y - offset.height - scrollOffset.height
+            x: gripper.x - offset.width,
+            y: gripper.y - offset.height
         )
         let bounds = boundsSize(for: visibleSize, dock: dock, in: container)
         switch dock {
@@ -300,10 +299,7 @@ enum ToolbarDockGeometry {
                 for: bounds,
                 in: container,
                 safeAreaInsets: safeAreaInsets,
-                additionalTopClearance: requiresTopBarClearance(dock) ? AppTopBarLayout.height : 0,
-                bottomEdgeMargin: dock == .bottom
-                    ? ToolbarLayout.bottomDockEdgeMargin
-                    : ToolbarLayout.edgeMargin
+                additionalTopClearance: requiresTopBarClearance(dock) ? AppTopBarLayout.height : 0
             )
             center.y = clamp(center.y, in: range)
         }
@@ -462,8 +458,7 @@ enum ToolbarDockGeometry {
         for bounds: CGSize,
         in container: CGSize,
         safeAreaInsets: UIEdgeInsets = .zero,
-        additionalTopClearance: CGFloat = 0,
-        bottomEdgeMargin: CGFloat = ToolbarLayout.edgeMargin
+        additionalTopClearance: CGFloat = 0
     ) -> ClosedRange<CGFloat> {
         let top = safeAreaInsets.top + additionalTopClearance
         let availableHeight = max(
@@ -474,16 +469,12 @@ enum ToolbarDockGeometry {
             let center = top + availableHeight / 2
             return center...center
         }
-        let topMargin = min(
+        let margin = min(
             ToolbarLayout.edgeMargin,
             max(0, (availableHeight - bounds.height) / 2)
         )
-        let bottomMargin = min(
-            bottomEdgeMargin,
-            max(0, (availableHeight - bounds.height) / 2)
-        )
-        let lower = top + topMargin + bounds.height / 2
-        let upper = container.height - safeAreaInsets.bottom - bottomMargin - bounds.height / 2
+        let lower = top + margin + bounds.height / 2
+        let upper = container.height - safeAreaInsets.bottom - margin - bounds.height / 2
         return lower...max(lower, upper)
     }
 
@@ -514,10 +505,7 @@ enum ToolbarDockGeometry {
             for: bounds,
             in: container,
             safeAreaInsets: safeAreaInsets,
-            additionalTopClearance: requiresTopBarClearance(dock) ? AppTopBarLayout.height : 0,
-            bottomEdgeMargin: dock == .bottom
-                ? ToolbarLayout.bottomDockEdgeMargin
-                : ToolbarLayout.edgeMargin
+            additionalTopClearance: requiresTopBarClearance(dock) ? AppTopBarLayout.height : 0
         )
         var center = CGPoint(
             x: clamp(safeRequest.x, in: xRange),
@@ -710,8 +698,7 @@ struct ToolbarDockPositionMemory {
     /// geometry is the fallback before the probe has a window.
     func centerPreservingGripper(
         for newNaturalWidth: CGFloat,
-        gripperAnchor requestedAnchor: CGPoint? = nil,
-        scrollOffset: CGSize = .zero
+        gripperAnchor requestedAnchor: CGPoint? = nil
     ) -> CGPoint {
         let visible = ToolbarDockGeometry.visibleSize(
             for: containerSize,
@@ -724,8 +711,7 @@ struct ToolbarDockPositionMemory {
             for: containerSize,
             visibleSize: visible,
             dock: dock,
-            safeAreaInsets: safeAreaInsets,
-            scrollOffset: scrollOffset
+            safeAreaInsets: safeAreaInsets
         )
     }
 

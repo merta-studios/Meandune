@@ -140,11 +140,7 @@ enum PencilReflectionTransform {
     // shaft or tip to disappear at ordinary hover heights.
     static let fogStart: Float = 1000
     static let fogEnd: Float = 1200
-    /// Body color is lighting-independent. Shadows are rendered separately;
-    /// do not multiply the white albedo by a global gray tint.
-    static let reflectionColorScale: Float = 1.0
-    static let tipContactCenter: Float = -83.0
-    static let collarCenter: Float = -74.5
+    static let shadowColorScale: Float = 0.72
     static let sessionJumpMillimeters: Float = 45
 
     static func ppi(for pixelSize: CGSize) -> CGFloat {
@@ -155,11 +151,7 @@ enum PencilReflectionTransform {
         nativeScale: CGFloat,
         pixelSize: CGSize
     ) -> CGFloat {
-        guard nativeScale.isFinite, nativeScale > 0,
-              pixelSize.width.isFinite, pixelSize.height.isFinite,
-              pixelSize.width > 0, pixelSize.height > 0 else { return 1 }
-        let value = 25.4 * nativeScale / ppi(for: pixelSize)
-        return value.isFinite && value > 0 ? value : 1
+        25.4 * nativeScale / ppi(for: pixelSize)
     }
 
     private static func clamp(_ value: Float, lower: Float, upper: Float) -> Float {
@@ -188,69 +180,37 @@ enum PencilReflectionTransform {
         nativeScale: CGFloat,
         pixelSize: CGSize
     ) -> PencilReflectionSample {
-        let viewWidth = viewSize.width.isFinite && viewSize.width > 0 ? viewSize.width : 0
-        let viewHeight = viewSize.height.isFinite && viewSize.height > 0 ? viewSize.height : 0
         let mmPerPoint = millimetersPerPoint(
             nativeScale: nativeScale,
             pixelSize: pixelSize
         )
-        func finiteFloat(_ value: CGFloat, fallback: Float = 0) -> Float {
-            guard value.isFinite else { return fallback }
-            let converted = Float(value)
-            return converted.isFinite ? converted : fallback
-        }
-
-        // A missing sensor value must not become a NaN matrix or a NaN
-        // SwiftUI offset. The location fallback is the center of the canvas.
-        let locationX = pose.location.x.isFinite ? pose.location.x : viewWidth / 2
-        let locationY = pose.location.y.isFinite ? pose.location.y : viewHeight / 2
-        let centeredX = (locationX - viewWidth / 2) * mmPerPoint
-        let centeredY = (viewHeight / 2 - locationY) * mmPerPoint
-        // Finite but enormous values can still overflow a Float during the
-        // conversion. Keep malformed input bounded without affecting normal
-        // canvas coordinates.
-        let coordinateLimit: Float = 1_000_000
-        let tipX = min(max(finiteFloat(centeredX), -coordinateLimit), coordinateLimit)
-        let tipY = min(max(finiteFloat(centeredY), -coordinateLimit), coordinateLimit)
-
-        let hoverValue = Float(pose.hoverDistance)
-        let normalizedHeight = hoverValue.isFinite
-            ? min(max(hoverValue, 0), 1)
-            : 0
-        let hoverHeight = normalizedHeight * maximumHoverHeight
-        let altitudeValue = Float(pose.altitude)
-        let altitude = altitudeValue.isFinite
-            ? min(max(altitudeValue, 0), Float.pi / 2)
-            : Float.pi / 3
-        let azimuthValue = Float(pose.azimuth)
-        let azimuth = azimuthValue.isFinite ? azimuthValue : 0
+        let height = clamp(Float(pose.hoverDistance), lower: 0, upper: 1) * maximumHoverHeight
+        let centeredX = (pose.location.x - viewSize.width / 2) * mmPerPoint
+        let centeredY = (viewSize.height / 2 - pose.location.y) * mmPerPoint
+        let altitude = min(max(Float(pose.altitude), 0), Float.pi / 2)
+        let azimuth = pose.azimuth.isFinite ? Float(pose.azimuth) : 0
         // UIKit altitude is measured from the screen plane. lean.length is
         // sin(90° - altitude), hence cos(altitude), and is zero perpendicular.
         let leanLength = cos(altitude)
         // UIKit's azimuth is clockwise in view coordinates. World y points
         // up, so the calibrated pose's signed angle gives the cap direction;
         // this transform applies no additional quarter-turn.
-        let leanX = leanLength * cos(azimuth)
-        let leanY = -leanLength * sin(azimuth)
         var lean = SIMD3<Float>(
-            x: leanX.isFinite ? leanX : 0,
-            y: leanY.isFinite ? leanY : 0,
+            x: leanLength * cos(azimuth),
+            y: -leanLength * sin(azimuth),
             z: 0
         )
         let leanLengthSquared = lean.x * lean.x + lean.y * lean.y
-        if leanLengthSquared.isFinite, leanLengthSquared > 0.999 * 0.999 {
+        if leanLengthSquared > 0.999 * 0.999 {
             let factor = 0.999 / sqrt(leanLengthSquared)
             lean.x *= factor
             lean.y *= factor
-        } else if !leanLengthSquared.isFinite {
-            lean = SIMD3<Float>(x: 0, y: 0, z: 1)
         }
-        let remainingLean = 1 - (lean.x * lean.x + lean.y * lean.y)
-        lean.z = remainingLean.isFinite ? sqrt(max(0, remainingLean)) : 1
+        lean.z = sqrt(max(0, 1 - (lean.x * lean.x + lean.y * lean.y)))
         return PencilReflectionSample(
-            tip: SIMD3<Float>(x: tipX, y: tipY, z: hoverHeight),
+            tip: SIMD3<Float>(x: Float(centeredX), y: Float(centeredY), z: height),
             lean: lean,
-            height: hoverHeight
+            height: height
         )
     }
 
@@ -324,10 +284,7 @@ enum PencilReflectionTransform {
     ) -> simd_float4x4 {
         let sx = Float(viewSize.width * millimetersPerPoint)
         let sy = Float(viewSize.height * millimetersPerPoint)
-        guard sx.isFinite, sy.isFinite, sx > 0, sy > 0,
-              sample.tip.x.isFinite, sample.tip.y.isFinite, sample.tip.z.isFinite,
-              sample.lean.x.isFinite, sample.lean.y.isFinite, sample.lean.z.isFinite,
-              sample.height.isFinite else { return simd_float4x4() }
+        guard sx > 0, sy > 0 else { return simd_float4x4() }
         // eyeHeight is a positive distance. The actual eye used by both
         // renderers is at z = -eyeHeight; this sign is easy to lose in the
         // perspective divide, so keep the distance explicit here.
@@ -372,17 +329,13 @@ enum PencilReflectionTransform {
         for clip: SIMD4<Float>,
         viewSize: CGSize
     ) -> CGPoint {
-        guard clip.x.isFinite, clip.y.isFinite, clip.z.isFinite,
-              clip.w.isFinite, abs(clip.w) > 0.000001 else { return .zero }
+        guard abs(clip.w) > 0.000001 else { return .zero }
         let ndcX = CGFloat(clip.x / clip.w)
         let ndcY = CGFloat(clip.y / clip.w)
-        guard ndcX.isFinite, ndcY.isFinite else { return .zero }
-        let point = CGPoint(
+        return CGPoint(
             x: (ndcX * 0.5 + 0.5) * viewSize.width,
             y: (0.5 - ndcY * 0.5) * viewSize.height
         )
-        guard point.x.isFinite, point.y.isFinite else { return .zero }
-        return point
     }
 
     static func hidden(for worldHeight: Float) -> Float {
@@ -393,12 +346,12 @@ enum PencilReflectionTransform {
     }
 
     private static func baseColor(for modelPosition: SIMD3<Float>, isTip: Bool) -> SIMD3<Float> {
-        // Clean white/light-gray albedo. Lighting, rather than a gray material
-        // tint, creates the form and keeps the pencil readable on light canvas.
+        // Neutral white-studio materials. The tip remains slightly darker,
+        // but neither material carries the old warm/yellow cast.
         if isTip || modelPosition.z < -74.48 {
-            return SIMD3<Float>(x: 0.84, y: 0.87, z: 0.92)
+            return SIMD3<Float>(x: 0.76, y: 0.78, z: 0.82)
         }
-        return SIMD3<Float>(x: 0.94, y: 0.95, z: 0.97)
+        return SIMD3<Float>(x: 0.88, y: 0.90, z: 0.94)
     }
 
     /// Linear-light shader calculation from section 7 of the guide. The text
@@ -425,61 +378,37 @@ enum PencilReflectionTransform {
             z: -eyeHeight
         )
         let viewDirection = normalized(eye - worldPosition)
-        let axis = normalized(SIMD3<Float>(
-            x: worldFromModel.columns.2.x,
-            y: worldFromModel.columns.2.y,
-            z: worldFromModel.columns.2.z
-        ))
-        // Above/front key light with a broad fill and a separate rim term.
-        // A small orientation/hover-dependent component keeps the highlight
-        // attached to the moving Pencil instead of looking glued to the canvas.
-        let hover = clamp(sample.height / maximumHoverHeight, lower: 0, upper: 1)
-        let keyDirection = normalized(SIMD3<Float>(
-            x: -0.35 + 0.10 * axis.x,
-            y: 0.82 + 0.10 * axis.y,
-            z: -0.45 - 0.10 * hover
-        ))
-        let fillDirection = normalized(SIMD3<Float>(x: 0.65, y: 0.25, z: -0.72))
-        let keyDiffuse = clamp(simd_dot(worldNormal, keyDirection), lower: 0, upper: 1)
-        let fillDiffuse = clamp(simd_dot(worldNormal, fillDirection), lower: 0, upper: 1)
-        let ambient: Float = 0.32
-        let diffuse = 0.58 * keyDiffuse + 0.16 * fillDiffuse
-        let halfVector = normalized(viewDirection + keyDirection)
-        let specular = 0.20 * pow(
-            clamp(simd_dot(worldNormal, halfVector), lower: 0, upper: 1),
-            48.0
+        // White-studio key and fill lights. The key is above/left and toward
+        // the eye, so the rounded body has a readable light-to-shadow ramp.
+        let keyDirection = normalized(SIMD3<Float>(x: -0.38, y: 0.82, z: -0.62))
+        let fillDirection = normalized(SIMD3<Float>(x: 0.72, y: 0.18, z: -0.55))
+        let key = pow(
+            clamp((simd_dot(worldNormal, keyDirection) + 0.30) / 1.30, lower: 0, upper: 1),
+            1.15
         )
-        let rim = 0.10 * pow(
-            1 - clamp(simd_dot(worldNormal, viewDirection), lower: 0, upper: 1),
-            3.0
-        )
-        // A restrained anisotropic term keeps a soft highlight running along
-        // the pencil instead of producing a round specular blob.
-        let acrossAxis = normalized(simd_cross(axis, keyDirection))
-        let longitudinal = 0.08 * pow(
-            clamp(1 - abs(simd_dot(worldNormal, acrossAxis)), lower: 0, upper: 1),
-            24.0
-        )
-        let albedo = baseColor(for: modelPosition, isTip: isTip)
+        let fill = clamp(simd_dot(worldNormal, fillDirection), lower: 0, upper: 1)
+        let light = 0.30 + 0.72 * key + 0.16 * fill
+        // The supplied model's flat side is local -x. A separate, narrow
+        // flat-face term keeps that plane visibly shaded instead of letting
+        // the ambient term flatten the whole silhouette to white.
         let modelNormal = normalized(normal)
-        let flatFace = pow(clamp(-modelNormal.x, lower: 0, upper: 1), 12.0)
-        let flatShade = 1 - 0.08 * flatFace
-        var color = albedo * (ambient + diffuse) * flatShade
-        color += SIMD3<Float>(
-            x: specular + longitudinal,
-            y: specular + longitudinal,
-            z: specular + longitudinal
+        let flatFace = pow(clamp(-modelNormal.x, lower: 0, upper: 1), 12)
+        let flatShade = 1 - 0.20 * flatFace
+        var color = baseColor(for: modelPosition, isTip: isTip) * light * flatShade
+        // A small neutral studio sheen, not a warm specular blob.
+        let halfVector = normalized(viewDirection + keyDirection)
+        let sheen = 0.045 * pow(
+            clamp(simd_dot(worldNormal, halfVector), lower: 0, upper: 1),
+            32
         )
-        color += albedo * rim
-        // Darken only the physical contact gap and collar. Smoothstep keeps
-        // these transitions free of hard pixel steps or dark end blobs.
-        let collarDistance = abs(modelPosition.z - collarCenter)
-        let collar = 1 - smoothstep(0.04, 0.42, collarDistance)
-        let tipDistance = abs(modelPosition.z - tipContactCenter)
-        let tipContact = 1 - smoothstep(0.0, 0.65, tipDistance)
-        let contactShade = max(collar * 0.55, tipContact * 0.22)
-        color *= 1 - contactShade
-        return color * reflectionColorScale
+        color += SIMD3<Float>(x: sheen, y: sheen, z: sheen)
+        // The narrow material seam remains a geometric detail, not fog.
+        let slotDistance = abs(modelPosition.z + 74.48)
+        let slot = 1 - smoothstep(0.04, 0.28, slotDistance)
+        color *= 1 - 0.62 * slot
+        // Match the Metal shader's restrained shadow tint. This darkens the
+        // reflection without changing its coverage or making it transparent.
+        return color * shadowColorScale
     }
 }
 
@@ -605,7 +534,7 @@ struct PencilReflectionSmoothingState {
 
 /// UIKit view for the single FBX-derived reflection. A display link smooths
 /// sensor samples; the rasterizer itself does not smooth or animate the pose.
-final class PencilReflectionView: UIView, MTKViewDelegate {
+final class PencilReflectionView: UIView {
     var pose: PencilHoverPoseData? {
         didSet { updatePose(oldValue: oldValue) }
     }
@@ -629,7 +558,6 @@ final class PencilReflectionView: UIView, MTKViewDelegate {
     private var previousTimestamp: CFTimeInterval = 0
     private var contactTransitionPending = false
     private var softness: Float = 0.00025
-    private var renderScheduled = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -659,11 +587,6 @@ final class PencilReflectionView: UIView, MTKViewDelegate {
             view.autoResizeDrawable = true
             view.contentScaleFactor = UIScreen.main.scale
             view.preferredFramesPerSecond = 60
-            // Render explicitly through MTKView's draw cycle. Rendering outside
-            // it can reuse currentDrawable and present the same drawable twice.
-            view.isPaused = true
-            view.enableSetNeedsDisplay = false
-            view.delegate = self
             view.isOpaque = false
             view.backgroundColor = .clear
             view.isUserInteractionEnabled = false
@@ -686,7 +609,6 @@ final class PencilReflectionView: UIView, MTKViewDelegate {
 
     deinit {
         displayLink?.invalidate()
-        metalView?.delegate = nil
     }
 
     override func didMoveToWindow() {
@@ -715,12 +637,6 @@ final class PencilReflectionView: UIView, MTKViewDelegate {
     /// a new reflection session even when the Pencil has not moved; leaving
     /// contact keeps the filter alive for the release fade.
     func update(pose newPose: PencilHoverPoseData, isTouching newIsTouching: Bool) {
-        // Never initialize the smoothing state or Metal renderer with an
-        // invalid sensor sample. The overlay normally supplies sanitized
-        // values; this guard also covers direct UIKit/SwiftUI callers.
-        guard newPose.location.x.isFinite, newPose.location.y.isFinite,
-              newPose.altitude.isFinite, newPose.azimuth.isFinite,
-              newPose.hoverDistance.isFinite, newPose.roll.isFinite else { return }
         if newIsTouching && !isTouching {
             contactTransitionPending = true
         }
@@ -833,31 +749,11 @@ final class PencilReflectionView: UIView, MTKViewDelegate {
     }
 
     private func requestRender() {
-        guard metalRenderer != nil, metalView != nil else {
+        guard let renderer = metalRenderer, let view = metalView else {
             setNeedsDisplay()
             return
         }
-        // Coalesce pose, layout and display-link requests. Each explicit MTKView
-        // draw gets a fresh drawable; calling the renderer outside that cycle
-        // could present the same drawable more than once.
-        guard !renderScheduled else { return }
-        renderScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.renderScheduled = false
-            self.metalView?.draw()
-        }
-    }
-
-    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
-        // The renderer lazily recreates its offscreen textures from the new
-        // drawable dimensions, so no additional resize work is required here.
-    }
-
-    func draw(in view: MTKView) {
-        guard let ownView = metalView, view === ownView,
-              let renderer = metalRenderer, window != nil,
-              let displayedPose, !view.isHidden,
+        guard let displayedPose, !view.isHidden,
               bounds.width > 0, bounds.height > 0 else { return }
         let screen = window?.screen ?? UIScreen.main
         let sample = PencilReflectionTransform.sample(

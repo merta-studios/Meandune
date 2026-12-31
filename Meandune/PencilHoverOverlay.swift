@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import simd
 
 /// UIKit's azimuth unit vector is expressed in the receiving view's
 /// coordinates. Convert the vector once at each input boundary; the hover-only
@@ -19,23 +18,6 @@ struct PencilHoverPoseData: Equatable {
     let azimuth: CGFloat
     let hoverDistance: CGFloat
     let roll: CGFloat
-
-    /// UIKit can report unavailable sensor values as NaN or infinity. Keep the
-    /// location validation separate, but give the remaining values safe
-    /// defaults before they reach smoothing, Metal, or SwiftUI geometry.
-    var sanitizedForRendering: PencilHoverPoseData {
-        PencilHoverPoseData(
-            location: location,
-            altitude: altitude.isFinite
-                ? min(max(altitude, 0), .pi / 2)
-                : .pi / 3,
-            azimuth: azimuth.isFinite ? azimuth : 0,
-            hoverDistance: hoverDistance.isFinite
-                ? min(max(hoverDistance, 0), 1)
-                : 0,
-            roll: roll.isFinite ? roll : 0
-        )
-    }
 }
 
 final class PencilHoverOverlayState: ObservableObject {
@@ -53,7 +35,6 @@ final class PencilHoverOverlayState: ObservableObject {
     private var estimatedPoses: [ObjectIdentifier: [NSNumber: PencilHoverPoseData]] = [:]
     private var hoverRecognizerActive = false
     private var suppressHoverUntilExit = false
-    private var preservesReleasedPose = false
 
     private init() {}
 
@@ -69,9 +50,6 @@ final class PencilHoverOverlayState: ObservableObject {
     /// Remember its lifetime so a contact can suppress the rest of that session.
     func hoverBegan() {
         hoverRecognizerActive = true
-        // A new hover session is allowed to replace the pose retained after
-        // a Pencil release.
-        preservesReleasedPose = false
         if isTouching {
             suppressHoverUntilExit = true
         }
@@ -91,11 +69,10 @@ final class PencilHoverOverlayState: ObservableObject {
         millimetersPerPoint: CGFloat = 1
     ) {
         guard newPose.location.x.isFinite, newPose.location.y.isFinite else { return }
-        let safePose = newPose.sanitizedForRendering
         // Updates during the old-location fade only replace the pending new
         // pose; they do not restart the 0.1-second transition indefinitely.
         if sessionTransition {
-            pendingPose = safePose
+            pendingPose = newPose
             return
         }
         // A large movement within a visible hover is not a new session. This
@@ -106,12 +83,12 @@ final class PencilHoverOverlayState: ObservableObject {
             generation += 1
             let token = generation
             sessionTransition = true
-            pendingPose = safePose
+            pendingPose = newPose
             fadeDuration = 0.1
             visibility = 0
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                 guard self.generation == token, self.sessionTransition else { return }
-                self.pose = self.pendingPose ?? safePose
+                self.pose = self.pendingPose ?? newPose
                 self.pendingPose = nil
                 self.sessionTransition = false
                 self.fadeDuration = 0.3
@@ -121,7 +98,7 @@ final class PencilHoverOverlayState: ObservableObject {
         }
 
         generation += 1
-        pose = safePose
+        pose = newPose
         if visibility < 0.99 {
             fadeDuration = 0.3
         }
@@ -135,7 +112,6 @@ final class PencilHoverOverlayState: ObservableObject {
         millimetersPerPoint: CGFloat = 1
     ) {
         guard newPose.location.x.isFinite, newPose.location.y.isFinite else { return }
-        let safePose = newPose.sanitizedForRendering
         // If hover was already active, keep that exact recognizer suppressed
         // through contact and until its exit. A later new hover can start again.
         if !isTouching && hoverRecognizerActive {
@@ -145,28 +121,9 @@ final class PencilHoverOverlayState: ObservableObject {
         generation += 1
         sessionTransition = false
         pendingPose = nil
-        pose = safePose
+        pose = newPose
         fadeDuration = 0.1
         visibility = 1
-        preservesReleasedPose = false
-    }
-
-    /// Pencil release leaves the last reflection on the canvas. It is a new
-    /// hover session—not a disappearance—and can be replaced by the next hover.
-    func releaseTouch() {
-        guard contactTouches.isEmpty else { return }
-        isTouching = false
-        preservesReleasedPose = pose != nil
-        if !hoverRecognizerActive {
-            suppressHoverUntilExit = false
-        }
-        generation += 1
-        sessionTransition = false
-        pendingPose = nil
-        fadeDuration = 0.3
-        if pose != nil {
-            visibility = 1
-        }
     }
 
     /// A hover recognizer can also receive contact touches on some systems.
@@ -176,16 +133,15 @@ final class PencilHoverOverlayState: ObservableObject {
         millimetersPerPoint: CGFloat = 1
     ) {
         guard !shouldSuppressHover else { return }
-        let safePose = newPose.sanitizedForRendering
         // The hover recognizer reports a different sensor-frame azimuth than
         // contact touches. Apply the calibrated quarter-turn only at this
         // boundary; contact and the release fade retain the same orientation.
         let studioPose = PencilHoverPoseData(
-            location: safePose.location,
-            altitude: safePose.altitude,
-            azimuth: safePose.azimuth - .pi / 2,
-            hoverDistance: safePose.hoverDistance,
-            roll: safePose.roll
+            location: newPose.location,
+            altitude: newPose.altitude,
+            azimuth: newPose.azimuth - .pi / 2,
+            hoverDistance: newPose.hoverDistance,
+            roll: newPose.roll
         )
         show(studioPose, millimetersPerPoint: millimetersPerPoint)
     }
@@ -193,15 +149,13 @@ final class PencilHoverOverlayState: ObservableObject {
     /// Hide only a hover session. An active contact must remain visible even
     /// when another input arrives in the same event.
     func hideHover() {
-        guard !isTouching, !preservesReleasedPose,
-              pose != nil || visibility > 0 else { return }
+        guard !isTouching, pose != nil || visibility > 0 else { return }
         hide()
     }
 
     func hide() {
         // Hover/finger cleanup must never hide another active Pencil contact.
         guard contactTouches.isEmpty else { return }
-        preservesReleasedPose = false
         isTouching = false
         if !hoverRecognizerActive {
             suppressHoverUntilExit = false
@@ -223,7 +177,6 @@ final class PencilHoverOverlayState: ObservableObject {
         isTouching = false
         hoverRecognizerActive = false
         suppressHoverUntilExit = false
-        preservesReleasedPose = false
         contactTouches.removeAll()
         contactOrder.removeAll()
         estimatedPoses.removeAll()
@@ -285,8 +238,6 @@ final class PencilHoverOverlayState: ObservableObject {
                let remainingTouch = contactTouches[remainingKey] {
                 let pose = makePose(for: remainingTouch, in: view)
                 showTouch(pose, millimetersPerPoint: Self.millimetersPerPoint(for: view))
-            } else if touch.phase == .ended {
-                releaseTouch()
             } else {
                 hide()
             }
@@ -444,198 +395,6 @@ final class PencilHoverController: NSObject {
 }
 
 
-private struct PencilReflectionShadow: View {
-    let pose: PencilHoverPoseData
-    let viewSize: CGSize
-
-    private func layer(
-        length: CGFloat,
-        thickness: CGFloat,
-        blur: CGFloat,
-        opacity: Double,
-        angle: Angle,
-        offset: CGSize
-    ) -> some View {
-        // SwiftUI layers must never receive NaN/infinite geometry. This is a
-        // final boundary guard in addition to the pose and projection guards.
-        let safeLength = length.isFinite && length > 0 ? length : 1
-        let safeThickness = thickness.isFinite && thickness > 0 ? thickness : 1
-        let safeBlur = blur.isFinite && blur >= 0 ? blur : 0
-        let safeOpacity = opacity.isFinite ? min(max(opacity, 0), 1) : 0
-        let safeAngle = angle.radians.isFinite ? angle : Angle(degrees: 0)
-        let safeOffset = CGSize(
-            width: offset.width.isFinite ? offset.width : 0,
-            height: offset.height.isFinite ? offset.height : 0
-        )
-        return Capsule()
-            .fill(Color.black.opacity(safeOpacity))
-            .frame(width: safeLength, height: safeThickness)
-            .rotationEffect(safeAngle)
-            .offset(safeOffset)
-            .shadow(
-                color: Color.black.opacity(safeOpacity * 0.65),
-                radius: safeBlur,
-                x: 0,
-                y: 0
-            )
-    }
-
-    var body: some View {
-        guard viewSize.width.isFinite, viewSize.height.isFinite,
-              viewSize.width > 0, viewSize.height > 0 else {
-            return AnyView(EmptyView())
-        }
-        let viewCenter = CGPoint(x: viewSize.width / 2, y: viewSize.height / 2)
-        let padding: CGFloat = 64
-        let calculatedOffsetLimit = max(viewSize.width, viewSize.height) * 2
-        let offsetLimit = calculatedOffsetLimit.isFinite
-            ? min(10_000, max(1, calculatedOffsetLimit))
-            : 10_000
-
-        func boundedOffset(_ value: CGFloat) -> CGFloat {
-            guard value.isFinite else { return 0 }
-            return min(max(value, -offsetLimit), offsetLimit)
-        }
-        func boundedPoint(_ point: CGPoint, fallback: CGPoint) -> CGPoint {
-            guard point.x.isFinite, point.y.isFinite else { return fallback }
-            return CGPoint(
-                x: min(max(point.x, -padding), viewSize.width + padding),
-                y: min(max(point.y, -padding), viewSize.height + padding)
-            )
-        }
-
-        let screen = windowScreen()
-        let mmPerPoint = PencilReflectionTransform.millimetersPerPoint(
-            nativeScale: screen.nativeScale,
-            pixelSize: screen.nativeBounds.size
-        )
-        let sample = PencilReflectionTransform.sample(
-            for: pose,
-            viewSize: viewSize,
-            nativeScale: screen.nativeScale,
-            pixelSize: screen.nativeBounds.size
-        )
-        let world = PencilReflectionTransform.worldFromModel(for: sample)
-        let projection = PencilReflectionTransform.projection(
-            for: sample,
-            viewSize: viewSize,
-            millimetersPerPoint: mmPerPoint
-        )
-        func projected(_ z: Float) -> CGPoint? {
-            let point = PencilReflectionTransform.worldPoint(
-                SIMD3<Float>(x: 0, y: 0, z: z),
-                worldFromModel: world
-            )
-            let clip = PencilReflectionTransform.clipPoint(point, projection: projection)
-            guard clip.x.isFinite, clip.y.isFinite, clip.z.isFinite,
-                  clip.w.isFinite, abs(clip.w) > 0.000001 else { return nil }
-            let screenPoint = PencilReflectionTransform.screenPoint(
-                for: clip,
-                viewSize: viewSize
-            )
-            guard screenPoint.x.isFinite, screenPoint.y.isFinite else { return nil }
-            return screenPoint
-        }
-        let fallbackTip = boundedPoint(
-            CGPoint(
-                x: viewCenter.x + CGFloat(sample.tip.x) / mmPerPoint,
-                y: viewCenter.y - CGFloat(sample.tip.y) / mmPerPoint
-            ),
-            fallback: viewCenter
-        )
-        let tipPoint = boundedPoint(projected(-83) ?? fallbackTip, fallback: fallbackTip)
-        let capFallback = boundedPoint(
-            CGPoint(x: tipPoint.x, y: tipPoint.y - 100),
-            fallback: tipPoint
-        )
-        let capPoint = boundedPoint(projected(83) ?? capFallback, fallback: capFallback)
-        let dx = capPoint.x - tipPoint.x
-        let dy = capPoint.y - tipPoint.y
-        let rawLength = sqrt(dx * dx + dy * dy)
-        let safeRawLength = rawLength.isFinite ? rawLength : 0
-        let axis = safeRawLength > 0.001
-            ? CGPoint(x: dx / safeRawLength, y: dy / safeRawLength)
-            : CGPoint(x: 0, y: -1)
-        let calculatedMaximumLength = max(viewSize.width, viewSize.height) * 1.25
-        let maximumLength = calculatedMaximumLength.isFinite
-            ? max(24, calculatedMaximumLength)
-            : 24
-        let length = min(max(safeRawLength, 24), maximumLength)
-        let heightValue = sample.height / PencilReflectionTransform.maximumHoverHeight
-        let height = CGFloat(heightValue.isFinite ? min(max(heightValue, 0), 1) : 0)
-        let thicknessValue = CGFloat(8 * PencilReflectionTransform.modelScale) / mmPerPoint
-        let thickness = thicknessValue.isFinite
-            ? min(max(thicknessValue, 18), 72)
-            : 18
-        let center = boundedPoint(
-            CGPoint(
-                x: (tipPoint.x + capPoint.x) / 2,
-                y: (tipPoint.y + capPoint.y) / 2
-            ),
-            fallback: viewCenter
-        )
-        let shadowOffset = CGSize(
-            width: boundedOffset(center.x - viewCenter.x + 3 + 8 * height),
-            height: boundedOffset(center.y - viewCenter.y + 5 + 12 * height)
-        )
-        let contactOffset = CGSize(
-            width: boundedOffset(tipPoint.x - viewCenter.x + 1 + 2 * height),
-            height: boundedOffset(tipPoint.y - viewCenter.y + 2 + 3 * height)
-        )
-        let radians = atan2(Double(axis.y), Double(axis.x))
-        let angle = Angle(radians: radians.isFinite ? radians : 0)
-        return AnyView(
-            ZStack(alignment: .center) {
-                // Native shadows avoid the SwiftUI blur/radial-gradient path
-                // that can fail while a Pencil hover is being laid out.
-                // Layered soft ambient/drop shadows, from broad to precise.
-                layer(
-                    length: length + 30,
-                    thickness: thickness + 20,
-                    blur: 18,
-                    opacity: 0.045,
-                    angle: angle,
-                    offset: shadowOffset
-                )
-                layer(
-                    length: length + 14,
-                    thickness: thickness + 10,
-                    blur: 10,
-                    opacity: 0.065,
-                    angle: angle,
-                    offset: shadowOffset
-                )
-                layer(
-                    length: length + 4,
-                    thickness: thickness + 3,
-                    blur: 4,
-                    opacity: 0.085,
-                    angle: angle,
-                    offset: shadowOffset
-                )
-                // Fine contact shading stays local and soft, never a blob.
-                Ellipse()
-                    .fill(Color.black.opacity(0.16))
-                    .frame(width: 12 + 5 * height, height: 7 + 3 * height)
-                    .rotationEffect(angle)
-                    .offset(contactOffset)
-                    .shadow(
-                        color: Color.black.opacity(0.12),
-                        radius: 2,
-                        x: 0,
-                        y: 1
-                    )
-            }
-            .frame(width: viewSize.width, height: viewSize.height)
-            .allowsHitTesting(false)
-        )
-    }
-
-    private func windowScreen() -> UIScreen {
-        UIScreen.main
-    }
-}
-
 struct PencilHoverOverlay: View {
     @ObservedObject var contentState: ContentAreaState
     @ObservedObject private var state: PencilHoverOverlayState
@@ -647,18 +406,10 @@ struct PencilHoverOverlay: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let overlaySize = proxy.size
-            let hasValidOverlaySize = overlaySize.width.isFinite
-                && overlaySize.height.isFinite
-                && overlaySize.width > 0
-                && overlaySize.height > 0
-            let safeOverlaySize = hasValidOverlaySize ? overlaySize : .zero
             let windowFrame = contentState.frameInWindow == .zero
                 ? proxy.frame(in: .global)
                 : contentState.frameInWindow
-            let contentOrigin = windowFrame.origin.x.isFinite && windowFrame.origin.y.isFinite
-                ? windowFrame.origin
-                : .zero
+            let contentOrigin = windowFrame.origin
             let pose = state.pose.map { pose -> PencilHoverPoseData in
                 PencilHoverPoseData(
                     location: CGPoint(
@@ -669,25 +420,20 @@ struct PencilHoverOverlay: View {
                     azimuth: pose.azimuth,
                     hoverDistance: pose.hoverDistance,
                     roll: pose.roll
-                ).sanitizedForRendering
+                )
             }
             ZStack {
-                if hasValidOverlaySize,
-                   let pose, pose.location.x.isFinite, pose.location.y.isFinite {
-                    PencilReflectionShadow(pose: pose, viewSize: overlaySize)
+                if let pose {
                     // Hover and contact poses share the same azimuth convention.
                     // Do not transform the angle again: the release fade must
-                    // retain exactly the same orientation. Use the concrete
-                    // GeometryReader size: an infinite child frame inside this
-                    // reader can feed an invalid size back into the layout.
+                    // retain exactly the same orientation.
                     PencilReflectionRepresentable(
                         pose: pose,
                         isTouching: state.isTouching
                     )
-                    .frame(width: safeOverlaySize.width, height: safeOverlaySize.height)
                 }
             }
-            .frame(width: safeOverlaySize.width, height: safeOverlaySize.height)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
             .opacity(state.visibility)
             .animation(.linear(duration: state.fadeDuration), value: state.visibility)

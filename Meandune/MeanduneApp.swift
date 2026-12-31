@@ -204,10 +204,9 @@ final class MultiTouchWindow: UIWindow {
             PencilHoverOverlayState.shared.updateTouch(touch, in: self)
         }
         if beganTouches.contains(where: { $0.type != .pencil }) {
-            // A finger contact replaces even a reflection retained after
-            // Pencil release. hide() still returns early for an active Pencil
-            // contact, so mixed input never erases that contact's reflection.
-            PencilHoverOverlayState.shared.hide()
+            // A finger contact replaces a hover-only reflection, while an
+            // active Pencil contact remains visible through hideHover().
+            PencilHoverOverlayState.shared.hideHover()
         }
 
         for touch in beganTouches {
