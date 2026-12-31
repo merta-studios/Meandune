@@ -1,35 +1,20 @@
 import SwiftUI
 import UIKit
 
-/// App-level event tap: receives every touch and Pencil hover event before
-/// any window hit-testing, so mini-window dismissal and the hover reflection
-/// cannot be starved by an empty hit-test result over the canvas. (Ten
-/// attempts that hooked only window hitTest/sendEvent/gesture paths all
-/// shared the same blind spot: touches over areas where SwiftUI hit-testing
-/// returns nil never reach those hooks. UIApplication.sendEvent always runs.)
+/// Agent4 (0.0.0.36): the app-level tap now feeds ONLY Pencil hover poses.
+/// Mini-window dismissal deliberately does NOT run here anymore: five
+/// parallel dismissal nets (app tap, window sendEvent, window hitTest,
+/// window gesture recognizer, catcher touches) plus SwiftUI gestures and
+/// button-action backups fired at different times — that is what made
+/// windows close only via the bar and open+close at the same time.
+/// The single dismissal-at-touch-begin net is MultiTouchWindow.hitTest.
 final class MeanduneApplication: UIApplication {
     override func sendEvent(_ event: UIEvent) {
-        if event.type == .touches || event.type == .hover,
+        if event.type == .hover,
            let window = keyWindow(),
            let touches = event.allTouches {
-            for touch in touches {
-                if event.type == .hover {
-                    if touch.type == .pencil {
-                        PencilHoverOverlayState.shared.updateHoverTouch(touch, in: window)
-                    }
-                    continue
-                }
-                let point = touch.location(in: window)
-                switch touch.phase {
-                case .began:
-                    FloatingWindowManager.shared.touchBegan(touch, at: point, in: window)
-                case .ended:
-                    FloatingWindowManager.shared.touchEnded(touch, at: point, in: window)
-                case .cancelled:
-                    FloatingWindowManager.shared.touchCancelled(touch)
-                default:
-                    break
-                }
+            for touch in touches where touch.type == .pencil {
+                PencilHoverOverlayState.shared.updateHoverTouch(touch, in: window)
             }
         }
         super.sendEvent(event)
@@ -94,24 +79,8 @@ final class MeanduneSceneDelegate: UIResponder, UIWindowSceneDelegate {
         let hoverController = PencilHoverController(state: .shared)
         hoverController.attach(to: window)
         pencilHoverController = hoverController
-        // Independent mini-window dismissal net: observes every touch
-        // beginning in the window (finger and Pencil alike).
-        let dismissRecognizer = MiniWindowDismissGestureRecognizer()
-        dismissRecognizer.cancelsTouchesInView = false
-        dismissRecognizer.delaysTouchesBegan = false
-        dismissRecognizer.delegate = dismissRecognizer
-        dismissRecognizer.addTarget(self, action: #selector(handleMiniWindowDismissTouch(_:)))
-        window.addGestureRecognizer(dismissRecognizer)
         self.window = window
         window.makeKeyAndVisible()
-    }
-
-    @objc private func handleMiniWindowDismissTouch(_ recognizer: UIGestureRecognizer) {
-        guard let window else { return }
-        FloatingWindowManager.shared.handleTouch(
-            at: recognizer.location(in: window),
-            in: window
-        )
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {
@@ -121,39 +90,6 @@ final class MeanduneSceneDelegate: UIResponder, UIWindowSceneDelegate {
         PencilHoverOverlayState.shared.reset()
         FloatingWindowManager.shared.dismissImmediately()
         window = nil
-    }
-}
-
-/// One-shot observer: reports the first touch-down point of every
-/// contact in the window. Used solely to close the mini-window whenever
-/// any input begins outside it — an independent net beside the
-/// sendEvent routing, so dismissal does not depend on one code path.
-final class MiniWindowDismissGestureRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        super.touchesBegan(touches, with: event)
-        state = .began
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        super.touchesMoved(touches, with: event)
-        state = .failed
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        super.touchesEnded(touches, with: event)
-        state = .failed
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        super.touchesCancelled(touches, with: event)
-        state = .failed
-    }
-
-    func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-    ) -> Bool {
-        true
     }
 }
 
@@ -249,32 +185,6 @@ final class CanvasCatcherView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        super.touchesBegan(touches, with: event)
-        guard let window else { return }
-        for touch in touches {
-            FloatingWindowManager.shared.touchBegan(
-                touch, at: touch.location(in: window), in: window
-            )
-        }
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        super.touchesEnded(touches, with: event)
-        guard let window else { return }
-        for touch in touches {
-            FloatingWindowManager.shared.touchEnded(
-                touch, at: touch.location(in: window), in: window
-            )
-        }
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        super.touchesCancelled(touches, with: event)
-        for touch in touches {
-            FloatingWindowManager.shared.touchCancelled(touch)
-        }
-    }
 }
 
 /// Routes every touch to UIKit and keeps an independent observation session
@@ -409,19 +319,42 @@ final class MultiTouchWindow: UIWindow {
         if let touches = event?.allTouches {
             remember(touches)
         }
-        // Independent second net for mini-window dismissal (besides the
-        // sendEvent began loop): hit testing sees every touch's window
-        // point before dispatch, whatever path the event took.
-        if event?.type == .touches {
-            FloatingWindowManager.shared.handleTouch(at: point, in: self)
+        // THE single mini-window dismissal net (Agent4, 0.0.0.36):
+        // window hitTest runs for every touch before any dispatch — and
+        // therefore strictly before any Button action (those run on
+        // touch-up). A touch that opens a window can never be closed by
+        // this net (configuration is still nil at its began), which makes
+        // the .34 open+close-simultaneously bug impossible by
+        // construction. It also fires for points over empty canvas and
+        // over the bare top bar, where no SwiftUI view is hittable.
+        // The touch identity is used (not just the point) so the
+        // close-button deferral can finish on that touch's end net in
+        // sendEvent below.
+        if event?.type == .touches, let touches = event?.allTouches {
+            for touch in touches where touch.phase == .began {
+                FloatingWindowManager.shared.touchBegan(touch, at: point, in: self)
+            }
+        }
+        // Pencil hover feed directly at the hit-test entry point: the
+        // system hit-tests hover events through here too, so the pose
+        // updates even if a recognizer chain happens to be starved.
+        if event?.type == .hover, let touches = event?.allTouches {
+            for touch in touches where touch.type == .pencil {
+                PencilHoverOverlayState.shared.updateHoverTouch(touch, in: self)
+            }
         }
         let hit = super.hitTest(point, with: event)
-        // Empty canvas: SwiftUI found no hittable view (nil, or only the
-        // window itself). Without a real hit view, touches have nowhere
-        // to land and the system generates no Pencil hover events at
-        // all. Return the catcher so both exist; it reports the touch
-        // to the mini-window dismissal directly.
-        if (hit == nil || hit === self), bounds.contains(point) {
+        // Empty canvas: SwiftUI found no hittable view. That is either
+        // nil, the window itself, OR the SwiftUI hosting view itself
+        // (Agent3 only handled nil/window — when the hosting view
+        // returned ITSELF, the catcher below it starved and neither its
+        // hover recognizer nor its touches ever fired off-bar: the
+        // "only on the bar" dead zone below the top bar). A real SwiftUI
+        // control is always a platform SUBVIEW of the hosting view,
+        // never the hosting view itself, so returning the catcher for
+        // hosting-self hits cannot steal any control's touches.
+        if (hit == nil || hit === self || hit === rootViewController?.view),
+           bounds.contains(point) {
             return canvasCatcher
         }
         return hit
@@ -458,14 +391,11 @@ final class MultiTouchWindow: UIWindow {
             PencilHoverOverlayState.shared.hideHover()
         }
 
-        // Mini-window dismissal uses every began touch in the event, not
-        // only the window-filtered subset, so a contact anywhere outside the
-        // window (and outside its anchor button) reliably closes it.
-        for touch in allTouches where touch.phase == .began {
-            FloatingWindowManager.shared.touchBegan(
-                touch, at: touch.location(in: self), in: self
-            )
-        }
+        // NOTE: no began-dismissal here — MultiTouchWindow.hitTest above
+        // is the single began net (see there). The ended/cancelled loops
+        // below remain solely for the close-button deferral (X closes on
+        // input END, never on input BEGIN) and run before super.sendEvent,
+        // i.e. before the X button's own action.
         for touch in beganTouches {
             activateTargetIfNeeded(for: touch)
         }

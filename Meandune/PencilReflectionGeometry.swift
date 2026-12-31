@@ -136,7 +136,7 @@ enum PencilReflectionTransform {
     /// model along the pencil axis. At model scale (pencil ≈ 165 units)
     /// this reads as a clearly visible gap on screen, so the model's
     /// tip/shaft start never merges with the real Pencil.
-    static let tipGapMillimeters: Float = 4.5
+    static let tipGapMillimeters: Float = 6.0
     // Keep the complete pencil visible throughout the canvas. Fog is only a
     // safeguard beyond the useful reflection range, not a reason for the
     // shaft or tip to disappear at ordinary hover heights.
@@ -368,10 +368,12 @@ enum PencilReflectionTransform {
             return SIMD3<Float>(x: 0.93, y: 0.94, z: 0.97)
         }
         // Shaft (verified: shaft mesh occupies z in [-74.3, +83], the
-        // long body): clearly darker cool gray-blue against the bright
-        // tip/front — sharp, high-contrast separation from the real
-        // white Pencil, tuned to a visible mid gray (not near-black).
-        return SIMD3<Float>(x: 0.60, y: 0.63, z: 0.69)
+        // long body): light cool gray-blue plastic — clearly darker
+        // than the near-white tip and the real Pencil, but a bright
+        // body, NOT near-black (Agent3's 0.60 albedo read as almost
+        // black at the silhouette edges). The sharp dark separation
+        // lives only in the seam + cuff below, not in the whole body.
+        return SIMD3<Float>(x: 0.78, y: 0.81, z: 0.86)
     }
 
     /// Linear-light shader calculation from section 7 of the guide. The text
@@ -413,7 +415,7 @@ enum PencilReflectionTransform {
         // High ambient floor: the white plastic reads bright from the
         // front at every orientation; the key term adds the light-to-
         // shadow ramp toward the edges instead of graying the whole body.
-        let light = 0.54 + 0.52 * key + 0.10 * fill
+        let light = 0.66 + 0.48 * key + 0.08 * fill
         // The supplied model's flat side is local -x. A separate, narrow
         // flat-face term keeps that plane visibly shaded instead of letting
         // the ambient term flatten the whole silhouette to white.
@@ -438,8 +440,8 @@ enum PencilReflectionTransform {
             // Shaft side of the seam (z > -74.48): cuff distance grows
             // from the seam into the shaft.
             let cuffDistance = modelPosition.z + 74.48
-            let cuff = 1 - smoothstep(0.0, 9.0, cuffDistance)
-            color *= 1 - 0.35 * cuff
+            let cuff = 1 - smoothstep(0.0, 7.0, cuffDistance)
+            color *= 1 - 0.55 * cuff
         }
         // Match the Metal shader's near-neutral scale (kept only so both
         // renderers share one constant; it must not gray the whole pencil).
@@ -515,11 +517,11 @@ struct PencilReflectionSmoothingState {
 
         locationX = exponential(
             locationX, toward: Float(pose.location.x), dt: dt, tau: locationTau,
-            snapThreshold: 0.7
+            snapThreshold: isTouching ? 0.7 : 0.35
         )
         locationY = exponential(
             locationY, toward: Float(pose.location.y), dt: dt, tau: locationTau,
-            snapThreshold: 0.7
+            snapThreshold: isTouching ? 0.7 : 0.35
         )
         height = exponential(
             height, toward: Float(pose.hoverDistance) * 20, dt: dt, tau: heightTau,
