@@ -168,6 +168,11 @@ final class FloatingWindowManager: ObservableObject {
     private var dismissalWorkItem: DispatchWorkItem?
     private var dismissalGeneration = 0
     private var pendingPresentation: PendingPresentation?
+    /// The touch (window point + time) that started the current
+    /// dismissal, so the button action of that very same touch cannot
+    /// reopen the window when it is released after the dismissal
+    /// already finished (press-and-hold on the anchor button).
+    private var dismissalStartedForTouch: (identifier: String, point: CGPoint, date: Date)?
 
     private init() {}
 
@@ -178,8 +183,20 @@ final class FloatingWindowManager: ObservableObject {
     func present(
         _ configuration: FloatingWindowConfiguration,
         anchorFrame: CGRect,
-        in window: UIWindow
+        in window: UIWindow,
+        initiatingTouchPoint: CGPoint? = nil
     ) {
+        if let point = initiatingTouchPoint,
+           let dismissal = dismissalStartedForTouch,
+           dismissal.identifier == configuration.identifier,
+           Date().timeIntervalSince(dismissal.date) < 1.0,
+           hypot(point.x - dismissal.point.x, point.y - dismissal.point.y) < 40 {
+            // Same physical touch that started this dismissal: stay
+            // closed instead of reopening from its button action.
+            dismissalStartedForTouch = nil
+            pendingPresentation = nil
+            return
+        }
         if let current = self.configuration {
             if current.identifier == configuration.identifier,
                self.window === window {
@@ -214,6 +231,7 @@ final class FloatingWindowManager: ObservableObject {
     ) {
         cancelDismissal()
         pendingPresentation = nil
+        dismissalStartedForTouch = nil
         if self.window !== window {
             visibleFrame = .zero
         }
@@ -241,6 +259,7 @@ final class FloatingWindowManager: ObservableObject {
         dismissalWorkItem?.cancel()
         dismissalWorkItem = nil
         pendingPresentation = nil
+        dismissalStartedForTouch = nil
         configuration = nil
         anchorFrame = .zero
         visibleFrame = .zero
@@ -338,13 +357,16 @@ final class FloatingWindowManager: ObservableObject {
     /// anchor exemption (see handleTouch).
     func dismissUnlessTouchBeganInside(at point: CGPoint, in window: UIWindow) {
         guard configuration != nil, !isDismissing, self.window === window else { return }
+        let windowPoint = point
         let point = localPoint(point)
         if bubbleOrTailContains(point) { return }
+        dismissalStartedForTouch = (configuration!.identifier, windowPoint, Date())
         dismiss()
     }
 
     func handleTouch(at point: CGPoint, in window: UIWindow) -> Bool {
         guard configuration != nil, !isDismissing, self.window === window else { return false }
+        let windowPoint = point
         let point = localPoint(point)
         if bubbleOrTailContains(point) { return true }
 
@@ -354,6 +376,7 @@ final class FloatingWindowManager: ObservableObject {
         // anchor button still works: this dismissal starts at touch-down
         // and the subsequent button action calls present() with the same
         // identifier, which stays closed while dismissing.
+        dismissalStartedForTouch = (configuration!.identifier, windowPoint, Date())
         dismiss()
         return false
     }

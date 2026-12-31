@@ -1855,36 +1855,18 @@ struct ToolbarView: View {
     @ViewBuilder
     private func eraserSubtoolsSection(isActive: Bool) -> some View {
         let verticalDock = toolbarDockSide == .leading || toolbarDockSide == .trailing
-        let orderedTools = ToolbarReadingOrder.items(
-            EraserSubtool.allCases,
-            columns: 3,
-            vertical: verticalDock
-        )
-        // Structurally identical to the pen subtools section (which renders
-        // reliably on device): same LazyVGrid, same reading order, same
-        // padding/frame. The horizontal title sits above the grid.
-        let grid = LazyVGrid(
-            columns: Array(
-                repeating: GridItem(.fixed(ToolbarLayout.buttonSize), spacing: ToolbarLayout.gridSpacing),
-                count: 3
-            ),
-            spacing: ToolbarLayout.gridSpacing
-        ) {
-            ForEach(orderedTools.indices, id: \.self) { index in
-                if let tool = orderedTools[index] {
-                    eraserSubtoolButton(tool, isActive: isActive)
-                } else {
-                    Color.clear
-                        .frame(width: ToolbarLayout.buttonSize, height: ToolbarLayout.buttonSize)
-                        .allowsHitTesting(false)
-                }
+        // Deliberately the simplest possible construction: an eager row of
+        // the three subtools in a fixed frame (no lazy grid, no reading-
+        // order remapping) — the proven button row without the detail
+        // page. After the side-dock quarter-turn this single local row
+        // reads as a screen column, topmost first.
+        let buttons = HStack(spacing: ToolbarLayout.gridSpacing) {
+            ForEach(EraserSubtool.allCases, id: \.self) { tool in
+                eraserSubtoolButton(tool, isActive: isActive)
             }
         }
         if verticalDock {
-            // Side dock: normal subtools without a type title. After the
-            // quarter-turn the single local row reads as a column, exactly
-            // like the pen subtools.
-            grid
+            buttons
                 .padding(.horizontal, ToolbarLayout.mainSectionPadding)
                 .padding(.vertical, 6)
                 .frame(
@@ -1901,7 +1883,7 @@ struct ToolbarView: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .foregroundStyle(ToolbarColors.icon(for: colorScheme))
                     .animation(.easeInOut(duration: 0.18), value: selectedEraserSubtool)
-                grid
+                buttons
             }
             .padding(.horizontal, ToolbarLayout.mainSectionPadding)
             .padding(.vertical, 4)
@@ -2082,6 +2064,7 @@ struct ToolbarView: View {
 }
 
 struct ToolbarAssetImage: View {
+    @Environment(\.colorScheme) private var colorScheme
     let name: String
 
     var body: some View {
@@ -2091,9 +2074,12 @@ struct ToolbarAssetImage: View {
                 .resizable()
                 .frame(width: ToolbarLayout.iconSize, height: ToolbarLayout.iconSize)
         } else {
-            Image("platzhalter")
-                .renderingMode(.original)
-                .resizable()
+            // Visible fallback instead of the near-invisible light
+            // platzhalter square, so a missing asset can never silently
+            // render as an empty button again.
+            Text("?")
+                .font(AppTypography.font(size: ToolbarLayout.iconSize * 0.7, weight: .bold))
+                .foregroundStyle(ToolbarColors.icon(for: colorScheme))
                 .frame(width: ToolbarLayout.iconSize, height: ToolbarLayout.iconSize)
         }
     }
@@ -2843,7 +2829,8 @@ struct ToolbarButton<Content: View>: View {
                             dockSide: toolbarDockSide
                         ),
                         anchorFrame: anchorFrame,
-                        in: window
+                        in: window,
+                        initiatingTouchPoint: interactionTarget.beginPointInWindow
                     )
                 }
             } label: {

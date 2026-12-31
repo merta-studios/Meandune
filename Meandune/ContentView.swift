@@ -376,7 +376,7 @@ struct ContentView: View {
             // its left buttons right so they never hide underneath.
             let showsSystemWindowControls = size.width < UIScreen.main.bounds.width - 0.5
                 || size.height < UIScreen.main.bounds.height - 0.5
-            let contentTop = insets.top + AppTopBarLayout.dockingLineOffset
+            let contentTop = min(insets.top, 24) + AppTopBarLayout.dockingLineOffset
             // The floating host uses the full window. The top inset preserves
             // the existing content-area docking geometry while allowing the
             // toolbar and Pencil overlay to travel over other app layers.

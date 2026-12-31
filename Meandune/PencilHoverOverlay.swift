@@ -318,7 +318,7 @@ final class PencilHoverOverlayState: ObservableObject {
 
 // A single recognizer is attached to the app window. It observes hover events
 // without cancelling touches and only accepts Apple Pencil input.
-final class PencilHoverController: NSObject {
+final class PencilHoverController: NSObject, UIGestureRecognizerDelegate {
     let state: PencilHoverOverlayState
     private let recognizer: UIHoverGestureRecognizer
     private let rootRecognizer: UIHoverGestureRecognizer
@@ -333,6 +333,7 @@ final class PencilHoverController: NSObject {
         super.init()
         for hoverRecognizer in [recognizer, rootRecognizer] {
             hoverRecognizer.addTarget(self, action: #selector(handleHover(_:)))
+            hoverRecognizer.delegate = self
             hoverRecognizer.allowedTouchTypes = [UITouch.TouchType.pencil.rawValue as NSNumber]
             hoverRecognizer.cancelsTouchesInView = false
             hoverRecognizer.delaysTouchesEnded = false
@@ -364,6 +365,16 @@ final class PencilHoverController: NSObject {
         attachedRootView = nil
         activeHoverRecognizers.removeAll()
         state.reset()
+    }
+
+    // SwiftUI's continuous hover on the toolbar buttons must not starve
+    // the window/root recognizers: the reflection has to keep tracking
+    // while the Pencil hovers over buttons too.
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
     }
 
     @objc private func handleHover(_ sender: UIHoverGestureRecognizer) {
