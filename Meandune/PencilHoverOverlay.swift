@@ -35,6 +35,10 @@ final class PencilHoverOverlayState: ObservableObject {
     private var estimatedPoses: [ObjectIdentifier: [NSNumber: PencilHoverPoseData]] = [:]
     private var hoverRecognizerActive = false
     private var suppressHoverUntilExit = false
+    /// Pencil hover touches delivered as window-level hover events
+    /// (regionEntered/regionMoved/regionExited). This source does not
+    /// depend on hit-testing, so the reflection appears anywhere.
+    private var activeHoverTouches: Set<ObjectIdentifier> = []
     /// Last altitude/azimuth/roll seen from the UIKit hover recognizers.
     /// The location-only SwiftUI hover source reuses them so the
     /// reflection keeps tracking (with the correct tilt) even where the
@@ -202,6 +206,7 @@ final class PencilHoverOverlayState: ObservableObject {
         isTouching = false
         hoverRecognizerActive = false
         suppressHoverUntilExit = false
+        activeHoverTouches.removeAll()
         contactTouches.removeAll()
         contactOrder.removeAll()
         estimatedPoses.removeAll()
@@ -244,6 +249,36 @@ final class PencilHoverOverlayState: ObservableObject {
             hoverDistance: hoverDistance,
             roll: roll
         )
+    }
+
+    /// Window-level Pencil hover events (delivered via sendEvent with type
+    /// .hover, independent of hit-testing). regionEntered/regionMoved carry
+    /// the same touch properties (location, altitude, azimuth, roll) as
+    /// contact touches; only the hover distance is reused from the last
+    /// recognizer pose because UITouch has no zOffset.
+    func updateHoverTouch(_ touch: UITouch, in view: UIView) {
+        guard touch.type == .pencil else { return }
+        let key = ObjectIdentifier(touch)
+        switch touch.phase {
+        case .regionEntered, .regionMoved:
+            activeHoverTouches.insert(key)
+            hoverRecognizerActive = true
+            if isTouching {
+                suppressHoverUntilExit = true
+            }
+            let hoverDistance = lastHoverAngles?.hoverDistance ?? 0
+            let pose = makePose(for: touch, in: view, hoverDistance: hoverDistance)
+            showHover(pose, millimetersPerPoint: Self.millimetersPerPoint(for: view))
+        case .regionExited:
+            activeHoverTouches.remove(key)
+            if activeHoverTouches.isEmpty, !isTouching {
+                hoverRecognizerActive = false
+                suppressHoverUntilExit = false
+                hideHover()
+            }
+        default:
+            break
+        }
     }
 
     /// UIKit delivers pencil touches through the window rather than through

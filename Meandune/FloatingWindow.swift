@@ -179,6 +179,13 @@ final class FloatingWindowManager: ObservableObject {
     /// separate container/anchor conversions can never make the hit
     /// bubble drift away from the visible one.
     private var bubbleFrameInWindow: CGRect?
+    /// Touches (by identity) that began outside the bubble: they already
+    /// dismissed at touch-down; tracking only cleans up on release.
+    private var touchesBeganOutsideBubble: Set<ObjectIdentifier> = []
+    /// Touches that began on the mini window's own close (X) button.
+    /// Dismissal is deferred until that touch ends, so the button's press
+    /// animation plays to completion instead of vanishing at touch-down.
+    private var touchesBeganOnCloseButton: Set<ObjectIdentifier> = []
 
     private init() {}
 
@@ -271,6 +278,8 @@ final class FloatingWindowManager: ObservableObject {
         pendingPresentation = nil
         dismissalStartedForTouch = nil
         bubbleFrameInWindow = nil
+        touchesBeganOutsideBubble.removeAll()
+        touchesBeganOnCloseButton.removeAll()
         configuration = nil
         anchorFrame = .zero
         visibleFrame = .zero
@@ -306,6 +315,8 @@ final class FloatingWindowManager: ObservableObject {
     private func finishDismissal() {
         dismissalWorkItem = nil
         bubbleFrameInWindow = nil
+        touchesBeganOutsideBubble.removeAll()
+        touchesBeganOnCloseButton.removeAll()
         configuration = nil
         anchorFrame = .zero
         visibleFrame = .zero
@@ -347,12 +358,53 @@ final class FloatingWindowManager: ObservableObject {
         )
     }
 
+    /// The bubble rect expected in window coordinates, computed with the
+    /// exact same geometry function the host uses to render it. This is
+    /// the deterministic fallback: the UIKit probe rect is only trusted
+    /// when it agrees with this expectation, so a probe that ever reports
+    /// a window-sized or shifted rect can no longer swallow outside
+    /// touches (or misclassify the close button as outside).
+    private func expectedBubbleFrameInWindow() -> CGRect? {
+        guard configuration != nil, visibleFrame.width > 0, visibleFrame.height > 0 else {
+            return nil
+        }
+        let local = currentFrame()
+        guard local.width > 0, local.height > 0 else { return nil }
+        return local.offsetBy(dx: containerFrame.minX, dy: containerFrame.minY)
+    }
+
+    private func bubbleFrameForHitTesting() -> CGRect? {
+        if let expected = expectedBubbleFrameInWindow() {
+            if let probe = bubbleFrameInWindow,
+               abs(probe.minX - expected.minX) <= 2,
+               abs(probe.minY - expected.minY) <= 2,
+               abs(probe.width - expected.width) <= 2,
+               abs(probe.height - expected.height) <= 2 {
+                return probe
+            }
+            return expected
+        }
+        return bubbleFrameInWindow
+    }
+
+    /// The LiquidGlassCloseButton sits in the bubble's top-trailing corner:
+    /// 36pt button with 10pt top / 12pt trailing padding (see FloatingWindow).
+    private func closeButtonFrame(for bubble: CGRect) -> CGRect {
+        CGRect(
+            x: bubble.maxX - 12 - 36,
+            y: bubble.minY + 10,
+            width: 36,
+            height: 36
+        )
+    }
+
+    func isInCloseButton(_ point: CGPoint) -> Bool {
+        guard let frame = bubbleFrameForHitTesting() else { return false }
+        return closeButtonFrame(for: frame).insetBy(dx: -4, dy: -4).contains(point)
+    }
+
     private func bubbleOrTailContains(_ point: CGPoint) -> Bool {
-        // The point and the anchor are in window coordinates and the
-        // frame is the exact rect the host rendered — no conversions.
-        // Until the host has reported a frame, every point counts as
-        // outside, so a touch can never be swallowed by a stale rect.
-        guard let frame = bubbleFrameInWindow else { return false }
+        guard let frame = bubbleFrameForHitTesting() else { return false }
         let direction = FloatingWindowGeometry.tailDirection(
             for: frame,
             anchor: anchorFrame
@@ -365,32 +417,54 @@ final class FloatingWindowManager: ObservableObject {
         )
     }
 
-    @discardableResult
-    /// Dismisses unless the touch started inside the window itself; used
-    /// for the touch-end re-check so that releasing a press anywhere
-    /// outside reliably closes the window. There is deliberately no
-    /// anchor exemption (see handleTouch).
-    func dismissUnlessTouchBeganInside(at point: CGPoint, in window: UIWindow) {
+    /// Touch-aware dismissal entry (called from the app-level and window
+    /// sendEvent taps for every touch that begins):
+    /// - begins on the close button: remember the touch, dismiss on its end.
+    /// - begins anywhere else outside the bubble: dismiss immediately.
+    /// - begins inside the bubble: nothing.
+    func touchBegan(_ touch: UITouch, at point: CGPoint, in window: UIWindow) {
         guard configuration != nil else { return }
+        let identifier = ObjectIdentifier(touch)
+        if isInCloseButton(point) {
+            touchesBeganOnCloseButton.insert(identifier)
+            return
+        }
         if bubbleOrTailContains(point) { return }
+        touchesBeganOutsideBubble.insert(identifier)
         dismissalStartedForTouch = (configuration!.identifier, point, Date())
         dismiss()
     }
 
+    func touchEnded(_ touch: UITouch, at point: CGPoint, in window: UIWindow) {
+        let identifier = ObjectIdentifier(touch)
+        touchesBeganOutsideBubble.remove(identifier)
+        if touchesBeganOnCloseButton.remove(identifier) != nil {
+            // Input on the X button has ended: only now does the mini
+            // window close (the button's own release action then no-ops).
+            dismiss()
+        }
+    }
+
+    func touchCancelled(_ touch: UITouch) {
+        let identifier = ObjectIdentifier(touch)
+        touchesBeganOutsideBubble.remove(identifier)
+        touchesBeganOnCloseButton.remove(identifier)
+    }
+
+    @discardableResult
+    /// Point-only variant (window hitTest / dismiss gesture recognizer):
+    /// same rules as touchBegan, minus the close-button touch tracking.
     func handleTouch(at point: CGPoint, in window: UIWindow) -> Bool {
         guard configuration != nil else { return false }
+        if isInCloseButton(point) { return true }
         if bubbleOrTailContains(point) { return true }
-
-        // No anchor exemption and no window-identity/isDismissing guards:
-        // EVERY touch beginning outside the rendered bubble closes the
-        // window, without exception. Toggle-close of the anchor button
-        // still works: this dismissal starts at touch-down and the
-        // subsequent button action calls present() with the same
-        // identifier, which stays closed while dismissing (and the
-        // same-touch record below blocks a late release from reopening).
         dismissalStartedForTouch = (configuration!.identifier, point, Date())
         dismiss()
         return false
+    }
+
+    func dismissUnlessTouchBeganInside(at point: CGPoint, in window: UIWindow) {
+        _ = handleTouch(at: point, in: window)
     }
 
     func contains(_ point: CGPoint, in window: UIWindow) -> Bool {

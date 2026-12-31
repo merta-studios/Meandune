@@ -282,14 +282,14 @@ enum ToolbarDockGeometry {
         return CGPoint(x: center.x + offset.width, y: center.y + offset.height)
     }
 
-    /// Recompute a toolbar center without moving the gripper along the bar's
-    /// long axis. Only the cross axis is clamped: growing a bar at an edge must
-    /// not recenter it and make the six dots slide sideways.
     /// Leading-edge anchor for width-only changes. In local coordinates
     /// the gripper end is the leading edge; after the side-dock
-    /// quarter-turn it is the screen's top edge. The cross axis stays
-    /// settled-clamped while the long axis is deliberately unclamped:
-    /// existing controls must not move, overflow is clipped instead.
+    /// quarter-turn it is the screen's top edge. Existing controls keep
+    /// their screen positions via the anchor; the only exception is the
+    /// settled travel range: if anchoring would push the bar past its
+    /// limits, the center is clamped by exactly the overflow amount —
+    /// the minimal smooth correction that keeps the bar between the
+    /// limits (the same range dragging settles into).
     static func centerPreservingLeadingEdge(
         center: CGPoint,
         visibleSize: CGSize,
@@ -303,6 +303,12 @@ enum ToolbarDockGeometry {
         switch dock {
         case .top, .bottom:
             newCenter.x = center.x - visibleSize.width / 2 + newVisibleSize.width / 2
+            let xRange = horizontalRange(
+                for: newBounds,
+                in: container,
+                safeAreaInsets: safeAreaInsets
+            )
+            newCenter.x = clamp(newCenter.x, in: xRange)
             let range = verticalRange(
                 for: newBounds,
                 in: container,
@@ -312,6 +318,13 @@ enum ToolbarDockGeometry {
             newCenter.y = clamp(center.y, in: range)
         case .leading, .trailing:
             newCenter.y = center.y - visibleSize.width / 2 + newVisibleSize.width / 2
+            let yRange = verticalRange(
+                for: newBounds,
+                in: container,
+                safeAreaInsets: safeAreaInsets,
+                additionalTopClearance: requiresTopBarClearance(dock) ? AppTopBarLayout.height : 0
+            )
+            newCenter.y = clamp(newCenter.y, in: yRange)
             let range = horizontalRange(
                 for: newBounds,
                 in: container,
