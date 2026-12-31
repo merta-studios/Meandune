@@ -618,6 +618,9 @@ final class PencilReflectionView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        if PencilHoverOverlayState.shared.debugBounds != bounds.size {
+            PencilHoverOverlayState.shared.debugBounds = bounds.size
+        }
         requestRender()
     }
 
@@ -625,7 +628,9 @@ final class PencilReflectionView: UIView {
         // Always accept the proposed size: SwiftUI must be able to give
         // this view the full window, because every pose, projection and
         // raster rect is computed in window coordinates.
-        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else {
+        guard size.width.isFinite, size.height.isFinite,
+              size.width > 0, size.height > 0,
+              size.width <= 4000, size.height <= 4000 else {
             return super.sizeThatFits(size)
         }
         return size
@@ -857,6 +862,7 @@ final class PencilReflectionView: UIView {
         let rasterScale = max(screen.scale, 1)
         let meshes = PencilReflectionModel.backToFrontMeshes
         rasterInFlight = true
+        PencilHoverOverlayState.shared.debugRenderInFlight = true
         rasterQueue.async { [weak self] in
             guard let self else { return }
             let rendered = self.rasterizer.render(
@@ -869,6 +875,7 @@ final class PencilReflectionView: UIView {
             )
             DispatchQueue.main.async {
                 self.rasterInFlight = false
+                PencilHoverOverlayState.shared.debugRenderInFlight = false
                 if self.renderAgainAfterFlight {
                     self.renderAgainAfterFlight = false
                     self.renderNow()
@@ -882,6 +889,8 @@ final class PencilReflectionView: UIView {
                 }
                 self.drawingView.frame = rendered.rect
                 self.drawingView.layer.contentsScale = rendered.scale
+                PencilHoverOverlayState.shared.debugRenderedRect = rendered.rect
+                PencilHoverOverlayState.shared.debugRenderCount += 1
                 self.drawingView.layer.contents = rendered.image
                 self.lastRenderedPose = pose
                 self.lastRenderedBoundsSize = viewSize

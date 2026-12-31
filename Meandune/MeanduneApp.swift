@@ -183,6 +183,12 @@ final class MultiTouchWindow: UIWindow {
         if let touches = event?.allTouches {
             remember(touches)
         }
+        // Independent second net for mini-window dismissal (besides the
+        // sendEvent began loop): hit testing sees every touch's window
+        // point before dispatch, whatever path the event took.
+        if event?.type == .touches {
+            FloatingWindowManager.shared.handleTouch(at: point, in: self)
+        }
         return super.hitTest(point, with: event)
     }
 

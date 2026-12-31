@@ -178,7 +178,12 @@ final class FloatingWindowManager: ObservableObject {
     /// actually drawn). Touch hit-testing uses exactly this rect, so
     /// separate container/anchor conversions can never make the hit
     /// bubble drift away from the visible one.
-    private var bubbleFrameInWindow: CGRect?
+    @Published var bubbleFrameInWindow: CGRect?
+    /// Diagnostics (.26): last began-touch routing, shown by the debug
+    /// HUD. Removed once the values confirm the fix.
+    @Published private(set) var lastTouchDebugPoint: CGPoint = .zero
+    @Published private(set) var lastTouchInsideBubble = false
+    @Published private(set) var lastTouchDebugCount = 0
 
     private init() {}
 
@@ -379,7 +384,13 @@ final class FloatingWindowManager: ObservableObject {
 
     func handleTouch(at point: CGPoint, in window: UIWindow) -> Bool {
         guard configuration != nil else { return false }
-        if bubbleOrTailContains(point) { return true }
+        lastTouchDebugPoint = point
+        lastTouchDebugCount += 1
+        if bubbleOrTailContains(point) {
+            lastTouchInsideBubble = true
+            return true
+        }
+        lastTouchInsideBubble = false
 
         // No anchor exemption and no window-identity/isDismissing guards:
         // EVERY touch beginning outside the rendered bubble closes the

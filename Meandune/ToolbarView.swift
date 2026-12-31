@@ -629,6 +629,24 @@ enum ToolbarReadingOrder {
     }
 }
 
+/// Temporary diagnostics (.26): live bar geometry for the debug HUD so
+/// width-anchor failures can be seen as numbers on device instead of
+/// guessed. Removed once the values confirm the fix.
+final class ToolbarDebugState: ObservableObject {
+    static let shared = ToolbarDebugState()
+    @Published var selectedMainToolRaw = ""
+    @Published var naturalWidth: CGFloat = 0
+    @Published var visibleWidth: CGFloat = 0
+    @Published var centerX: CGFloat = 0
+    @Published var centerY: CGFloat = 0
+    @Published var leadingEdge: CGFloat = 0
+    @Published var memoryNaturalWidth: CGFloat = -1
+    @Published var dockRaw = ""
+    @Published var lastLeadingDelta: CGFloat = 0
+    @Published var widthChangeCount = 0
+    private init() {}
+}
+
 struct ToolbarView: View {
     @Environment(\.colorScheme) private var colorScheme
 
@@ -799,7 +817,8 @@ struct ToolbarView: View {
             // width around the old center, which read as a shift.)
             let widthAdjustedCenter: CGPoint? =
                 if !isDragging, let memory = positionMemory,
-                   memory.containerSize == containerSize,
+                   abs(memory.containerSize.width - containerSize.width) < 1
+                       && abs(memory.containerSize.height - containerSize.height) < 1,
                    memory.dock == dock,
                    abs(memory.naturalWidth - naturalWidth) > 0.5 {
                     memory.centerPreservingLeadingEdge(for: naturalWidth)
@@ -860,11 +879,54 @@ struct ToolbarView: View {
                 // travel ratio as well as the visible viewport. Do not interfere
                 // with the in-flight drag's own immediate repositioning.
                 guard !isDragging else { return }
+                // Diagnostics (.26): leading edge before this width change,
+                // latched against the value after repositioning so the HUD
+                // shows whether contents truly stayed put (delta == 0).
+                let leadingBefore: CGFloat? = positionMemory.map { memory in
+                    switch memory.dock {
+                    case .top, .bottom:
+                        return memory.center.x - memory.visibleSize.width / 2
+                    case .leading, .trailing:
+                        return memory.center.y - memory.visibleSize.width / 2
+                    }
+                }
                 resizeContainer(to: currentContainerSize == .zero ? containerSize : currentContainerSize)
+                publishToolbarDebug(leadingBefore: leadingBefore)
+            }
+            .onChange(of: toolbarCenter) { _ in
+                publishToolbarDebug()
             }
             .onChange(of: geometry.frame(in: .global)) { newFrame in
                 containerOrigin = newFrame.origin
             }
+        }
+    }
+
+    /// Diagnostics (.26): publish live bar geometry for the debug HUD.
+    private func publishToolbarDebug(leadingBefore: CGFloat? = nil) {
+        let debug = ToolbarDebugState.shared
+        debug.selectedMainToolRaw = selectedMainTool.rawValue
+        debug.naturalWidth = naturalWidth
+        debug.dockRaw = toolbarDockSide.rawValue
+        debug.centerX = toolbarCenter.x
+        debug.centerY = toolbarCenter.y
+        debug.memoryNaturalWidth = positionMemory?.naturalWidth ?? -1
+        let visible = ToolbarDockGeometry.visibleSize(
+            for: currentContainerSize,
+            dock: toolbarDockSide,
+            safeAreaInsets: systemInsets,
+            naturalWidth: naturalWidth
+        )
+        debug.visibleWidth = visible.width
+        let leading: CGFloat
+        switch toolbarDockSide {
+        case .top, .bottom: leading = toolbarCenter.x - visible.width / 2
+        case .leading, .trailing: leading = toolbarCenter.y - visible.width / 2
+        }
+        debug.leadingEdge = leading
+        if let leadingBefore {
+            debug.lastLeadingDelta = leading - leadingBefore
+            debug.widthChangeCount += 1
         }
     }
 
@@ -1887,6 +1949,7 @@ struct ToolbarView: View {
                 .padding(.horizontal, ToolbarLayout.mainSectionPadding)
                 .padding(.vertical, 6)
                 .frame(width: ToolbarLayout.eraserSubtoolSectionWidth, height: ToolbarLayout.sectionHeight)
+                .border(Color.red)
         } else {
             VStack(spacing: 2) {
                 // One title belongs to the selection, not to every possible
@@ -1902,6 +1965,7 @@ struct ToolbarView: View {
             .padding(.horizontal, ToolbarLayout.mainSectionPadding)
             .padding(.vertical, 4)
             .frame(width: ToolbarLayout.eraserSubtoolSectionWidth, height: ToolbarLayout.sectionHeight)
+            .border(Color.red)
         }
     }
 
