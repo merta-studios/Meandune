@@ -158,12 +158,12 @@ final class CanvasInteractionView: UIView, UIGestureRecognizerDelegate {
         guard bounds.contains(point), let window else { return nil }
         // Nets first (identical points for every touch, independent of
         // which view ends up receiving it below):
-        if event?.type == .touches, let touches = event.allTouches {
+        if event?.type == .touches, let touches = event?.allTouches {
             for touch in touches where touch.phase == .began {
                 FloatingWindowManager.shared.touchBegan(touch, at: point, in: window)
             }
         }
-        if event?.type == .hover, let touches = event.allTouches {
+        if event?.type == .hover, let touches = event?.allTouches {
             for touch in touches where touch.type == .pencil {
                 PencilHoverOverlayState.shared.updateHoverTouch(touch, in: window)
             }
