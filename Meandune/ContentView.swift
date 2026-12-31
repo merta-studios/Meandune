@@ -143,7 +143,9 @@ struct AppTopBar: View {
             // the corner radius) too low in every orientation.
             .frame(
                 maxWidth: .infinity,
-                height: min(systemInsets.top, 24) + AppTopBarLayout.dockingLineOffset
+                minHeight: min(systemInsets.top, 24) + AppTopBarLayout.dockingLineOffset,
+                idealHeight: min(systemInsets.top, 24) + AppTopBarLayout.dockingLineOffset,
+                maxHeight: min(systemInsets.top, 24) + AppTopBarLayout.dockingLineOffset
             )
             .padding(.leading, 12 + systemControlsLeadingInset)
             .padding(.trailing, 12)
