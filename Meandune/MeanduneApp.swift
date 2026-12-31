@@ -344,17 +344,24 @@ final class MultiTouchWindow: UIWindow {
             }
         }
         let hit = super.hitTest(point, with: event)
-        // Empty canvas: SwiftUI found no hittable view. That is either
-        // nil, the window itself, OR the SwiftUI hosting view itself
-        // (Agent3 only handled nil/window — when the hosting view
-        // returned ITSELF, the catcher below it starved and neither its
-        // hover recognizer nor its touches ever fired off-bar: the
-        // "only on the bar" dead zone below the top bar). A real SwiftUI
-        // control is always a platform SUBVIEW of the hosting view,
-        // never the hosting view itself, so returning the catcher for
-        // hosting-self hits cannot steal any control's touches.
-        if (hit == nil || hit === self || hit === rootViewController?.view),
-           bounds.contains(point) {
+        // Empty canvas ONLY: SwiftUI found no hittable view at all, so
+        // the result is nil (or the window itself). Returning the
+        // catcher then gives empty canvas a real hit view for touches
+        // and Pencil hover events.
+        //
+        // WARNING / .36 regression (Agent4, fixed in .37): do NOT add
+        // `hit === rootViewController?.view` here. SwiftUI Buttons and
+        // gestures are dispatched through the hosting view ITSELF —
+        // for a working SwiftUI control the hit result IS the hosting
+        // view. My .36 "also return the catcher when the hosting view
+        // itself hits" assumption (controls are always platform
+        // subviews) was wrong: it stole every SwiftUI button/drag
+        // touch onto the inert catcher, and on device NO button
+        // reacted anymore. The hosting view must keep its hits; the
+        // dismissal net above already fired point-based before this
+        // return, and hover over hosting hits is covered by the
+        // window/root hover recognizers plus the hitTest hover feed.
+        if (hit == nil || hit === self), bounds.contains(point) {
             return canvasCatcher
         }
         return hit
