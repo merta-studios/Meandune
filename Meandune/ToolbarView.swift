@@ -2753,8 +2753,9 @@ struct ToolbarInteractionProbe: UIViewRepresentable {
 /// circles' fill: alternating squares at low opacity over the bar, so the
 /// field reads as designed transparency instead of empty glass.
 /// Eraser size circle: identical fixed-size transparency raster for
-/// every diameter, app-blue raster fill when selected, and a hover
-/// animation (spring growth, accent glow, raster shimmer slide).
+/// every diameter, faint blue raster fill when selected. The circle's
+/// SIZE never animates (hover/click included) — hover plays only with
+/// grays: border and raster squares deepen, plus a soft shadow.
 private struct EraserSizeCircleButton: View {
     let size: EraserSize
     let isSelected: Bool
@@ -2768,27 +2769,23 @@ private struct EraserSizeCircleButton: View {
         let accent = ToolbarColors.accentForeground(for: colorScheme)
         let borderColor: Color = isSelected
             ? accent
-            : ToolbarColors.icon(for: colorScheme).opacity(isHovered ? 0.85 : 0.55)
-        let scale: CGFloat = isHovered
-            ? (isSelected ? 1.16 : 1.12)
-            : (isSelected ? 1.05 : 1)
+            : ToolbarColors.icon(for: colorScheme).opacity(isHovered ? 0.9 : 0.55)
         Button(action: onSelect) {
             ZStack {
                 EraserSizeCheckerboard(
                     diameter: size.diameter,
                     isSelected: isSelected,
-                    phase: isHovered ? 3 : 0
+                    isHovered: isHovered
                 )
                 Circle()
                     .strokeBorder(
                         borderColor,
-                        lineWidth: isSelected ? 2.5 : (isHovered ? 2.25 : 1.75)
+                        lineWidth: isSelected ? 2.5 : (isHovered ? 2.1 : 1.75)
                     )
             }
             .frame(width: size.diameter, height: size.diameter)
             .contentShape(Circle())
-            .scaleEffect(scale)
-            .shadow(color: accent.opacity(isHovered ? 0.45 : 0), radius: isHovered ? 8 : 0)
+            .shadow(color: accent.opacity(isHovered ? 0.3 : 0), radius: isHovered ? 7 : 0)
         }
         .buttonStyle(EraserSizeButtonStyle())
         .disabled(!isActive)
@@ -2806,8 +2803,7 @@ private struct EraserSizeCircleButton: View {
 private struct EraserSizeCheckerboard: View {
     let diameter: CGFloat
     var isSelected: Bool = false
-    /// Raster slide offset for the hover shimmer (0 or half a cell).
-    var phase: CGFloat = 0
+    var isHovered: Bool = false
     @Environment(\.colorScheme) private var colorScheme
 
     /// Fixed cell size for ALL diameters — the transparency pattern
@@ -2817,24 +2813,33 @@ private struct EraserSizeCheckerboard: View {
     var body: some View {
         Canvas { context, size in
             let accent = ToolbarColors.accentForeground(for: colorScheme)
-            // Selected: the raster itself turns app-blue (blue squares
-            // over a soft blue wash). Unselected: neutral gray squares.
-            let squareColor: Color = isSelected
-                ? accent.opacity(colorScheme == .dark ? 0.5 : 0.55)
-                : (colorScheme == .dark
-                    ? Color.white.opacity(0.14)
-                    : Color.gray.opacity(0.18))
+            // Selected: the raster itself is faintly blue (weak wash +
+            // soft blue squares — deliberately subtle). Unselected:
+            // neutral gray squares that deepen on hover (gray play,
+            // no size animation anywhere).
+            let squareColor: Color
+            if isSelected {
+                squareColor = accent.opacity(
+                    colorScheme == .dark
+                        ? (isHovered ? 0.34 : 0.24)
+                        : (isHovered ? 0.36 : 0.26)
+                )
+            } else if colorScheme == .dark {
+                squareColor = Color.white.opacity(isHovered ? 0.24 : 0.14)
+            } else {
+                squareColor = Color.gray.opacity(isHovered ? 0.32 : 0.18)
+            }
             if isSelected {
                 context.fill(
                     Path(ellipseIn: CGRect(x: 0, y: 0, width: size.width, height: size.height)),
-                    with: .color(accent.opacity(0.14))
+                    with: .color(accent.opacity(0.07))
                 )
             }
             var row = 0
-            var y: CGFloat = -cell + phase
+            var y: CGFloat = -cell
             while y < size.height {
                 var column = 0
-                var x: CGFloat = -cell + phase
+                var x: CGFloat = -cell
                 while x < size.width {
                     if (row + column) % 2 == 0 {
                         context.fill(
@@ -2855,12 +2860,13 @@ private struct EraserSizeCheckerboard: View {
     }
 }
 
-/// Press feedback for the eraser size circles: a quick spring dip.
+/// Press feedback for the eraser size circles: the size never changes;
+/// a press only dips the opacity briefly.
 private struct EraserSizeButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.92 : 1)
-            .animation(.spring(response: 0.3, dampingFraction: 0.7), value: configuration.isPressed)
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
     }
 }
 
