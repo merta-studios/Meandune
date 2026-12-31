@@ -574,6 +574,14 @@ final class PencilReflectionView: UIView {
     private let drawingView = UIView()
     private var lastRenderedPose: PencilHoverPoseData?
     private var pendingRender = false
+    /// Rasterization runs on this serial background queue: per-vertex
+    /// lighting and per-pixel barycentric tests took tens of milliseconds
+    /// on the main thread and made the whole app lag behind the Pencil.
+    /// Latest pose wins; stale results are discarded on arrival.
+    private let rasterQueue = DispatchQueue(label: "meandune.pencil-rasterizer", qos: .userInitiated)
+    private var renderToken = 0
+    private var rasterInFlight = false
+    private var renderAgainAfterFlight = false
     private var lastRenderedBoundsSize: CGSize = .zero
     private var previousTimestamp: CFTimeInterval = 0
     private var contactTransitionPending = false
@@ -613,6 +621,16 @@ final class PencilReflectionView: UIView {
         requestRender()
     }
 
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        // Always accept the proposed size: SwiftUI must be able to give
+        // this view the full window, because every pose, projection and
+        // raster rect is computed in window coordinates.
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else {
+            return super.sizeThatFits(size)
+        }
+        return size
+    }
+
     deinit {
         displayLink?.invalidate()
     }
@@ -630,6 +648,7 @@ final class PencilReflectionView: UIView {
     }
 
     func invalidate() {
+        renderToken += 1
         stopDisplayLink()
         smoothing = nil
         displayedPose = nil
@@ -762,12 +781,12 @@ final class PencilReflectionView: UIView {
                 .truncatingRemainder(dividingBy: 2 * .pi) - .pi)
             let rollDelta = ((targetPose.roll - displayedPose.roll + .pi)
                 .truncatingRemainder(dividingBy: 2 * .pi) - .pi)
-            let converged = abs(displayedPose.location.x - targetPose.location.x) < 0.05
-                && abs(displayedPose.location.y - targetPose.location.y) < 0.05
-                && abs(displayedPose.altitude - targetPose.altitude) < 0.001
-                && abs(azimuthDelta) < 0.002
-                && abs(displayedPose.hoverDistance - targetPose.hoverDistance) < 0.001
-                && abs(rollDelta) < 0.002
+            let converged = abs(displayedPose.location.x - targetPose.location.x) < 0.4
+                && abs(displayedPose.location.y - targetPose.location.y) < 0.4
+                && abs(displayedPose.altitude - targetPose.altitude) < 0.008
+                && abs(azimuthDelta) < 0.02
+                && abs(displayedPose.hoverDistance - targetPose.hoverDistance) < 0.01
+                && abs(rollDelta) < 0.02
             if converged {
                 renderNow()
                 stopDisplayLink()
@@ -805,59 +824,83 @@ final class PencilReflectionView: UIView {
            let lastRenderedPose, posesClose(lastRenderedPose, displayedPose) {
             return
         }
+        // The expensive raster (per-vertex lighting + per-pixel tests)
+        // runs on the background queue so the UI thread never stalls
+        // behind it. Only one job is ever in flight; poses requested
+        // during a flight collapse into one follow-up render, and stale
+        // results are discarded by token.
+        if rasterInFlight {
+            renderAgainAfterFlight = true
+            renderToken += 1
+            return
+        }
+        renderToken += 1
+        let token = renderToken
+        let pose = displayedPose
+        let viewSize = bounds.size
         let screen = window?.screen ?? UIScreen.main
         let sample = PencilReflectionTransform.sample(
-            for: displayedPose,
-            viewSize: bounds.size,
+            for: pose,
+            viewSize: viewSize,
             nativeScale: screen.nativeScale,
             pixelSize: screen.nativeBounds.size
         )
         let world = PencilReflectionTransform.worldFromModel(for: sample)
         let projection = PencilReflectionTransform.projection(
             for: sample,
-            viewSize: bounds.size,
+            viewSize: viewSize,
             millimetersPerPoint: PencilReflectionTransform.millimetersPerPoint(
                 nativeScale: screen.nativeScale,
                 pixelSize: screen.nativeBounds.size
             )
         )
-        // Native raster resolution inside the (small) bounding box: the
-        // pixel-count cap in the rasterizer still bounds worst-case
-        // work, and renders are skipped while the smoothed pose barely
-        // moves. The layer's contentsScale matches the raster scale, so
-        // the image is presented at exactly the bounding-box size — it
-        // can neither stretch nor be squeezed by layout changes.
         let rasterScale = max(screen.scale, 1)
-        guard let rendered = rasterizer.render(
-            meshes: PencilReflectionModel.backToFrontMeshes,
-            worldFromModel: world,
-            projection: projection,
-            sample: sample,
-            viewSize: bounds.size,
-            pixelScale: rasterScale
-        ) else {
-            drawingView.layer.contents = nil
-            lastRenderedPose = nil
-            return
+        let meshes = PencilReflectionModel.backToFrontMeshes
+        rasterInFlight = true
+        rasterQueue.async { [weak self] in
+            guard let self else { return }
+            let rendered = self.rasterizer.render(
+                meshes: meshes,
+                worldFromModel: world,
+                projection: projection,
+                sample: sample,
+                viewSize: viewSize,
+                pixelScale: rasterScale
+            )
+            DispatchQueue.main.async {
+                self.rasterInFlight = false
+                if self.renderAgainAfterFlight {
+                    self.renderAgainAfterFlight = false
+                    self.renderNow()
+                    return
+                }
+                guard token == self.renderToken else { return }
+                guard let rendered else {
+                    self.drawingView.layer.contents = nil
+                    self.lastRenderedPose = nil
+                    return
+                }
+                self.drawingView.frame = rendered.rect
+                self.drawingView.layer.contentsScale = rendered.scale
+                self.drawingView.layer.contents = rendered.image
+                self.lastRenderedPose = pose
+                self.lastRenderedBoundsSize = viewSize
+            }
         }
-        drawingView.frame = rendered.rect
-        drawingView.layer.contentsScale = rasterScale
-        drawingView.layer.contents = rendered.image
-        lastRenderedPose = displayedPose
-        lastRenderedBoundsSize = bounds.size
     }
+
 
     private func posesClose(_ a: PencilHoverPoseData, _ b: PencilHoverPoseData) -> Bool {
         let azimuthDelta = ((b.azimuth - a.azimuth + .pi)
             .truncatingRemainder(dividingBy: 2 * .pi) - .pi)
         let rollDelta = ((b.roll - a.roll + .pi)
             .truncatingRemainder(dividingBy: 2 * .pi) - .pi)
-        return abs(a.location.x - b.location.x) < 0.05
-            && abs(a.location.y - b.location.y) < 0.05
-            && abs(a.altitude - b.altitude) < 0.001
-            && abs(azimuthDelta) < 0.002
-            && abs(a.hoverDistance - b.hoverDistance) < 0.001
-            && abs(rollDelta) < 0.002
+        return abs(a.location.x - b.location.x) < 0.4
+            && abs(a.location.y - b.location.y) < 0.4
+            && abs(a.altitude - b.altitude) < 0.008
+            && abs(azimuthDelta) < 0.02
+            && abs(a.hoverDistance - b.hoverDistance) < 0.01
+            && abs(rollDelta) < 0.02
     }
 
 

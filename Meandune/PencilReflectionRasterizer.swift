@@ -24,7 +24,7 @@ final class PencilReflectionRasterizer {
 
     // A full-screen 2x buffer can otherwise consume hundreds of megabytes on
     // a large iPad. The image is scaled back to the UIView's point size.
-    private static let maximumPixelCount = 600_000
+    private static let maximumPixelCount = 900_000
     private static let maximumDimension = 4_096
 
     private var pixelWidth = 0
@@ -55,7 +55,7 @@ final class PencilReflectionRasterizer {
         sample: PencilReflectionSample,
         viewSize: CGSize,
         pixelScale: CGFloat
-    ) -> (image: CGImage, rect: CGRect)? {
+    ) -> (image: CGImage, rect: CGRect, scale: CGFloat)? {
         guard viewSize.width.isFinite, viewSize.height.isFinite,
               viewSize.width > 0, viewSize.height > 0 else { return nil }
 
@@ -217,7 +217,11 @@ final class PencilReflectionRasterizer {
                 y: CGFloat(boxMin.y),
                 width: CGFloat(boxWidth),
                 height: CGFloat(boxHeight)
-            )
+            ),
+            // The scale actually used after the pixel cap: the layer's
+            // contentsScale must match the image's pixel density exactly,
+            // otherwise the reflection is resampled (blurry/stretched).
+            CGFloat(scale)
         )
     }
 

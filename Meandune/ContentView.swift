@@ -136,7 +136,13 @@ struct AppTopBar: View {
                     TopBarButton(label: "Mehr", assetName: "mehr")
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Buttons are centered in the 56pt zone below the status-bar
+            // allowance — in every window size. Centering them in the
+            // full bar height pushed them too low whenever the allowance
+            // changed (small window below the system bar).
+            .frame(maxWidth: .infinity)
+            .frame(height: AppTopBarLayout.height)
+            .padding(.top, min(systemInsets.top, 24))
             .padding(.leading, 12 + systemControlsLeadingInset)
             .padding(.trailing, 12)
         }
@@ -337,6 +343,18 @@ struct ContentArea: View {
                     .zIndex(4000)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Location-only Pencil hover source spanning the whole
+            // window (angles still come from the UIKit hover recognizers
+            // whenever they fire). Guarantees the reflection tracks the
+            // Pencil everywhere, not only over the toolbar.
+            .toolbarContinuousHover { phase in
+                switch phase {
+                case .active(let location):
+                    PencilHoverOverlayState.shared.showHoverLocation(location)
+                case .ended:
+                    PencilHoverOverlayState.shared.swiftUILocationEnded()
+                }
+            }
             // The host is full-window now. Clipping is left to the root window,
             // so floating controls can pass above a sidebar or the top bar.
             .background(

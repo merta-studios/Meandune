@@ -173,6 +173,12 @@ final class FloatingWindowManager: ObservableObject {
     /// reopen the window when it is released after the dismissal
     /// already finished (press-and-hold on the anchor button).
     private var dismissalStartedForTouch: (identifier: String, point: CGPoint, date: Date)?
+    /// The bubble's rendered frame in WINDOW coordinates, reported by
+    /// FloatingWindowHost (the only place that knows where the bubble is
+    /// actually drawn). Touch hit-testing uses exactly this rect, so
+    /// separate container/anchor conversions can never make the hit
+    /// bubble drift away from the visible one.
+    private var bubbleFrameInWindow: CGRect?
 
     private init() {}
 
@@ -198,8 +204,7 @@ final class FloatingWindowManager: ObservableObject {
             return
         }
         if let current = self.configuration {
-            if current.identifier == configuration.identifier,
-               self.window === window {
+            if current.identifier == configuration.identifier {
                 if isDismissing {
                     // Already closing (e.g. an outside touch dismissed it
                     // at touch-down, then this same tap's action toggles):
@@ -246,6 +251,11 @@ final class FloatingWindowManager: ObservableObject {
         visibleFrame = frame
     }
 
+    func updateBubbleFrameInWindow(_ frame: CGRect) {
+        guard frame.width > 0, frame.height > 0 else { return }
+        bubbleFrameInWindow = frame
+    }
+
     // Outside touches and explicit toggles use the reverse animation. Scene
     // disconnect is different: its window is already being torn down, so it
     // uses dismissImmediately() instead of leaving a timed animation behind.
@@ -260,6 +270,7 @@ final class FloatingWindowManager: ObservableObject {
         dismissalWorkItem = nil
         pendingPresentation = nil
         dismissalStartedForTouch = nil
+        bubbleFrameInWindow = nil
         configuration = nil
         anchorFrame = .zero
         visibleFrame = .zero
@@ -294,6 +305,7 @@ final class FloatingWindowManager: ObservableObject {
 
     private func finishDismissal() {
         dismissalWorkItem = nil
+        bubbleFrameInWindow = nil
         configuration = nil
         anchorFrame = .zero
         visibleFrame = .zero
@@ -336,16 +348,19 @@ final class FloatingWindowManager: ObservableObject {
     }
 
     private func bubbleOrTailContains(_ point: CGPoint) -> Bool {
-        let frame = currentFrame()
-        let anchor = localAnchor()
+        // The point and the anchor are in window coordinates and the
+        // frame is the exact rect the host rendered — no conversions.
+        // Until the host has reported a frame, every point counts as
+        // outside, so a touch can never be swallowed by a stale rect.
+        guard let frame = bubbleFrameInWindow else { return false }
         let direction = FloatingWindowGeometry.tailDirection(
             for: frame,
-            anchor: anchor
+            anchor: anchorFrame
         )
         return frame.contains(point) || FloatingWindowTailGeometry.contains(
             point,
             for: frame,
-            anchor: anchor,
+            anchor: anchorFrame,
             direction: direction
         )
     }
@@ -356,34 +371,31 @@ final class FloatingWindowManager: ObservableObject {
     /// outside reliably closes the window. There is deliberately no
     /// anchor exemption (see handleTouch).
     func dismissUnlessTouchBeganInside(at point: CGPoint, in window: UIWindow) {
-        guard configuration != nil, !isDismissing, self.window === window else { return }
-        let windowPoint = point
-        let point = localPoint(point)
+        guard configuration != nil else { return }
         if bubbleOrTailContains(point) { return }
-        dismissalStartedForTouch = (configuration!.identifier, windowPoint, Date())
+        dismissalStartedForTouch = (configuration!.identifier, point, Date())
         dismiss()
     }
 
     func handleTouch(at point: CGPoint, in window: UIWindow) -> Bool {
-        guard configuration != nil, !isDismissing, self.window === window else { return false }
-        let windowPoint = point
-        let point = localPoint(point)
+        guard configuration != nil else { return false }
         if bubbleOrTailContains(point) { return true }
 
-        // No anchor exemption: anchor frames measured through the rotated
-        // side-dock hierarchy proved unreliable, and exempting them made
-        // whole screen areas count as "inside". Toggle-close of the own
-        // anchor button still works: this dismissal starts at touch-down
-        // and the subsequent button action calls present() with the same
-        // identifier, which stays closed while dismissing.
-        dismissalStartedForTouch = (configuration!.identifier, windowPoint, Date())
+        // No anchor exemption and no window-identity/isDismissing guards:
+        // EVERY touch beginning outside the rendered bubble closes the
+        // window, without exception. Toggle-close of the anchor button
+        // still works: this dismissal starts at touch-down and the
+        // subsequent button action calls present() with the same
+        // identifier, which stays closed while dismissing (and the
+        // same-touch record below blocks a late release from reopening).
+        dismissalStartedForTouch = (configuration!.identifier, point, Date())
         dismiss()
         return false
     }
 
     func contains(_ point: CGPoint, in window: UIWindow) -> Bool {
-        guard configuration != nil, !isDismissing, self.window === window else { return false }
-        return bubbleOrTailContains(localPoint(point))
+        guard configuration != nil else { return false }
+        return bubbleOrTailContains(point)
     }
 }
 
@@ -513,6 +525,12 @@ struct FloatingWindowHost: View {
                     anchor: anchor,
                     container: proxy.size
                 )
+                // The exact rendered bubble rect in window coordinates:
+                // the single source of truth for outside-touch dismissal.
+                let windowFrame = frame.offsetBy(
+                    dx: visibleFrame.minX,
+                    dy: visibleFrame.minY
+                )
                 FloatingWindow(
                     configuration: configuration,
                     frame: frame,
@@ -522,6 +540,12 @@ struct FloatingWindowHost: View {
                 .position(x: frame.midX, y: frame.midY)
                 .id(configuration.id)
                 .zIndex(3000)
+                .onAppear {
+                    manager.updateBubbleFrameInWindow(windowFrame)
+                }
+                .onChange(of: windowFrame) { newFrame in
+                    manager.updateBubbleFrameInWindow(newFrame)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
