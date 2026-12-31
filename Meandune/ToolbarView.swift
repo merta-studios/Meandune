@@ -2164,6 +2164,14 @@ final class ToolbarInteractionTarget: ObservableObject {
     /// When false, begin() stays silent and the owner plays the single
     /// acknowledgement itself (gripper: at drag start, not on touch-down).
     let playsFeedbackOnBegin: Bool
+    let minimumPressHold: TimeInterval
+    /// Press visual with a guaranteed minimum visible duration. Driven by
+    /// the target itself (not SwiftUI onChange, which coalesces a
+    /// true->false flip inside one render cycle away) so even the fastest
+    /// finger tap still shows the grow/shrink click animation.
+    @Published private(set) var pressVisualActive = false
+    private var pressVisualGeneration = 0
+    private var pressBeganAt: CFTimeInterval = 0
     /// Window-space point of the latest begin(), used to make mini-window
     /// anchor frames robust even if a probe frame is stale under rotation.
     private(set) var beginPointInWindow: CGPoint?
@@ -2196,6 +2204,7 @@ final class ToolbarInteractionTarget: ObservableObject {
         releaseFeedbackEnabled: Bool = true,
         feedbackOnlyOnFirstTouch: Bool = false,
         playsFeedbackOnBegin: Bool = true,
+        minimumPressHold: TimeInterval = 0,
         onBegan: (() -> Void)? = nil,
         onEnded: (() -> Void)? = nil
     ) {
@@ -2210,6 +2219,7 @@ final class ToolbarInteractionTarget: ObservableObject {
         self.releaseFeedbackEnabled = releaseFeedbackEnabled
         self.feedbackOnlyOnFirstTouch = feedbackOnlyOnFirstTouch
         self.playsFeedbackOnBegin = playsFeedbackOnBegin
+        self.minimumPressHold = minimumPressHold
         self.onBegan = onBegan
         self.onEnded = onEnded
     }
@@ -2283,6 +2293,9 @@ final class ToolbarInteractionTarget: ObservableObject {
         let wasTouching = activeTouchCount > 0
         activeTouchCount += 1
         isTouching = true
+        pressVisualGeneration += 1
+        pressVisualActive = true
+        pressBeganAt = CACurrentMediaTime()
         if let window = view.window {
             beginPointInWindow = view.convert(location, to: window)
         }
@@ -2313,6 +2326,7 @@ final class ToolbarInteractionTarget: ObservableObject {
             activeTouchKeys.removeAll()
             activeTouchCount = 0
             isTouching = false
+            releasePressVisual()
             if releaseFeedbackEnabled, let view, let location {
                 playFeedback(
                     view: view,
@@ -2344,6 +2358,7 @@ final class ToolbarInteractionTarget: ObservableObject {
         }
         if activeTouchCount == 0 {
             isTouching = false
+            releasePressVisual()
             lastInputType = nil
             onEnded?()
         } else {
@@ -2439,7 +2454,13 @@ final class ToolbarInteractionTarget: ObservableObject {
             }
             return
         }
-        if #available(iOS 17.5, *) {
+        // Location-based feedback silently does nothing when the point
+        // lands outside the feedback view (e.g. convert() through the
+        // rotated side-dock hierarchy). Fall back to the plain variants
+        // so finger/trackpad haptics always fire.
+        let pointInsideFeedbackView = feedbackView.bounds
+            .insetBy(dx: -24, dy: -24).contains(point)
+        if #available(iOS 17.5, *), pointInsideFeedbackView {
             switch hapticStyle {
             case .impact:
                 impactGenerator?.impactOccurred(intensity: intensity, at: point)
@@ -2461,6 +2482,21 @@ final class ToolbarInteractionTarget: ObservableObject {
     func dragStartFeedback(view: UIView, location: CGPoint) {
         guard isInteractionEnabled, isEnabled else { return }
         playFeedback(view: view, location: location, release: false)
+    }
+
+    private func releasePressVisual() {
+        guard pressVisualActive else { return }
+        let generation = pressVisualGeneration
+        let elapsed = CACurrentMediaTime() - pressBeganAt
+        let delay = max(0, minimumPressHold - elapsed)
+        guard delay > 0 else {
+            pressVisualActive = false
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.pressVisualGeneration == generation else { return }
+            self.pressVisualActive = false
+        }
     }
 
     func alignmentOccurred(view: UIView, location: CGPoint) {
@@ -2632,9 +2668,6 @@ struct ToolbarButton<Content: View>: View {
     @State private var suppressInteractionBackground = false
     @State private var hoverTracker = MagneticHoverTracker()
     @State private var hoverLocation: CGPoint?
-    @State private var pressVisualActive = false
-    @State private var pressVisualGeneration = 0
-    @State private var pressBeganAt: Date?
 
     init(
         content: Content,
@@ -2666,6 +2699,9 @@ struct ToolbarButton<Content: View>: View {
             // A held control keeps its generic press feedback while the touch
             // is dragged away. Selection actions still commit only on release.
             cancelsOnMove: false,
+            // Colors keep their immediate bounce; every other button
+            // guarantees a visible press animation even on fast taps.
+            minimumPressHold: (selectionStyle == .neutral && selectionNamespace == nil && size == ToolbarLayout.colorButtonSize) ? 0 : 0.18,
             onBegan: { onPressedChanged(true) },
             onEnded: { onPressedChanged(false) }
         )
@@ -2691,11 +2727,6 @@ struct ToolbarButton<Content: View>: View {
         self.onHoverChanged = onHoverChanged
         self.onPressedChanged = onPressedChanged
         self.action = action
-    }
-
-    private var isColorControlButton: Bool {
-        selectionStyle == .neutral && selectionNamespace == nil
-            && size == ToolbarLayout.colorButtonSize
     }
 
     private func triggerInteractionAnimation(scale: CGFloat = 1.08) {
@@ -2824,7 +2855,7 @@ struct ToolbarButton<Content: View>: View {
                     selectionHighlighted: isSelectionHighlighted,
                     interactionHighlighted: isInteractionHighlighted,
                     selected: isSelected,
-                    touching: pressVisualActive,
+                    touching: interactionTarget.pressVisualActive,
                     releaseFeedback: releaseFeedback,
                     suppressInteractionBackground: suppressInteractionBackground,
                     enabled: isEnabled,
@@ -2900,35 +2931,14 @@ struct ToolbarButton<Content: View>: View {
             suppressInteractionBackground = false
             if touching {
                 hideReleaseFeedback()
-                // A very fast finger tap ends before the press spring can
-                // visibly grow. Hold the press visual for a minimum time
-                // so the growth/shrink still reads as a click (colors are
-                // exempt and keep their own immediate bounce).
-                pressVisualGeneration += 1
-                pressVisualActive = true
-                pressBeganAt = Date()
             } else {
-                // Growth is driven by the style's pressed spring; on
-                // release the button returns smoothly and the gray press
-                // circle lingers briefly before fading out.
+                // Growth is driven by the style's pressed spring (held for
+                // a minimum duration inside the target, so even sub-frame
+                // finger taps show it); on release the button returns
+                // smoothly and the gray press circle fades out.
                 showReleaseFeedback()
                 withAnimation(.spring(response: 0.25, dampingFraction: 0.72)) {
                     selectionPulseScale = 1
-                }
-                if isColorControlButton {
-                    pressVisualActive = false
-                } else {
-                    let generation = pressVisualGeneration
-                    let elapsed = pressBeganAt.map { Date().timeIntervalSince($0) } ?? 1
-                    let minimumHold: TimeInterval = 0.18
-                    if elapsed < minimumHold {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + (minimumHold - elapsed)) {
-                            guard generation == pressVisualGeneration else { return }
-                            pressVisualActive = false
-                        }
-                    } else {
-                        pressVisualActive = false
-                    }
                 }
             }
         }
@@ -2946,8 +2956,6 @@ struct ToolbarButton<Content: View>: View {
             if !interactionTarget.isEnabled { interactionTarget.end() }
         }
         .onDisappear {
-            pressVisualGeneration += 1
-            pressVisualActive = false
             if hoverLocation != nil { onHoverChanged(false) }
             hoverTracker.end()
             hoverLocation = nil

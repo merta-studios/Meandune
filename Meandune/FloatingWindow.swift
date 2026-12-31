@@ -332,15 +332,14 @@ final class FloatingWindowManager: ObservableObject {
     }
 
     @discardableResult
-    /// Dismisses unless the touch started inside the window or on its own
-    /// toolbar anchor; used for the touch-end re-check so that releasing a
-    /// press anywhere outside reliably closes the window.
+    /// Dismisses unless the touch started inside the window itself; used
+    /// for the touch-end re-check so that releasing a press anywhere
+    /// outside reliably closes the window. There is deliberately no
+    /// anchor exemption (see handleTouch).
     func dismissUnlessTouchBeganInside(at point: CGPoint, in window: UIWindow) {
         guard configuration != nil, !isDismissing, self.window === window else { return }
         let point = localPoint(point)
         if bubbleOrTailContains(point) { return }
-        let anchor = localAnchor().insetBy(dx: -4, dy: -4)
-        if anchor.contains(point) { return }
         dismiss()
     }
 
@@ -349,12 +348,12 @@ final class FloatingWindowManager: ObservableObject {
         let point = localPoint(point)
         if bubbleOrTailContains(point) { return true }
 
-        // Do not dismiss on the began event when the user is about to toggle
-        // the window through its own toolbar button. The button action performs
-        // the actual toggle after this event has been routed.
-        let anchor = localAnchor().insetBy(dx: -4, dy: -4)
-        if anchor.contains(point) { return true }
-
+        // No anchor exemption: anchor frames measured through the rotated
+        // side-dock hierarchy proved unreliable, and exempting them made
+        // whole screen areas count as "inside". Toggle-close of the own
+        // anchor button still works: this dismissal starts at touch-down
+        // and the subsequent button action calls present() with the same
+        // identifier, which stays closed while dismissing.
         dismiss()
         return false
     }
