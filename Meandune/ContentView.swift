@@ -102,10 +102,21 @@ struct AppTopBar: View {
     /// Extra leading space reserved for the system traffic-light buttons
     /// in multitasking windows (zero in full screen).
     let systemControlsLeadingInset: CGFloat
+    /// True when the window does not span the full screen (floating /
+    /// below the system bar) — detected geometrically, NOT via insets:
+    /// the floating window still reports a top inset of 24, so the
+    /// allowance-based raise branch never fired in that mode (ten
+    /// versions of "unchanged"). Geometry cannot lie here.
+    let belowSystemBar: Bool
 
-    init(systemInsets: UIEdgeInsets = .zero, systemControlsLeadingInset: CGFloat = 0) {
+    init(
+        systemInsets: UIEdgeInsets = .zero,
+        systemControlsLeadingInset: CGFloat = 0,
+        belowSystemBar: Bool = false
+    ) {
         self.systemInsets = systemInsets
         self.systemControlsLeadingInset = systemControlsLeadingInset
+        self.belowSystemBar = belowSystemBar
     }
 
     var body: some View {
@@ -169,9 +180,14 @@ struct AppTopBar: View {
     }
 
     private var topBarTopPadding: CGFloat {
+        // Below the system bar (floating window, detected geometrically
+        // by the caller): row center 12pt from the window top — clearly
+        // higher than the allowance positioning, glyphs still inside.
+        if belowSystemBar { return -6 }
+        // On/under the system bar: the established allowance, untouched
+        // (perfect). The insets-only fallback keeps the old raise for
+        // any geometry the caller misclassifies.
         let allowance = min(systemInsets.top, 24)
-        // Below the system bar the row sits a tiny bit higher; on/under
-        // the system bar the established allowance stays untouched.
         return allowance > 0 ? allowance : -12
     }
 }
@@ -372,6 +388,18 @@ struct ContentArea: View {
                 // their own touches where they are hittable.
                 Rectangle()
                     .fill(Color.clear)
+                    .contentShape(Rectangle())
+                    // Touch net on the canvas rectangle itself: only
+                    // touches that miss every control land here, so it
+                    // can never fire for the tap that opens a window
+                    // (the .34 container-gesture instant-close bug).
+                    // The UIKit nets cover the same points redundantly.
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                FloatingWindowManager.shared.handleTouch(at: value.location)
+                            }
+                    )
                 ToolbarView(systemInsets: toolbarInsets)
                     .zIndex(2000)
                 FloatingWindowHost(contentState: state)
@@ -380,20 +408,16 @@ struct ContentArea: View {
                     .zIndex(4000)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // Container-level canvas nets (see the Rectangle note): the
-            // contentShape makes the whole container a hit region, the
-            // simultaneous drag reports every input beginning anywhere
-            // (button touches inside the bubble classify as inside and
-            // no-op), and container hover tracks the Pencil over the
-            // bare canvas. Coordinates are this container's local
-            // space, whose origin sits at the window origin.
-            .contentShape(Rectangle())
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        FloatingWindowManager.shared.handleTouch(at: value.location)
-                    }
-            )
+            // Container-level hover (see the Rectangle note): tracks
+            // the Pencil over the bare canvas. Coordinates are this
+            // container's local space, whose origin sits at the window
+            // origin. NOTE: no simultaneous DragGesture here — a
+            // container gesture also receives descendant touches and
+            // fired after the anchor button's action on touch-up,
+            // instantly closing the window it had just opened (the
+            // .34 open+close bug). Touch dismissal runs through the
+            // UIKit nets (window hitTest/sendEvent, app tap, catcher),
+            // which all fire at touch-down before any button action.
             .toolbarContinuousHover { phase in
                 switch phase {
                 case .active(let location):
@@ -462,7 +486,8 @@ struct ContentView: View {
                     .zIndex(0)
                 AppTopBar(
                     systemInsets: insets,
-                    systemControlsLeadingInset: showsSystemWindowControls ? 48 : 0
+                    systemControlsLeadingInset: showsSystemWindowControls ? 48 : 0,
+                    belowSystemBar: showsSystemWindowControls
                 )
                     .frame(
                         width: size.width,
