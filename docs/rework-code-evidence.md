@@ -353,3 +353,51 @@ Executed: version/repository checks, brace balance, compile-check
 in the existing IPA workflow. On-device verification still required
 per item; not claimed from the sandbox. MeanduneApplication wiring
 verified (UIApplicationPrincipalClass in Info.plist).
+
+## Agent4 pass (0.0.0.41) — top-bar mapping corrected, end-net, hover-state, bar tracking v2
+
+User report after .40: again ~90% unchanged + new bugs (top-bar rim
+too thin; toolbar floats too far above the top bar sometimes).
+
+### Top bar (ContentView.swift) — mode mapping corrected
+Evidence review: full screen at center 42pt was "PERFEKT" for many
+versions (pre-.39 history), and Agent3's own comment admits ten
+versions of mode confusion. Corrected mapping applied:
+- FULL SCREEN ("unter der Systemleiste: perfekt"): padding back to
+  inset-capped 24 (center 42pt); .39/.40 flat-40 experiment reverted.
+- FLOATING ("ueber der Systemleiste: viel zu hoch"): padding -8 ->
+  flat 10 (center 28pt, level with traffic lights). Shape height and
+  toolbar contentTop follow the same per-mode allowance, which also
+  removes the .40 "toolbar floats too far above the top bar" gap in
+  full screen. Top-bar border stroke 1.25 -> 2.0pt ("Rand zu duenn").
+
+### Dismissal: independent end-net (FloatingWindow.swift, MeanduneApp.swift)
+touchEnded now also closes point-based on any release outside the
+bubble (off the close button), independent of began recording —
+covers the empty-canvas case even if began routing misses the touch.
+App-level twin added. Toggle/switch semantics preserved via
+present()'s pendingPresentation/isDismissing branches (runs after
+sendEvent dispatch in the same event).
+
+### Hover state (PencilHoverOverlay.swift)
+- regionExited no longer hides instantly (delayed idle-hide): hover
+  touch identity across region events is not guaranteed; instant
+  hides between regionMoved samples read as flicker/bar-only hover.
+- regionEntered/Moved while not touching clears stale
+  suppressHoverUntilExit — a fresh feed pose can never be blocked by
+  suppression left over from an earlier contact.
+
+### Bar scroll tracking v2 (ToolbarView.swift)
+Named-coordinate-space tracking replaced by dual global-origin
+readers (content + viewport backgrounds write a reference box every
+render; offset = viewport - content, mapped through the dock
+rotation via inverseRotatedOffset). Invariant under whole-bar drags
+and rotations; no publishes during scrolling. Clamp triggers and
+fresh-proxy plumbing from .40 unchanged.
+
+### Verification
+Executed: version/repository checks, brace balance, cloud
+compile-check via the existing IPA workflow. On-device verification
+per item still required; not claimed from the sandbox. Top-bar
+mapping is called out explicitly in the report so any remaining
+terminology mismatch is one word to correct.

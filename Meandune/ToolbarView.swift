@@ -695,8 +695,14 @@ extension View {
 /// Non-published storage for the live scroll offset/proxy: writes during
 /// scrolling must not re-render the whole toolbar body every frame.
 private final class ScrollTrackingBox {
-    var offset: CGPoint = .zero
     var proxy: ScrollViewProxy?
+    /// Global-space origins of scroll content and viewport, refreshed
+    /// by two background GeometryReaders on every render. Live scroll
+    /// offset = viewportOrigin - contentOrigin (mapped through the
+    /// dock rotation at clamp time). Reference box: writes publish
+    /// nothing, so per-frame tracking never re-renders the body.
+    var contentOrigin: CGPoint?
+    var viewportOrigin: CGPoint?
 }
 
 struct ToolbarView: View {
@@ -947,13 +953,21 @@ struct ToolbarView: View {
             }
             .onChange(of: geometry.size) { newSize in
                 resizeContainer(to: newSize)
-                clampScrollOffset(visibleSize: visibleSize)
+                clampScrollOffset(
+                    visibleSize: visibleSize,
+                    containerSize: containerSize,
+                    dock: dock
+                )
             }
             .onChange(of: selectedMainTool) { _ in
                 // Narrower page selected while scrolled deep: glide
                 // back to the new page's end instead of resting in
                 // the pen-width padding.
-                clampScrollOffset(visibleSize: visibleSize)
+                clampScrollOffset(
+                    visibleSize: visibleSize,
+                    containerSize: containerSize,
+                    dock: dock
+                )
             }
             .onChange(of: systemInsets) { _ in
                 resizeContainer(to: currentContainerSize == .zero ? containerSize : currentContainerSize)
@@ -1084,6 +1098,8 @@ struct ToolbarView: View {
     /// rubber-band headroom, then the clamp glides back.
     private func clampScrollOffset(
         visibleSize: CGSize,
+        containerSize: CGSize,
+        dock: ToolbarDockSide,
         proxy providedProxy: ScrollViewProxy? = nil
     ) {
         guard #available(iOS 17.0, *) else { return }
@@ -1099,7 +1115,19 @@ struct ToolbarView: View {
             (canScrollShort ? ToolbarLayout.edgeMargin : 0)
                 + ToolbarLayout.naturalHeight - visibleSize.height
         )
-        let currentOffset = scrollTracking.offset
+        guard let contentOrigin = scrollTracking.contentOrigin,
+              let viewportOrigin = scrollTracking.viewportOrigin else { return }
+        let globalDelta = CGSize(
+            width: viewportOrigin.x - contentOrigin.x,
+            height: viewportOrigin.y - contentOrigin.y
+        )
+        let local = ToolbarDockGeometry.inverseRotatedOffset(
+            globalDelta, dock: dock, in: containerSize
+        )
+        let currentOffset = CGPoint(
+            x: max(local.width, 0),
+            y: max(local.height, 0)
+        )
         let clamped = CGPoint(
             x: min(max(currentOffset.x, 0), maxX),
             y: min(max(currentOffset.y, 0), maxY)
@@ -1192,32 +1220,37 @@ struct ToolbarView: View {
                     )
                 )
                 .padding(.vertical, verticalScrollPadding)
-                // Live offset tracking for the clamp (named space =
-                // unstretched scroll-content origin; the background
-                // geometry reader rides the content).
+                // Live offset tracking for the clamp: this background
+                // reader rides the scroll content; its global origin
+                // minus the viewport's (reader below) is the offset.
                 .background(
                     GeometryReader { geo in
+                        let _ = { scrollTracking.contentOrigin = geo.frame(in: .global).origin }()
                         Color.clear
-                            .onChange(of: geo.frame(in: .named("meanduneScroll"))) { frame in
-                                let newOffset = CGPoint(x: -frame.minX, y: -frame.minY)
-                                if newOffset != scrollTracking.offset {
-                                    scrollTracking.offset = newOffset
-                                }
-                            }
                     }
                 )
             }
             .frame(width: visibleSize.width, height: visibleSize.height)
             .scrollDisabled(isDragging || isGripperPressed || !canScroll)
-            .coordinateSpace(name: "meanduneScroll")
             .meanduneOnScrollIdle {
                 // Fresh builder proxy (not the stored copy): the one
                 // guaranteed-live handle at scroll-idle time.
-                clampScrollOffset(visibleSize: visibleSize, proxy: proxy)
+                clampScrollOffset(
+                    visibleSize: visibleSize,
+                    containerSize: containerSize,
+                    dock: dock,
+                    proxy: proxy
+                )
             }
             .onAppear { scrollTracking.proxy = proxy }
             }
         }
+        .background(
+            GeometryReader { geo in
+                let _ = { scrollTracking.viewportOrigin = geo.frame(in: .global).origin }()
+                Color.clear
+            }
+        )
         .frame(width: visibleSize.width, height: visibleSize.height)
         .shadow(
             color: colorScheme == .dark

@@ -27,6 +27,16 @@ final class MeanduneApplication: UIApplication {
                     )
                 }
             }
+            // End-net twin (0.0.0.41): releases outside the bubble also
+            // close at app level — point-based inside touchEnded.
+            for touch in touches where touch.phase == .ended {
+                let window = touch.window ?? keyWindow()
+                if let window {
+                    FloatingWindowManager.shared.touchEnded(
+                        touch, at: touch.location(in: window), in: window
+                    )
+                }
+            }
         }
         if event.type == .hover, let window = keyWindow() {
             // allTouches is the documented hover-touch carrier; the

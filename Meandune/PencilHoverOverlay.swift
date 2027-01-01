@@ -269,6 +269,11 @@ final class PencilHoverOverlayState: ObservableObject {
             hoverSessionActive = true
             if isTouching {
                 suppressHoverUntilExit = true
+            } else {
+                // Stale-suppression clear (0.0.0.41): a feed pose while
+                // NOT touching must never be blocked by suppression
+                // left over from an earlier contact/session.
+                suppressHoverUntilExit = false
             }
             let hoverDistance = lastHoverAngles?.hoverDistance ?? 0
             let pose = makePose(for: touch, in: view, hoverDistance: hoverDistance)
@@ -278,7 +283,11 @@ final class PencilHoverOverlayState: ObservableObject {
             if activeHoverTouches.isEmpty, !isTouching {
                 hoverSessionActive = false
                 suppressHoverUntilExit = false
-                hideHover()
+                // Delayed hide (0.0.0.41): hover touch identity is not
+                // guaranteed stable across region events; an instant
+                // hide on a churned exit killed live poses between
+                // regionMoved samples (flicker / "only on bar").
+                scheduleHideIfIdle()
             }
         default:
             break
