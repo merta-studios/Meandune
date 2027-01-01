@@ -82,7 +82,10 @@ fragment float4 pencilFragmentShader(
     float3 fillDirection = normalize(float3(0.55, 0.10, -0.83));
     float key = pow(saturate((dot(normal, keyDirection) + 0.30) / 1.30), 1.25);
     float fill = saturate(dot(normal, fillDirection));
-    float light = 0.62 + 0.55 * key + 0.14 * fill;
+    // Balanced (0.0.0.40): bright front, but a soft visible falloff at
+    // the silhouette edges — 0.62 floor flattened them to nothing,
+    // 0.22 (pre-.39) made the whole shaft grey-dark.
+    float light = 0.45 + 0.72 * key + 0.12 * fill;
     // The model's flat side is local -x. This term is intentionally separate
     // from the key light so the flat plane remains visibly shaded.
     float3 modelNormal = safeNormalize(input.modelNormal, float3(0.0, 0.0, 1.0));

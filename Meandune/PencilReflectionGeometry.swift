@@ -415,7 +415,7 @@ enum PencilReflectionTransform {
         // High ambient floor: the white plastic reads bright from the
         // front at every orientation; the key term adds the light-to-
         // shadow ramp toward the edges instead of graying the whole body.
-        let light = 0.74 + 0.50 * key + 0.10 * fill
+        let light = 0.66 + 0.58 * key + 0.10 * fill
         // The supplied model's flat side is local -x. A separate, narrow
         // flat-face term keeps that plane visibly shaded instead of letting
         // the ambient term flatten the whole silhouette to white.
