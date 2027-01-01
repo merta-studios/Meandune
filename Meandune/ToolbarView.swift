@@ -1252,22 +1252,26 @@ struct ToolbarView: View {
                         // iOS 18+, so below that over-scroll into the
                         // fixed-width padding never glided back (0.0.0.42).
                         // The token collapses continuous scrolling to one
-                        // check 0.35s after the last offset change.
-                        let origin = geo.frame(in: .global).origin
-                        if scrollTracking.contentOrigin != origin {
-                            scrollTracking.contentOrigin = origin
-                            scrollTracking.clampToken += 1
-                            let token = scrollTracking.clampToken
-                            let box = scrollTracking
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak box] in
-                                guard let box, box.clampToken == token else { return }
-                                clampScrollOffset(
-                                    visibleSize: visibleSize,
-                                    containerSize: containerSize,
-                                    dock: dock
-                                )
+                        // check 0.35s after the last offset change. All
+                        // side effects stay inside let _ = { ... }() —
+                        // bare statements are not valid ViewBuilder content.
+                        let _ = {
+                            let origin = geo.frame(in: .global).origin
+                            if scrollTracking.contentOrigin != origin {
+                                scrollTracking.contentOrigin = origin
+                                scrollTracking.clampToken += 1
+                                let token = scrollTracking.clampToken
+                                let box = scrollTracking
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak box] in
+                                    guard let box, box.clampToken == token else { return }
+                                    clampScrollOffset(
+                                        visibleSize: visibleSize,
+                                        containerSize: containerSize,
+                                        dock: dock
+                                    )
+                                }
                             }
-                        }
+                        }()
                         Color.clear
                     }
                 )
