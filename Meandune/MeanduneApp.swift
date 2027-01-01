@@ -245,7 +245,8 @@ final class CanvasInteractionView: UIView, UIGestureRecognizerDelegate {
         // they demonstrably did not (free canvas), without touching
         // the swallow/classification logic below. X-button deferral
         // and inside-bubble no-op stay inside touchBegan.
-        if event?.type == .touches, let touchEventTouches = event?.allTouches {
+        if event?.type == .touches,
+           let touchEventTouches = event?.allTouches ?? event?.touches(for: window) {
             for touch in touchEventTouches where touch.phase == .began {
                 // `point` is this hitTest's guaranteed window-space
                 // location for the event (this view fills the window);
@@ -560,7 +561,8 @@ final class MultiTouchWindow: UIWindow {
         // subview routing for every touch point. Same idempotent
         // touchBegan as the sendEvent nets — delivery redundancy at a
         // second guaranteed point, mirroring the hover feed above.
-        if event?.type == .touches, let hitTouches = event?.allTouches {
+        if event?.type == .touches,
+           let hitTouches = event?.allTouches ?? event?.touches(for: self) {
             for touch in hitTouches where touch.phase == .began {
                 // The hitTest `point` argument IS the guaranteed
                 // window-space location of this touch (0.0.0.45).

@@ -44,6 +44,9 @@ final class MirrorSurface: MTKView, MTKViewDelegate {
     override init(frame: CGRect, device: MTLDevice?) {
         super.init(frame: frame, device: device ?? MTLCreateSystemDefaultDevice())
         colorPixelFormat = .bgra8Unorm_srgb
+        // Depth attachment for the renderer's depth pipeline (0.0.0.47);
+        // harmless when the painter fallback pipeline is in use.
+        depthStencilPixelFormat = .depth32Float
         sampleCount = 4
         // Gezeichnet wird nur, wenn `clock` es sagt.
         isPaused = true

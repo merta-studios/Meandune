@@ -206,6 +206,19 @@ enum ToolbarColorOption: String, CaseIterable {
 final class ToolbarColorPaletteStore: ObservableObject {
     @Published var order: [ToolbarColorOption] = ToolbarColorOption.allCases
     @Published var colors: [ToolbarColorOption: UIColor] = ToolbarColorOption.initialSlotColors
+    /// Own colors collected in the picker (0.0.0.47 preparation):
+    /// in-memory only for now — NOT persisted, per owner. Capacity
+    /// is the 3-row x 5-column custom grid; deleting/reordering
+    /// arrives later by owner spec, deliberately not built yet.
+    @Published private(set) var customColors: [UIColor] = []
+    static let customColorsCapacity = 15
+
+    var canAddCustomColor: Bool { customColors.count < Self.customColorsCapacity }
+
+    func addCustomColor(_ color: UIColor) {
+        guard canAddCustomColor else { return }
+        customColors.append(color)
+    }
 
     func color(for option: ToolbarColorOption) -> UIColor {
         colors[option] ?? option.initialUIColor
@@ -799,6 +812,10 @@ struct ToolbarView: View {
     @State private var draggingColorRaw: String?
     /// Live drag translation of the lifted color dot (0.0.0.46).
     @State private var colorDragTranslation: CGSize = .zero
+    /// Home-Screen jiggle phase while rearranging (0.0.0.47): the
+    /// stationary dots wiggle like iOS edit mode, the dragged one
+    /// stays steady under the finger.
+    @State private var jigglePhase = false
 
     @State private var mainHovered: MainTool?
     @State private var mainPressed: MainTool?
@@ -1050,6 +1067,18 @@ struct ToolbarView: View {
             }
             .onChange(of: systemInsets) { _ in
                 resizeContainer(to: currentContainerSize == .zero ? containerSize : currentContainerSize)
+                // A resize that makes the content FIT must also return
+                // the scroll offset to 0 — otherwise a leftover offset
+                // from the small-window phase shifts the grown bar
+                // left/up off-center (0.0.0.47, owner: enlarge from
+                // tiny → bar too far up; shrink→tool→grow → too far
+                // left). clampScrollOffset's maxima collapse to 0
+                // when everything fits, which recenters exactly.
+                clampScrollOffset(
+                    visibleSize: visibleSize,
+                    containerSize: containerSize,
+                    dock: dock
+                )
             }
             .onChange(of: naturalWidth) { _ in
                 // Page and orientation-dependent widths must update the saved
@@ -2468,6 +2497,11 @@ struct ToolbarView: View {
                         y: draggingColorRaw == option.rawValue ? colorDragTranslation.height : 0
                     )
                     .scaleEffect(draggingColorRaw == option.rawValue ? 1.12 : 1)
+                    .rotationEffect(.degrees(
+                        draggingColorRaw != nil && draggingColorRaw != option.rawValue
+                            ? (jigglePhase ? 1.3 : -1.3)
+                            : 0
+                    ))
                     .zIndex(draggingColorRaw == option.rawValue ? 1 : 0)
                     .simultaneousGesture(colorReorderGesture(for: option))
             }
@@ -2490,6 +2524,9 @@ struct ToolbarView: View {
                 case .first(true):
                     draggingColorRaw = option.rawValue
                     colorDragTranslation = .zero
+                    withAnimation(.easeInOut(duration: 0.09).repeatForever(autoreverses: true)) {
+                        jigglePhase = true
+                    }
                 case .second(true, let drag):
                     if let drag {
                         colorDragTranslation = drag.translation
@@ -2502,6 +2539,7 @@ struct ToolbarView: View {
             .onEnded { _ in
                 draggingColorRaw = nil
                 colorDragTranslation = .zero
+                withAnimation(nil) { jigglePhase = false }
             }
     }
 
@@ -3883,7 +3921,7 @@ struct ColorButton: View {
             contentScale: bounceScale,
             selectionStyle: .neutral,
             floatingWindowTitle: "Farbe",
-            floatingWindowSize: CGSize(width: 360, height: 440),
+            floatingWindowSize: CGSize(width: 360, height: 480), // +40pt: custom-colors section below grid/spectrum (0.0.0.47)
             floatingWindowContent: windowContent,
             onHoverChanged: onHoverChanged,
             onPressedChanged: onPressedChanged,

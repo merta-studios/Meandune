@@ -52,6 +52,9 @@ enum MirrorError: LocalizedError {
 final class MirrorRenderer {
     private let queue: MTLCommandQueue
     private let pencilPipeline: MTLRenderPipelineState
+    /// Depth test/write state for the depth pipeline (0.0.0.47);
+    /// nil when the painter fallback pipeline is in use.
+    private let depthStencilState: MTLDepthStencilState?
     /// Mit der flachen Seite und ganz rund; der Schriftzug sitzt nur auf der flachen.
     private let flatMesh: Mesh
     private let roundMesh: Mesh
@@ -118,7 +121,26 @@ final class MirrorRenderer {
         descriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
         descriptor.colorAttachments[0].sourceAlphaBlendFactor = .one
         descriptor.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
-        pencilPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        // Depth buffer (0.0.0.47): with depth test/write the NEAREST
+        // fragment owns each pixel, so per-fragment fog alpha becomes
+        // final-image transparency. Before, painter-order blending let
+        // fogged far-side fragments tint over the front surface — the
+        // model looked hollow instead of fading as one image (owner).
+        // Falls back to the painter pipeline if depth creation fails.
+        descriptor.depthAttachmentPixelFormat = .depth32Float
+        // Compare/write live on the depth-stencil descriptor, not the
+        // pipeline descriptor (0.0.0.47 compile fix).
+        let depthDescriptor = MTLDepthStencilDescriptor()
+        depthDescriptor.depthCompareFunction = .lessEqual
+        depthDescriptor.isDepthWriteEnabled = true
+        do {
+            pencilPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+            depthStencilState = device.makeDepthStencilState(descriptor: depthDescriptor)
+        } catch {
+            descriptor.depthAttachmentPixelFormat = .invalid
+            pencilPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+            depthStencilState = nil
+        }
     }
 
     /// - Returns: `false`, wenn die Ansicht gerade keine Zeichenfläche hat.
@@ -136,6 +158,9 @@ final class MirrorRenderer {
 
         let mesh = uniforms.variant.y > 0.5 ? roundMesh : flatMesh
         encoder.setRenderPipelineState(pencilPipeline)
+        if let depthStencilState {
+            encoder.setDepthStencilState(depthStencilState)
+        }
         encoder.setCullMode(.back)
         encoder.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
         encoder.setVertexBytes(&uniforms, length: length, index: 1)

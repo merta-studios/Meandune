@@ -477,18 +477,12 @@ final class FloatingWindowManager: ObservableObject {
             // Input on the X button has ended: only now does the mini
             // window close (the button's own release action then no-ops).
             dismiss()
-        } else if configuration != nil,
-                  !isInCloseButton(point),
-                  !bubbleOrTailContains(point) {
-            // End-net (Agent4, 0.0.0.41): a release outside the bubble
-            // closes even if the began routing missed this touch —
-            // point-based, independent of began recording. Animated
-            // like the began net (0.0.0.43); the identity record
-            // keeps present() from reopening when this release still
-            // reaches a selected button's action.
-            dismissalStartedForTouch = (configuration!.identifier, point, Date(), identifier)
-            dismiss()
         }
+        // NO release-outside net (0.0.0.47, owner spec): a window may
+        // close ONLY when the input STARTED outside (touchBegan) or
+        // on the X button (deferred above). A touch that began inside
+        // and is dragged out must NOT close on release — the old
+        // 0.0.0.41 end-net violated exactly that.
     }
 
     func touchCancelled(_ touch: UITouch) {
@@ -521,6 +515,14 @@ enum FloatingWindowGeometry {
             width: min(configuration.size.width, maxWidth),
             height: min(configuration.size.height, maxHeight)
         )
+        // No room for the bubble beside its anchor (app window too
+        // small, e.g. multitasking slide-over): filling the whole app
+        // edge-to-edge beats a displaced/clipped bubble (0.0.0.47,
+        // owner spec). The view renders this frame without margin,
+        // border, shadow or tail.
+        if configuration.size.width > maxWidth || configuration.size.height > maxHeight {
+            return CGRect(origin: .zero, size: container)
+        }
         let direction = resolvedDirection(
             configuration.direction,
             dockSide: configuration.dockSide,
@@ -647,7 +649,10 @@ struct FloatingWindowHost: View {
                     configuration: configuration,
                     frame: frame,
                     anchorFrame: anchor,
-                    dismissing: manager.isDismissing
+                    dismissing: manager.isDismissing,
+                    fullBleed: frame.width >= proxy.size.width - 0.5
+                        && frame.height >= proxy.size.height - 0.5
+                        && frame.minX <= 0.5 && frame.minY <= 0.5
                 )
                 .position(x: frame.midX, y: frame.midY)
                 .id(configuration.id)
@@ -779,22 +784,40 @@ struct LiquidGlassCloseButton: View {
     }
 }
 
+/// Hit shape matching the render: rounded bubble corners, or the
+/// full rectangle in edge-to-edge (full-bleed) presentation.
+private struct BubbleContentShapeModifier: ViewModifier {
+    let fullBleed: Bool
+    func body(content: Content) -> some View {
+        if fullBleed {
+            content.contentShape(Rectangle())
+        } else {
+            content.contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+    }
+}
+
 struct FloatingWindow: View {
     let configuration: FloatingWindowConfiguration
     let frame: CGRect
     let anchorFrame: CGRect
     let dismissing: Bool
+    /// Edge-to-edge app filling (no room for a bubble beside its
+    /// anchor, 0.0.0.47): no rounded corners, border, shadow or tail.
+    var fullBleed: Bool = false
 
     init(
         configuration: FloatingWindowConfiguration,
         frame: CGRect,
         anchorFrame: CGRect,
-        dismissing: Bool = false
+        dismissing: Bool = false,
+        fullBleed: Bool = false
     ) {
         self.configuration = configuration
         self.frame = frame
         self.anchorFrame = anchorFrame
         self.dismissing = dismissing
+        self.fullBleed = fullBleed
     }
 
     @Environment(\.colorScheme) private var colorScheme
@@ -806,36 +829,42 @@ struct FloatingWindow: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(bubbleBackground)
-                .frame(width: frame.width, height: frame.height)
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(bubbleBorder, lineWidth: 1)
-                .frame(width: frame.width, height: frame.height)
+            if fullBleed {
+                Rectangle()
+                    .fill(bubbleBackground)
+                    .frame(width: frame.width, height: frame.height)
+            } else {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(bubbleBackground)
+                    .frame(width: frame.width, height: frame.height)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(bubbleBorder, lineWidth: 1)
+                    .frame(width: frame.width, height: frame.height)
 
-            // Fill and outline share the exact right-isosceles geometry. The
-            // small background-colored cover hides only the bubble rim at the
-            // join; it does not change the triangle or leave a base seam.
-            FloatingWindowTail(direction: tailDirection)
-                .fill(bubbleBackground)
-                .frame(width: tailSize.width, height: tailSize.height)
-                .offset(tailOrigin)
-            tailAttachment
-            FloatingWindowTailOutline(direction: tailDirection)
-                .stroke(bubbleBorder, lineWidth: 1)
-                .frame(width: tailSize.width, height: tailSize.height)
-                .offset(tailOrigin)
+                // Fill and outline share the exact right-isosceles geometry. The
+                // small background-colored cover hides only the bubble rim at the
+                // join; it does not change the triangle or leave a base seam.
+                FloatingWindowTail(direction: tailDirection)
+                    .fill(bubbleBackground)
+                    .frame(width: tailSize.width, height: tailSize.height)
+                    .offset(tailOrigin)
+                tailAttachment
+                FloatingWindowTailOutline(direction: tailDirection)
+                    .stroke(bubbleBorder, lineWidth: 1)
+                    .frame(width: tailSize.width, height: tailSize.height)
+                    .offset(tailOrigin)
+            }
         }
         .frame(width: frame.width, height: frame.height)
         .shadow(
             color: colorScheme == .dark
                 ? Color.black.opacity(0.35)
                 : Color.black.opacity(0.14),
-            radius: 12,
+            radius: fullBleed ? 0 : 12,
             x: 0,
-            y: 5
+            y: fullBleed ? 0 : 5
         )
-        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .modifier(BubbleContentShapeModifier(fullBleed: fullBleed))
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 Text(configuration.title)
@@ -845,13 +874,13 @@ struct FloatingWindow: View {
                     .padding(.horizontal, 88)
                     .padding(.top, 18)
                 if let content = configuration.content {
-                    // Content clearance (0.0.0.45, owner): generous
-                    // distance from the title and from the X button in
-                    // EVERY mini-window — 20pt sides, 28pt below the
-                    // title (the X occupies the top-trailing ~48pt).
+                    // Content clearance (0.0.0.45, raised again
+                    // 0.0.0.47: contents may sit a bit higher):
+                    // 20pt sides, 16pt below the title, 16pt bottom
+                    // (the X occupies the top-trailing ~48pt).
                     content
                         .padding(.horizontal, 20)
-                        .padding(.top, 28)
+                        .padding(.top, 16)
                         .padding(.bottom, 16)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 } else {
