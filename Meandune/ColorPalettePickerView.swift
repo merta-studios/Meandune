@@ -217,7 +217,7 @@ struct ColorPalettePickerView: View {
         })
         // Rows below: hues across; saturation grows downward; from the
         // middle the color is normal, below it gets darker (0.0.0.45).
-        for row in 1..<rows {
+        for row in 1..<9 { // 1 gray row + 8 color rows
             let colorRow = row - 1            // 0...8 below the gray row
             let t = CGFloat(colorRow) / 8     // 0 top → 1 bottom
             let saturation = 0.20 + 0.80 * t
