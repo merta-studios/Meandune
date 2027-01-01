@@ -237,3 +237,73 @@ existing IPA workflow compile-checks the change before merge and
 publishes `v0.0.0.38` after. Not executable here: on-device
 verification (empty-canvas tap closes, hover appears below the top
 bar) — still required on the iPad and not claimed from the sandbox.
+
+## Agent4 pass (0.0.0.39) — dismissal/hover delivery, bar scroll+drag, top bar, pencil brightness
+
+User report after .38: mini-windows close only via X (must also close
+on any outside click and on app-size change); bar position jumps
+when interacted with after a resize; bar over-scrolls for every tool
+except pen, crossfades instead of sliding, gripper drag sometimes
+hangs; top bar above the system bar way too high (below perfect);
+Pencil shadow still only on bar/buttons, jittery, shaft darkens
+surroundings, all too grey/dark.
+
+### Dismissal + hover delivery (MeanduneApp.swift, PencilHoverOverlay.swift)
+- Root cause of the recurring canvas failure: every net/recognizer
+  ever placed depended on hit-test traversal reaching a specific
+  view. On empty canvas that traversal was not reliable (the .38
+  topmost view apparently was not consulted / not frontmost in
+  practice), while bar input (platform scroll view) worked.
+- Dismissal: the single began-net moved into
+  `MultiTouchWindow.sendEvent` (every touch event, before dispatch,
+  hit-test independent). CanvasInteractionView keeps only the
+  pass-through classification for its own hover recognizer.
+- Frontmost guarantee: `layoutSubviews` forces
+  `canvasInteractionView` to the front (install order is not a
+  guarantee) and tracks bounds size: any real size change dismisses
+  the mini-window (new requirement).
+- Hover sources consolidated: app-level feed (with touches(for:)
+  fallback) + topmost-view recognizer + controller recognizers
+  (bar-proven, kept). Removed: window-sendEvent feed, hitTest feed,
+  instant-hide paths (`swiftUILocationEnded`, `hoverBegan/Ended`).
+  All recognizer ends now funnel into one generation+idle guarded
+  `scheduleHideIfIdle()` — no source can kill another's live poses
+  (the flicker/jitter mechanism). `hoverRecognizerActive` renamed
+  `hoverSessionActive` (feed-driven).
+
+### Bar (ToolbarView.swift)
+- Over-scroll: scroll content is padded to the widest (pen) page;
+  added `clampScrollOffset` (iOS 17 scrollPosition binding, guarded)
+  on scroll-idle + tool change + resize: max offset = current page
+  end, so narrower pages can no longer rest in pen padding.
+- Position jump after resize: removed the plain-stack <->
+  ScrollView hierarchy swap (single always-present ScrollView;
+  total content width is fixed, scrollDisabled when not scrollable).
+- Crossfade: tool pages now SLIDE (`.move(edge: .trailing)`),
+  page animation synchronized to the 0.28s width animation.
+- Drag hang: DragGesture cancellation never calls onEnded, leaving
+  isDragging stuck true. Extracted `finishGripperDrag` (shared by
+  onEnded and a probe-session watchdog with token guard, 0.15s).
+
+### Top bar (ContentView.swift)
+- Full-screen ("on/above the system bar") allowance 24 -> 40
+  (row center 42 -> 58pt) in padding, bar frame height and toolbar
+  contentTop, branched so floating mode (24, center 10pt via -8) is
+  byte-identical.
+
+### Pencil brightness (PencilReflection.metal + PencilReflectionGeometry.swift)
+- Metal path disagreed with CPU: ambient floor 0.22 + top-down key
+  rendered the shaft mid-grey. Aligned to the CPU model: floor
+  0.62, viewer-side key, brighter albedos (shaft 0.97/0.98/1.00,
+  tip 0.95/0.96/0.98), cuff parity added. CPU shaft albedo
+  0.78/0.81/0.86 -> 0.94/0.96/0.99, light floor 0.66 -> 0.74.
+  The "dark surroundings" read was the grey shaft mass + dark
+  silhouette edges; product-white shading removes both.
+
+### Verification performed / not performed
+Executed: version/repository/python checks, brace balance, grep
+audits (single touchBegan caller in sendEvent, no stale hover APIs,
+no scaleEffect in eraser structs), cloud compile-check via the
+existing IPA workflow before merge. Not executable here: on-device
+verification of every item above — still required on the iPad and
+not claimed from the sandbox.

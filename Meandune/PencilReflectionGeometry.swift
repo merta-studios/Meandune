@@ -365,15 +365,15 @@ enum PencilReflectionTransform {
             // Tip-cone side of the seam (verified against the bundled
             // meshes: the tip mesh occupies z in [-83, -74.6]). Kept
             // bright like the tip itself.
-            return SIMD3<Float>(x: 0.93, y: 0.94, z: 0.97)
+            return SIMD3<Float>(x: 0.95, y: 0.96, z: 0.98)
         }
         // Shaft (verified: shaft mesh occupies z in [-74.3, +83], the
-        // long body): light cool gray-blue plastic — clearly darker
-        // than the near-white tip and the real Pencil, but a bright
-        // body, NOT near-black (Agent3's 0.60 albedo read as almost
-        // black at the silhouette edges). The sharp dark separation
-        // lives only in the seam + cuff below, not in the whole body.
-        return SIMD3<Float>(x: 0.78, y: 0.81, z: 0.86)
+        // long body): product-white plastic — nearly as bright as the
+        // tip (Agent4, 0.0.0.39: the old 0.78 gray-blue still read as
+        // "grau und dunkel"). Separation lives ONLY in the seam + cuff
+        // below, not in a darker body; the shaft also no longer reads
+        // as a dark mass tinting its surroundings.
+        return SIMD3<Float>(x: 0.94, y: 0.96, z: 0.99)
     }
 
     /// Linear-light shader calculation from section 7 of the guide. The text
@@ -415,7 +415,7 @@ enum PencilReflectionTransform {
         // High ambient floor: the white plastic reads bright from the
         // front at every orientation; the key term adds the light-to-
         // shadow ramp toward the edges instead of graying the whole body.
-        let light = 0.66 + 0.48 * key + 0.08 * fill
+        let light = 0.74 + 0.50 * key + 0.10 * fill
         // The supplied model's flat side is local -x. A separate, narrow
         // flat-face term keeps that plane visibly shaded instead of letting
         // the ambient term flatten the whole silhouette to white.
