@@ -2,7 +2,7 @@
 import Foundation
 
 /// Lage des Stifts über dem Glas. Längen in Millimetern, Ursprung in der Mitte der Ansicht, y nach oben.
-struct PencilPose {
+struct PencilPose: Equatable {
     /// Unterster Punkt der Spitze; z = Abstand zum Glas.
     var tip: SIMD3<Float>
     /// Waagerechter Anteil der Stiftachse. Sie zeigt zum Stiftende und hat die Länge 1, bei null steht der Stift senkrecht.

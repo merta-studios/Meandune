@@ -23,9 +23,10 @@ final class MirrorOptions: ObservableObject {
     /// Erst speichern, wenn der Regler zur Ruhe kommt.
     private func saveSoon() {
         saving?.cancel()
-        saving = Task {
-            try? await Task.sleep(for: .seconds(0.4))
-            if !Task.isCancelled { settings.save() }
+        saving = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.settings.save()
         }
     }
 }
