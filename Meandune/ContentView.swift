@@ -181,12 +181,12 @@ struct AppTopBar: View {
         // by the caller): row center 10pt from the window top. The glyph
         // box has internal padding, so nothing visually clips at the top.
         if belowSystemBar { return -8 }
-        // On the system bar (full screen): allowance 40 — the row sits
-        // clearly below the system bar instead of crowding its lower
-        // edge. The insets-only fallback keeps the raise for any
-        // geometry the caller misclassifies.
-        let allowance = min(systemInsets.top, 40)
-        return allowance > 0 ? allowance : -12
+        // On the system bar (full screen): FLAT 40pt top padding (row
+        // center 58pt) — the row sits clearly below the system bar
+        // instead of crowding its lower edge. (0.0.0.39's
+        // min(inset, 40) was a no-op: the full-screen top inset IS
+        // ~24, so the cap never engaged and the row stayed at 42pt.)
+        return 40
     }
 }
 
@@ -446,10 +446,10 @@ struct ContentView: View {
             // its left buttons right so they never hide underneath.
             let showsSystemWindowControls = size.width < UIScreen.main.bounds.width - 0.5
                 || size.height < UIScreen.main.bounds.height - 0.5
-            // Full screen: the 40pt allowance (row center 58pt) — the
-            // toolbar docking line must follow the taller bar. Floating
-            // windows keep the established 24pt cap (perfect as-is).
-            let contentTop = min(insets.top, showsSystemWindowControls ? 24 : 40)
+            // Full screen: the flat 40pt allowance (row center 58pt) —
+            // the toolbar docking line must follow the taller bar.
+            // Floating windows keep the established inset cap (perfect).
+            let contentTop = (showsSystemWindowControls ? min(insets.top, 24) : 40)
                 + AppTopBarLayout.dockingLineOffset
             // The floating host uses the full window. The top inset preserves
             // the existing content-area docking geometry while allowing the
@@ -480,9 +480,9 @@ struct ContentView: View {
                         // below the system bar can report a much larger
                         // top inset for its chrome, which would otherwise
                         // stretch the bar and push the buttons too low.
-                        // Full screen uses the same 40pt allowance as the
-                        // button padding so bar shape and row stay aligned.
-                        height: min(insets.top, showsSystemWindowControls ? 24 : 40)
+                        // Full screen uses the same flat 40pt allowance as
+                        // the button padding so bar shape and row align.
+                        height: (showsSystemWindowControls ? min(insets.top, 24) : 40)
                             + AppTopBarLayout.height
                     )
                     .zIndex(2000)

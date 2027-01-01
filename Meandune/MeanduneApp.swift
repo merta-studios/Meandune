@@ -10,6 +10,24 @@ import UIKit
 /// The single dismissal-at-touch-begin net is MultiTouchWindow.sendEvent.
 final class MeanduneApplication: UIApplication {
     override func sendEvent(_ event: UIEvent) {
+        // Mini-window dismissal net #1 (Agent4, 0.0.0.40): UIApplication
+        // sees EVERY touch event before any hit-testing or dispatch.
+        // touchBegan is idempotent per touch (outside -> dismiss once,
+        // close-button -> defer, inside -> no-op; beginDismissal is
+        // guarded by isDismissing), so firing it here AND in the window
+        // sendEvent AND in the canvas hit view's touchesBegan is safe —
+        // and after 0.0.0.38/.39 still failing on empty canvas, delivery
+        // redundancy at guaranteed points replaces delivery theory.
+        if event.type == .touches, let touches = event.allTouches {
+            for touch in touches where touch.phase == .began {
+                let window = touch.window ?? keyWindow()
+                if let window {
+                    FloatingWindowManager.shared.touchBegan(
+                        touch, at: touch.location(in: window), in: window
+                    )
+                }
+            }
+        }
         if event.type == .hover, let window = keyWindow() {
             // allTouches is the documented hover-touch carrier; the
             // touches(for:) fallback covers builds that leave it empty
@@ -176,8 +194,15 @@ final class CanvasInteractionView: UIView, UIGestureRecognizerDelegate {
             return nil
         }
         // A real platform subview below (e.g. the toolbar ScrollView)
-        // owns its touches/hover:
-        if let hostingView = window.rootViewController?.view {
+        // owns its TOUCHES. For HOVER events this check is skipped
+        // (Agent4, 0.0.0.40): on empty canvas the hosting view's
+        // internal hit result can be a platform subview, and passing
+        // hover through to it starved this view's own hover recognizer
+        // — the canvas-hover death in every version. Hover pass-through
+        // is decided by bubble + registered frames only (below), so
+        // bar hover still reaches the scroll view's recognizers
+        // (registered buttons) while canvas hover lands here.
+        if event?.type != .hover, let hostingView = window.rootViewController?.view {
             let below = hostingView.hitTest(
                 hostingView.convert(point, from: window),
                 with: event
@@ -196,6 +221,20 @@ final class CanvasInteractionView: UIView, UIGestureRecognizerDelegate {
         // receives Pencil hover by normal delivery to the hit view,
         // and touches land here as no-ops (dismissal already fired).
         return self
+    }
+
+    /// Dismissal net #3 (Agent4, 0.0.0.40): this view is the actual hit
+    /// view on empty canvas (hitTest returns self there), so its
+    /// touchesBegan is the most fundamental delivery point of all.
+    /// Idempotent via touchBegan (see MeanduneApplication.sendEvent).
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesBegan(touches, with: event)
+        guard let window else { return }
+        for touch in touches {
+            FloatingWindowManager.shared.touchBegan(
+                touch, at: touch.location(in: window), in: window
+            )
+        }
     }
 
     @objc private func handleHover(_ sender: UIHoverGestureRecognizer) {

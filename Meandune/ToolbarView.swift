@@ -1082,7 +1082,10 @@ struct ToolbarView: View {
     /// every tool except pen"). Runs at scroll-idle and on tool/resize
     /// changes; mid-gesture the padded range only serves as
     /// rubber-band headroom, then the clamp glides back.
-    private func clampScrollOffset(visibleSize: CGSize) {
+    private func clampScrollOffset(
+        visibleSize: CGSize,
+        proxy providedProxy: ScrollViewProxy? = nil
+    ) {
         guard #available(iOS 17.0, *) else { return }
         let canScrollLong = visibleSize.width < naturalWidth - 0.5
         let canScrollShort = visibleSize.height < ToolbarLayout.naturalHeight - 0.5
@@ -1101,7 +1104,8 @@ struct ToolbarView: View {
             x: min(max(currentOffset.x, 0), maxX),
             y: min(max(currentOffset.y, 0), maxY)
         )
-        guard clamped != currentOffset, let proxy = scrollTracking.proxy else { return }
+        guard clamped != currentOffset,
+              let proxy = providedProxy ?? scrollTracking.proxy else { return }
         withAnimation(.easeOut(duration: 0.25)) {
             proxy.scrollTo(clamped, anchor: .topLeading)
         }
@@ -1147,6 +1151,13 @@ struct ToolbarView: View {
             // width changes; the offset clamp below additionally pulls
             // any over-scroll back to the current page's end.
             ScrollViewReader { proxy in
+            // Refresh the stored proxy EVERY render (0.0.0.40): a proxy
+            // captured once via onAppear can go stale when the scroll
+            // view hierarchy is rebuilt, after which scrollTo silently
+            // no-ops — the old clamp then never fired ("sometimes can
+            // scroll too far"). The box is reference-type, so this
+            // write publishes nothing.
+            let _ = { scrollTracking.proxy = proxy }()
             ScrollView(
                 scrollAxes.isEmpty ? [.horizontal, .vertical] : scrollAxes,
                 showsIndicators: false
@@ -1200,7 +1211,9 @@ struct ToolbarView: View {
             .scrollDisabled(isDragging || isGripperPressed || !canScroll)
             .coordinateSpace(name: "meanduneScroll")
             .meanduneOnScrollIdle {
-                clampScrollOffset(visibleSize: visibleSize)
+                // Fresh builder proxy (not the stored copy): the one
+                // guaranteed-live handle at scroll-idle time.
+                clampScrollOffset(visibleSize: visibleSize, proxy: proxy)
             }
             .onAppear { scrollTracking.proxy = proxy }
             }

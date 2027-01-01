@@ -307,3 +307,49 @@ no scaleEffect in eraser structs), cloud compile-check via the
 existing IPA workflow before merge. Not executable here: on-device
 verification of every item above — still required on the iPad and
 not claimed from the sandbox.
+
+## Agent4 pass (0.0.0.40) — three concrete no-op bugs found (.39 "90% unchanged")
+
+User report after .39: ~90% unchanged — mini-window still does not
+close on empty-area tap; bar still over-scrolls (also does not slide
+back when smaller); top bar above system bar still way too high;
+Pencil shadow still bar/buttons only, jittery, shaft still darkens
+surroundings, and now: no edge shadow from the front light anymore.
+
+### Bug 1 (top bar): .39's min(inset, 40) could never engage
+Full-screen top inset IS ~24pt, so min(24, 40) = 24 — padding stayed
+42pt center. Now FLAT 40 in full screen (padding, bar height and
+toolbar contentTop, branched); floating mode unchanged.
+
+### Bug 2 (bar clamp): stale ScrollViewProxy swallowed every scrollTo
+The proxy was captured once via onAppear into a box; after hierarchy
+rebuilds that copy no-ops silently, so the clamp never fired. Now:
+fresh builder proxy feeds the scroll-idle clamp directly, stored
+proxy refreshed on every render for tool/resize clamps.
+
+### Bug 3 (canvas hover): platform pass-through starved the recognizer
+CanvasInteractionView.hitTest returned nil for hover events whenever
+the hosting view's internal hit result was a platform subview —
+handing canvas hover to a view with no recognizers, every version.
+Hover events now skip the platform check (bubble + registered-frame
+pass-through only): canvas hover lands on this view's own recognizer;
+bar hover still passes through registered frames to the scroll view.
+
+### Dismissal delivery redundancy (0.0.0.40)
+Geometry/predicates verified sane (frame = configuration size at the
+anchor; close zone = 36pt corner; tail small). Nets now fire at
+three guaranteed points, all calling the idempotent touchBegan:
+UIApplication.sendEvent (pre-dispatch), CanvasInteractionView.
+touchesBegan (the actual canvas hit view), MultiTouchWindow.sendEvent.
+
+### Pencil edge shadow / surroundings
+No blob shadow exists in the renderer — "darkens surroundings" was
+the shaft's dark modelling. Rebalanced: Metal light 0.62+0.55k ->
+0.45+0.72k; CPU 0.74+0.50k -> 0.66+0.58k. Bright front (saturates),
+soft visible falloff at silhouette edges.
+
+### Verification
+Executed: version/repository checks, brace balance, compile-check
+in the existing IPA workflow. On-device verification still required
+per item; not claimed from the sandbox. MeanduneApplication wiring
+verified (UIApplicationPrincipalClass in Info.plist).
