@@ -5695,7 +5695,7 @@ hier die nächsten sachen:
 
     unten in der app ist ein grauer balken der alles überblendet (auch die bar) mach ihn weg. Jetzt ist er weiß und immer noch da
 
-    Liquid glas schließ buttons in mini fenstern: mach ihn größer (du hast ihn einfach nach unten verrutschen lassen statt größer. fixen!). und verwende dieses icon für ihn: https://github.com/merta-studios/MeanduneIcons/blob/main/KlassischeBearbeitung/kreuz.svg
+    Liquid glas schließ buttons in mini fenstern: mach ihn größer (du hast ihn einfach nach unten verrutschen lassen statt größer. fixen!). und verwende dieses icon für ihn: https://github.com/merta-studios/MeanduneAssets/blob/main/KlassischeBearbeitung/kreuz.svg
 
     ich hab mich jetzt für eine finale schriftart für die app entschieden. die system schrift Helvetica Neue. format: Normal. setze es überall um
 
@@ -5719,13 +5719,13 @@ hier die nächsten sachen:
 
     ist die bar an den seiten angedockt ist immer noch viel abstand unter und über den rückgängig machern den du verringern könntest
 
-    radierer tool, untertools: das radierer tool das zweite bekommt jetzt unter tools: drei nebeneinander, dort wo die untertools des stifts wären: Präzisionsradierer, Standardradierer, und Strichradierer. passende icons findest du hier: https://github.com/merta-studios/MeanduneIcons/tree/main/WerkzeugBar sie sind ungefähr ein bisschen weiter unten von der mitte (im seitlichen bar zustand) weil über ihn ein text des ausgewählten typs steht: "Standard", "Präzision", "Strich". und vom haupt tool radierer passt sich das icon an das ausgewählte radier unter tool an. ist die bar jedoch an den seiten angedockt, sind die untertools dort normal ohne radier typ titel drüber. rechts daneben ist eine trennlinie und daneben rechts erstmal freier leerer bereich mehr beschreib ich im nächsten promt was kommt.
+    radierer tool, untertools: das radierer tool das zweite bekommt jetzt unter tools: drei nebeneinander, dort wo die untertools des stifts wären: Präzisionsradierer, Standardradierer, und Strichradierer. passende icons findest du hier: https://github.com/merta-studios/MeanduneAssets/tree/main/WerkzeugBar sie sind ungefähr ein bisschen weiter unten von der mitte (im seitlichen bar zustand) weil über ihn ein text des ausgewählten typs steht: "Standard", "Präzision", "Strich". und vom haupt tool radierer passt sich das icon an das ausgewählte radier unter tool an. ist die bar jedoch an den seiten angedockt, sind die untertools dort normal ohne radier typ titel drüber. rechts daneben ist eine trennlinie und daneben rechts erstmal freier leerer bereich mehr beschreib ich im nächsten promt was kommt.
 
     oben die leiste: füge die ersten buttons hinzu die noch nichts auslösen, sich exakt wie der rückgängig button verhalten.
 
 Von links aus diese Buttons: Zurück, Seitenleiste, Seite hinzufügen, Teilen
 
-Von rechts aus diese Buttons: Mehr, KI Assistent, Suchen, Nur lesen. passende icons hier: https://github.com/merta-studios/MeanduneIcons/tree/main/NormaleLeiste
+Von rechts aus diese Buttons: Mehr, KI Assistent, Suchen, Nur lesen. passende icons hier: https://github.com/merta-studios/MeanduneAssets/tree/main/NormaleLeiste
 
 -apple pencil schatten:
 1.generell noch ganz schön verzögert versuche es besser zu machen
@@ -7156,7 +7156,7 @@ Ran commands1
 
 Thought for 24 seconds
 
-Die elf neuen SVGs sind byte-identisch mit den Dateien in merta-studios/MeanduneIcons (acht aus NormaleLeiste, kreuz aus KlassischeBearbeitung, zwei Radierer aus WerkzeugBar). Auch die PNG-Renditions sind vorhanden, 24/48/72 Pixel groß und transparent. Ich führe noch die vollständige statische Abschlusskontrolle durch; ein Swift-Build oder XCTest-Lauf ist in dieser Linux-Umgebung weiterhin nicht möglich.
+Die elf neuen SVGs sind byte-identisch mit den Dateien in merta-studios/MeanduneAssets (acht aus NormaleLeiste, kreuz aus KlassischeBearbeitung, zwei Radierer aus WerkzeugBar). Auch die PNG-Renditions sind vorhanden, 24/48/72 Pixel groß und transparent. Ich führe noch die vollständige statische Abschlusskontrolle durch; ein Swift-Build oder XCTest-Lauf ist in dieser Linux-Umgebung weiterhin nicht möglich.
 Ran commands3
 
 Thought for 15 seconds
@@ -7183,7 +7183,7 @@ Ich habe den uncompilierten Version-17-Stand weiter statisch geprüft und einige
     Greifer-Test: Der veraltete Test wurde an die bewusst über die untere Ecke hinausgehende, gerundet geclippte Hintergrundgeometrie angeglichen.
     Typografie: Die unbestätigte Helvetica-Umstellung wurde vollständig auf den Version-16-Stand zurückgesetzt.
 
-Erfolgreich ausgeführt: git diff --check, Repository- und Versionschecks, Swift-Delimiter-Scans sowie Projektions- und Greifer-Geometrie-Proben. Alle 28 statischen Asset-Referenzen sind vorhanden; die elf neuen SVGs sind byte-identisch mit MeanduneIcons, die PNGs sind 24/48/72 Pixel groß und transparent.
+Erfolgreich ausgeführt: git diff --check, Repository- und Versionschecks, Swift-Delimiter-Scans sowie Projektions- und Greifer-Geometrie-Proben. Alle 28 statischen Asset-Referenzen sind vorhanden; die elf neuen SVGs sind byte-identisch mit MeanduneAssets, die PNGs sind 24/48/72 Pixel groß und transparent.
 
 Noch nicht validiert: Swift/Xcode-Build, XCTest, Simulator/iPad-Tests, Haptik, Hover, Dark Mode, Top-Bar-Hit-Testing und die gerenderte Pencil-Projektion. Daher gibt es weiterhin keinen Version-17-Commit, Tag, IPA oder PR; die Version bleibt 0.0.0.16. Für den Abschluss wird ein macOS/Xcode-Build mit XCTest sowie ein Simulator-/Hardware-Test benötigt.
 13m 16s | 1 day ago
@@ -7349,7 +7349,7 @@ hier die nächsten sachen:
 
     ist die bar an den seiten angedockt ist noch ein bisschen zu viel abstand unter den rückgängig buttons bis zur trennlinie
 
-    HAST DU GAR NICHT EINGEBAUT: radierer tool, untertools: das radierer tool das zweite bekommt jetzt unter tools: drei nebeneinander, dort wo die untertools des stifts wären: Präzisionsradierer, Standardradierer, und Strichradierer. passende icons findest du hier: https://github.com/merta-studios/MeanduneIcons/tree/main/WerkzeugBar sie sind ungefähr ein bisschen weiter unten von der mitte (im seitlichen bar zustand) weil über ihn ein text des ausgewählten typs steht: "Standard", "Präzision", "Strich". und vom haupt tool radierer passt sich das icon an das ausgewählte radier unter tool an. ist die bar jedoch an den seiten angedockt, sind die untertools dort normal ohne radier typ titel drüber. rechts daneben ist eine trennlinie und daneben rechts erstmal freier leerer bereich mehr beschreib ich im nächsten promt was kommt.
+    HAST DU GAR NICHT EINGEBAUT: radierer tool, untertools: das radierer tool das zweite bekommt jetzt unter tools: drei nebeneinander, dort wo die untertools des stifts wären: Präzisionsradierer, Standardradierer, und Strichradierer. passende icons findest du hier: https://github.com/merta-studios/MeanduneAssets/tree/main/WerkzeugBar sie sind ungefähr ein bisschen weiter unten von der mitte (im seitlichen bar zustand) weil über ihn ein text des ausgewählten typs steht: "Standard", "Präzision", "Strich". und vom haupt tool radierer passt sich das icon an das ausgewählte radier unter tool an. ist die bar jedoch an den seiten angedockt, sind die untertools dort normal ohne radier typ titel drüber. rechts daneben ist eine trennlinie und daneben rechts erstmal freier leerer bereich mehr beschreib ich im nächsten promt was kommt.
 
     oben die leiste: buttons alle zu tief leiste hat auch zu viel höhe
 
@@ -8498,7 +8498,7 @@ mini fenster:
 
     ist die bar an den seiten angedockt ist noch ein bisschen zu wenig abstand unter den rückgängig buttons bis zur trennlinie
 
-    HAST DU GAR NICHT EINGEBAUT: radierer tool, untertools: das radierer tool das zweite bekommt jetzt unter tools: drei nebeneinander, dort wo die untertools des stifts wären: Präzisionsradierer, Standardradierer, und Strichradierer. passende icons findest du hier: https://github.com/merta-studios/MeanduneIcons/tree/main/WerkzeugBar sie sind ungefähr ein bisschen weiter unten von der mitte (im seitlichen bar zustand) weil über ihn ein text des ausgewählten typs steht: "Standard", "Präzision", "Strich". und vom haupt tool radierer passt sich das icon an das ausgewählte radier unter tool an. ist die bar jedoch an den seiten angedockt, sind die untertools dort normal ohne radier typ titel drüber. rechts daneben ist eine trennlinie und daneben rechts erstmal freier leerer bereich mehr beschreib ich im nächsten promt was kommt.
+    HAST DU GAR NICHT EINGEBAUT: radierer tool, untertools: das radierer tool das zweite bekommt jetzt unter tools: drei nebeneinander, dort wo die untertools des stifts wären: Präzisionsradierer, Standardradierer, und Strichradierer. passende icons findest du hier: https://github.com/merta-studios/MeanduneAssets/tree/main/WerkzeugBar sie sind ungefähr ein bisschen weiter unten von der mitte (im seitlichen bar zustand) weil über ihn ein text des ausgewählten typs steht: "Standard", "Präzision", "Strich". und vom haupt tool radierer passt sich das icon an das ausgewählte radier unter tool an. ist die bar jedoch an den seiten angedockt, sind die untertools dort normal ohne radier typ titel drüber. rechts daneben ist eine trennlinie und daneben rechts erstmal freier leerer bereich mehr beschreib ich im nächsten promt was kommt.
 
     oben die leiste: buttons alle zu tief leiste hat auch zu viel höhe
 
@@ -9316,7 +9316,7 @@ mini fenster:
 
     UNVERÄNDERT zum system dass die bar unterschiedliche breiten haben kann: sie soll nie nach breiten änderung verrutschen sondern nur die rechte kante verschiebt sich
 
-    HAST DU GAR NICHT EINGEBAUT: radierer tool, untertools: das radierer tool das zweite bekommt jetzt unter tools: drei nebeneinander, dort wo die untertools des stifts wären: Präzisionsradierer, Standardradierer, und Strichradierer. passende icons findest du hier: https://github.com/merta-studios/MeanduneIcons/tree/main/WerkzeugBar sie sind ungefähr ein bisschen weiter unten von der mitte (im seitlichen bar zustand) weil über ihn ein text des ausgewählten typs steht: "Standard", "Präzision", "Strich". und vom haupt tool radierer passt sich das icon an das ausgewählte radier unter tool an. ist die bar jedoch an den seiten angedockt, sind die untertools dort normal ohne radier typ titel drüber. rechts daneben ist eine trennlinie und daneben rechts erstmal freier leerer bereich mehr beschreib ich im nächsten promt was kommt.
+    HAST DU GAR NICHT EINGEBAUT: radierer tool, untertools: das radierer tool das zweite bekommt jetzt unter tools: drei nebeneinander, dort wo die untertools des stifts wären: Präzisionsradierer, Standardradierer, und Strichradierer. passende icons findest du hier: https://github.com/merta-studios/MeanduneAssets/tree/main/WerkzeugBar sie sind ungefähr ein bisschen weiter unten von der mitte (im seitlichen bar zustand) weil über ihn ein text des ausgewählten typs steht: "Standard", "Präzision", "Strich". und vom haupt tool radierer passt sich das icon an das ausgewählte radier unter tool an. ist die bar jedoch an den seiten angedockt, sind die untertools dort normal ohne radier typ titel drüber. rechts daneben ist eine trennlinie und daneben rechts erstmal freier leerer bereich mehr beschreib ich im nächsten promt was kommt.
 
     oben die leiste: buttons alle zu tief / leiste zu wenig höhe
 

@@ -477,7 +477,7 @@ click; NEW BUG no closing animation; bar too small + scroll bugs
 (pages need their own/smartly determined maximum, eraser included,
 no hard scroll-disable, check maxima + scroll back when the bar
 shrinks); top bar FINALLY PERFECT (untouched this pass);
-MeanduneIcons renamed to MeanduneAssets everywhere; finally use the
+icon repository renamed to MeanduneAssets everywhere in the repo; finally use the
 entire PencilShadowModul packet (PencilSpiegel22.swiftpm.zip) for
 the shadow, its settings too, in an improvised button window.
 
@@ -506,10 +506,10 @@ reader (which could fight a held finger) is removed.
 Untouched — owner: "ENDLICH PERFEKT".
 
 ### Icon repository rename
-MeanduneIcons -> MeanduneAssets in AGENTS.md (with a one-line alias
-note so agents searching the old name still find it), README.md,
-Meandune/Icons/README.md and this evidence file. AgentHistory
-archive logs intentionally left as historical record.
+The former repository name was replaced by MeanduneAssets in
+AGENTS.md, README.md, Meandune/Icons/README.md, this evidence file
+and the AgentHistory archive logs, so no stale name or URL remains
+anywhere in the working tree.
 
 ### Pencil shadow: PencilSpiegel22 packet integrated
 Downloaded PencilSpiegel22.swiftpm.zip from
