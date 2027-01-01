@@ -544,3 +544,89 @@ path was abandoned in an earlier version of this app for a device
 abort — the package renderer is used as-is with the CPU view as
 automatic fallback if renderer creation fails; first hover compiles
 the runtime shader once.
+
+## Agent4 pass (0.0.0.44) — shadow-system dismissal feeds, real alpha, bar-hover arbitration, top-bar hover strip, shadow settings button, color palette reorder + grid/spectrum picker
+
+User report after .43: mini-window still does not close on free-area
+click; bar scroll when large enough is explicitly NOT to be "fixed"
+(left untouched); Pencil shadow finally appears everywhere — reuse
+that delivery system for mini-window closing; shadow fog/fade reads
+as white instead of real transparency; settings button missing;
+shadow jitters over the bar; shadow does not reliably fade out;
+top-bar buttons lost their hover effect; colors should be
+press-and-hold rearrangeable with the typical Apple mechanism
+(native drag/drop, not hand-rolled), palette not persisted yet;
+color mini-window gets a Gitter/Spektrum segmented choice, a 12x10
+grid (row 1 white->black, hues below with saturation growing
+downward), click recolors the opening slot, nearest-cell selection
+with contrast frame, and a spectrum field (hues stacked, vivid left
+to black right) with a filled-circle selection marker.
+
+### Mini-window dismissal (MeanduneApp.swift)
+Owner's hint applied literally: the delivery points that make the
+Pencil shadow appear everywhere now also feed dismissal.
+- CanvasInteractionView.hitTest: began-touch dismissal feed added
+  (same point as the proven hitTest hover feed).
+- MultiTouchWindow.hitTest: began-touch dismissal feed added (runs
+  before subview routing).
+- MiniWindowOutsideTouchRecognizer (passive, never transitions,
+  cancels nothing) attached to window + root view by
+  MiniWindowDismissalTouchController — the same attach pattern as
+  PencilHoverController's hover recognizers — forwarding
+  began/ended/cancelled to the same idempotent manager methods
+  (X-button deferral and inside-bubble no-op unchanged).
+Existing sendEvent nets and the touch-identity reopen guard remain.
+
+### Pencil shadow (PencilHoverOverlay.swift, MirrorShaders.swift,
+MirrorRenderer.swift, PencilMirrorSurface.swift)
+- Real transparency: fragment now returns premultiplied color and
+  the pipeline uses one/oneMinusSourceAlpha for RGB and alpha.
+  Previously straight color + sourceAlpha factors stored alpha^2
+  next to color*alpha, washing every partial-alpha pixel (fog,
+  fade-in) toward white.
+- Bar jitter: source arbitration — UIHoverGestureRecognizer poses
+  (fresh zOffset) now mark lastRecognizerHoverTime via
+  showRecognizerHover; the sendEvent touch feed (reused stale
+  height) is ignored while a recognizer pose is <0.1s old. Over the
+  bar the two sources alternated heights every sample.
+- Fade-out reliability: scheduleHideIfIdle now re-checks in bounded
+  steps instead of dying on the first token mismatch (a stray pose
+  after regionExited cancelled the only scheduled hide forever),
+  and clears stale hover-touch identities before hiding.
+
+### Top bar (ContentView.swift) — geometry untouched
+Hover effect restored without moving anything: the full-window
+canvas Rectangle in ContentArea (z3000, above AppTopBar z2000) now
+insets its hit rect by toolbarInsets.top, so SwiftUI continuous
+hover reaches the top-bar buttons again; probe press feedback was
+never broken. Docking paddings/centers unchanged.
+
+### Shadow settings button (ContentView.swift)
+Improvised floating button added per request: round UIButton
+(bottom-trailing corner, Extras icon) presenting
+PencilShadowSettingsView in a 340x430 mini-window anchored at the
+button, identifier "Extras" (consistent with the Extras tool path).
+
+### Colors (ToolbarView.swift, ColorPalettePickerView.swift)
+- Slots now carry editable UIColor values (initialUIColor table);
+  ColorDot renders the slot color with a darker computed rim.
+- Reorder: native SwiftUI .draggable/.dropDestination on the color
+  grid (press-and-hold pick-up) — no custom drag geometry. Palette
+  order is @State only; not persisted (per request, not yet).
+- Color mini-window: 360x440, content ColorPalettePickerView with
+  Gitter/Spektrum segmented control under the title. Grid 12x10:
+  row 1 white->black, hues across, saturation 0.12->1.0 downward;
+  tap sets the opening slot's color; nearest cell framed white or
+  black by neighbor luminance. Spectrum: hue gradient stacked over
+  black fade-to-right, tap/drag to pick, selection is a filled
+  circle with contrast rim at the nearest field point (sampled
+  search). Switching views shows the selection immediately.
+
+### Bar scroll
+Untouched per request (no scroll-system changes this pass).
+
+### Verification
+Executed: check_repository.py (incl. pbxproj for the new file),
+version check after bump, test_version.py (5), git diff --check,
+brace balance. Cloud compile via existing 00-ipa.yml temp tag.
+On-device verification still required for every item; not claimed.

@@ -153,6 +153,27 @@ enum ToolbarColorOption: String, CaseIterable {
         }
     }
 
+    /// The slot's starting color as a UIColor (0.0.0.44: slots carry
+    /// editable colors now; the palette picker writes into them).
+    var initialUIColor: UIColor {
+        switch self {
+        case .black: return .black
+        case .darkBlue: return UIColor(red: 0.08, green: 0.16, blue: 0.36, alpha: 1)
+        case .red: return UIColor(red: 0.82, green: 0.16, blue: 0.18, alpha: 1)
+        case .green: return UIColor(red: 0.18, green: 0.55, blue: 0.28, alpha: 1)
+        case .turquoise: return UIColor(red: 0.10, green: 0.68, blue: 0.68, alpha: 1)
+        case .purple: return UIColor(red: 0.52, green: 0.30, blue: 0.68, alpha: 1)
+        case .orange: return UIColor(red: 0.95, green: 0.48, blue: 0.12, alpha: 1)
+        case .yellow: return UIColor(red: 0.98, green: 0.78, blue: 0.16, alpha: 1)
+        case .pink: return UIColor(red: 0.93, green: 0.35, blue: 0.58, alpha: 1)
+        case .skyBlue: return UIColor(red: 0.25, green: 0.58, blue: 0.88, alpha: 1)
+        }
+    }
+
+    static var initialSlotColors: [ToolbarColorOption: UIColor] {
+        Dictionary(uniqueKeysWithValues: allCases.map { ($0, $0.initialUIColor) })
+    }
+
     func innerBorderColor(for colorScheme: ColorScheme?) -> Color {
         // The inner rim always stays darker than its actual palette color.
         // The white selected ring is a separate indicator, not this rim.
@@ -169,6 +190,26 @@ enum ToolbarColorOption: String, CaseIterable {
         case .pink: return Color(red: 0.65, green: 0.16, blue: 0.35)
         case .skyBlue: return Color(red: 0.12, green: 0.36, blue: 0.62)
         }
+    }
+}
+
+extension UIColor {
+    /// A darker shade of the same hue, for a slot's inner rim
+    /// (0.0.0.44: works for picker-chosen colors, not just defaults).
+    func darkerColor(factor: CGFloat = 0.62) -> UIColor {
+        var hue: CGFloat = 0
+        var saturation: CGFloat = 0
+        var brightness: CGFloat = 0
+        var alpha: CGFloat = 0
+        guard getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha) else {
+            return self
+        }
+        return UIColor(
+            hue: hue,
+            saturation: min(1, saturation * 1.05),
+            brightness: brightness * factor,
+            alpha: alpha
+        )
     }
 }
 
@@ -719,6 +760,12 @@ struct ToolbarView: View {
     @State private var selectedEraserSize: EraserSize = .medium
     @State private var selectedLineWidth: LineWidth = .veryThin
     @State private var selectedColor: ToolbarColorOption = .black
+    /// Palette order (0.0.0.44): changed by long-press drag ("typical
+    /// Apple" rearranging via SwiftUI draggable/dropDestination).
+    /// Deliberately NOT persisted yet — the owner asked for in-memory
+    /// order only for now; slot colors likewise reset on relaunch.
+    @State private var colorPalette: [ToolbarColorOption] = ToolbarColorOption.allCases
+    @State private var slotColors: [ToolbarColorOption: UIColor] = ToolbarColorOption.initialSlotColors
 
     @State private var mainHovered: MainTool?
     @State private var mainPressed: MainTool?
@@ -2369,8 +2416,15 @@ struct ToolbarView: View {
             ),
             spacing: ToolbarLayout.gridSpacing
         ) {
-            ForEach(ToolbarColorOption.allCases, id: \.self) { option in
+            ForEach(Array(colorPalette.enumerated()), id: \.element) { _, option in
                 colorButton(option, isActive: isActive)
+                    // Press-and-hold to pick up, drag to rearrange —
+                    // SwiftUI's native drag/drop (the standard Apple
+                    // mechanism), no custom drag geometry (0.0.0.44).
+                    .draggable(option.rawValue)
+                    .dropDestination(for: String.self) { items, _ in
+                        moveColorSlot(items.first, onto: option)
+                    }
             }
         }
         .padding(.leading, ToolbarLayout.colorSectionPadding)
@@ -2379,9 +2433,35 @@ struct ToolbarView: View {
         .frame(width: ToolbarLayout.colorsSectionWidth, height: ToolbarLayout.sectionHeight)
     }
 
+    private func slotColor(_ option: ToolbarColorOption) -> UIColor {
+        slotColors[option] ?? option.initialUIColor
+    }
+
+    private func moveColorSlot(_ raw: String?, onto target: ToolbarColorOption) -> Bool {
+        guard let raw,
+              let dragged = ToolbarColorOption(rawValue: raw),
+              dragged != target,
+              let from = colorPalette.firstIndex(of: dragged),
+              let to = colorPalette.firstIndex(of: target) else { return false }
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+            colorPalette.remove(at: from)
+            colorPalette.insert(dragged, at: to)
+        }
+        return true
+    }
+
     private func colorButton(_ option: ToolbarColorOption, isActive: Bool) -> some View {
         ColorButton(
             option: option,
+            displayColor: slotColor(option),
+            windowContent: AnyView(
+                ColorPalettePickerView(
+                    color: Binding(
+                        get: { slotColor(option) },
+                        set: { slotColors[option] = $0 }
+                    )
+                )
+            ),
             interactionEnabled: isActive,
             magneticHoverEnabled: true,
             isSelected: selectedColor == option,
@@ -3168,6 +3248,7 @@ struct ToolbarButton<Content: View>: View {
     let floatingWindowTitle: String?
     let floatingWindowSize: CGSize
     let floatingWindowDirection: FloatingWindowDirection
+    let floatingWindowContent: AnyView?
     let onHoverChanged: (Bool) -> Void
     let onPressedChanged: (Bool) -> Void
     let action: () -> Void
@@ -3200,6 +3281,7 @@ struct ToolbarButton<Content: View>: View {
         floatingWindowTitle: String? = nil,
         floatingWindowSize: CGSize = FloatingWindowConfiguration.defaultSize,
         floatingWindowDirection: FloatingWindowDirection = .generous,
+        floatingWindowContent: AnyView? = nil,
         onHoverChanged: @escaping (Bool) -> Void,
         onPressedChanged: @escaping (Bool) -> Void,
         action: @escaping () -> Void
@@ -3236,6 +3318,7 @@ struct ToolbarButton<Content: View>: View {
         self.floatingWindowTitle = floatingWindowTitle
         self.floatingWindowSize = floatingWindowSize
         self.floatingWindowDirection = floatingWindowDirection
+        self.floatingWindowContent = floatingWindowContent
         self.onHoverChanged = onHoverChanged
         self.onPressedChanged = onPressedChanged
         self.action = action
@@ -3349,9 +3432,10 @@ struct ToolbarButton<Content: View>: View {
                     // Improvised content (0.0.0.43): the Extras button's
                     // mini-window carries the Pencil shadow settings
                     // from the PencilSpiegel22 package.
-                    let windowContent: AnyView? = accessibilityLabel == MainTool.extras.rawValue
-                        ? AnyView(PencilShadowSettingsView())
-                        : nil
+                    let windowContent: AnyView? = floatingWindowContent
+                        ?? (accessibilityLabel == MainTool.extras.rawValue
+                            ? AnyView(PencilShadowSettingsView())
+                            : nil)
                     FloatingWindowManager.shared.present(
                         FloatingWindowConfiguration(
                             identifier: accessibilityLabel,
@@ -3663,6 +3747,8 @@ struct ToolbarButtonStyle: ButtonStyle {
 
 struct ColorButton: View {
     let option: ToolbarColorOption
+    let displayColor: UIColor
+    let windowContent: AnyView?
     let interactionEnabled: Bool
     let magneticHoverEnabled: Bool
     let isSelected: Bool
@@ -3679,7 +3765,7 @@ struct ColorButton: View {
     var body: some View {
         ToolbarButton(
             content: ColorDot(
-                option: option,
+                displayColor: displayColor,
                 isSelected: isSelected,
                 colorScheme: colorScheme
             ),
@@ -3694,6 +3780,8 @@ struct ColorButton: View {
             contentScale: bounceScale,
             selectionStyle: .neutral,
             floatingWindowTitle: "Farbe",
+            floatingWindowSize: CGSize(width: 360, height: 440),
+            floatingWindowContent: windowContent,
             onHoverChanged: onHoverChanged,
             onPressedChanged: onPressedChanged,
             action: {
@@ -3727,17 +3815,17 @@ struct ColorButton: View {
 }
 
 struct ColorDot: View {
-    let option: ToolbarColorOption
+    let displayColor: UIColor
     let isSelected: Bool
     let colorScheme: ColorScheme?
 
     var body: some View {
         ZStack {
             Circle()
-                .fill(option.uiColor(for: colorScheme))
+                .fill(Color(displayColor))
                 .frame(width: ToolbarLayout.colorDotSize, height: ToolbarLayout.colorDotSize)
             Circle()
-                .stroke(option.innerBorderColor(for: colorScheme), lineWidth: 1.2)
+                .stroke(Color(displayColor.darkerColor()), lineWidth: 1.2)
                 .frame(
                     width: ToolbarLayout.colorDotSize - 2,
                     height: ToolbarLayout.colorDotSize - 2

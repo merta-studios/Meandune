@@ -90,7 +90,12 @@ fragment float4 pencilFragment(Fragment in [[stage_in]],
 
     color = blend(saturate(color), u.tint.rgb, u.tint.a);
     float hidden = smoothstep(u.fog.x, u.fog.y, in.world.z);
-    float alpha = u.opacity * (1.0 - hidden);
-    return float4(color, alpha);
+    float alpha = saturate(u.opacity * (1.0 - hidden));
+    // Premultiplied output (0.0.0.44): the pipeline blends with
+    // factors one/oneMinusSourceAlpha, so the stored RGB is already
+    // color*alpha and the stored alpha is alpha itself. Returning
+    // straight color with an alpha-squared store washed every
+    // fogged/fading pixel toward white instead of real transparency.
+    return float4(color * alpha, alpha);
 }
 """

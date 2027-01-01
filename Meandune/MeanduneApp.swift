@@ -84,6 +84,7 @@ final class MeanduneAppDelegate: UIResponder, UIApplicationDelegate {
 final class MeanduneSceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private var pencilHoverController: PencilHoverController?
+    private var miniWindowDismissalController: MiniWindowDismissalTouchController?
 
     func scene(
         _ scene: UIScene,
@@ -110,6 +111,13 @@ final class MeanduneSceneDelegate: UIResponder, UIWindowSceneDelegate {
         let hoverController = PencilHoverController(state: .shared)
         hoverController.attach(to: window)
         pencilHoverController = hoverController
+        // Passive touch recognizers on the same attach points as the
+        // hover recognizers (window + root view) — the delivery system
+        // that demonstrably reaches every point of the window
+        // (0.0.0.44, owner's hint: reuse the shadow's system).
+        let dismissalController = MiniWindowDismissalTouchController()
+        dismissalController.attach(to: window)
+        miniWindowDismissalController = dismissalController
         self.window = window
         window.makeKeyAndVisible()
     }
@@ -118,6 +126,8 @@ final class MeanduneSceneDelegate: UIResponder, UIWindowSceneDelegate {
         (window as? MultiTouchWindow)?.resetInput()
         pencilHoverController?.detach()
         pencilHoverController = nil
+        miniWindowDismissalController?.detach()
+        miniWindowDismissalController = nil
         PencilHoverOverlayState.shared.reset()
         FloatingWindowManager.shared.dismissImmediately()
         window = nil
@@ -199,6 +209,22 @@ final class CanvasInteractionView: UIView, UIGestureRecognizerDelegate {
            let eventTouches = event?.allTouches,
            eventTouches.contains(where: { FloatingWindowManager.shared.isSwallowedTouch($0) }) {
             return self
+        }
+        // Dismissal feed (0.0.0.44): this hitTest is consulted for every
+        // touch point decision before any pass-through — the same
+        // delivery point whose hover feed (0.0.0.42) made the Pencil
+        // shadow appear everywhere. The sendEvent nets above should
+        // already have fired for this touch; feeding the SAME
+        // idempotent touchBegan here closes the gap on points where
+        // they demonstrably did not (free canvas), without touching
+        // the swallow/classification logic below. X-button deferral
+        // and inside-bubble no-op stay inside touchBegan.
+        if event?.type == .touches, let touchEventTouches = event?.allTouches {
+            for touch in touchEventTouches where touch.phase == .began {
+                FloatingWindowManager.shared.touchBegan(
+                    touch, at: touch.location(in: window), in: window
+                )
+            }
         }
         // Hover feed (0.0.0.42): this hitTest runs for EVERY hover point
         // decision before any pass-through, so feeding the pose here
@@ -298,7 +324,7 @@ final class CanvasInteractionView: UIView, UIGestureRecognizerDelegate {
                 if #available(iOS 17.5, *) { return sender.rollAngle }
                 return 0
             }()
-            state.showHover(
+            state.showRecognizerHover(
                 PencilHoverPoseData(
                     location: sender.location(in: window),
                     altitude: altitude,
@@ -495,6 +521,17 @@ final class MultiTouchWindow: UIWindow {
                 PencilHoverOverlayState.shared.updateHoverTouch(touch, in: self)
             }
         }
+        // Dismissal feed (0.0.0.44): window hitTest runs before any
+        // subview routing for every touch point. Same idempotent
+        // touchBegan as the sendEvent nets — delivery redundancy at a
+        // second guaranteed point, mirroring the hover feed above.
+        if event?.type == .touches, let hitTouches = event?.allTouches {
+            for touch in hitTouches where touch.phase == .began {
+                FloatingWindowManager.shared.touchBegan(
+                    touch, at: touch.location(in: self), in: self
+                )
+            }
+        }
         // NOTE: no dismissal/hover nets and no catcher fallback here
         // (Agent4, 0.0.0.39). The single began-dismissal net lives in
         // sendEvent below (every touch event, before dispatch,
@@ -639,5 +676,105 @@ final class MultiTouchWindow: UIWindow {
         clearTargetSessions()
         knownTouches.removeAllObjects()
         PencilHoverOverlayState.shared.reset()
+    }
+}
+
+// MARK: - Mini-window outside-touch recognizers (0.0.0.44)
+
+/// Passive gesture recognizer that only OBSERVES touches: it never
+/// transitions state, never cancels/delays touches, and forwards every
+/// touch-down/-up in its view's subtree to the floating-window manager.
+/// Attached to the window and the root view — exactly the attach points
+/// of the Pencil hover recognizers whose poses demonstrably arrive at
+/// every point of the window (the shadow appears everywhere), unlike
+/// the sendEvent nets whose canvas delivery kept failing.
+final class MiniWindowOutsideTouchRecognizer: UIGestureRecognizer {
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        forward(touches, phase: .began)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        // Movement never dismisses (only begin/end do), but the manager
+        // keeps no move state — nothing to forward.
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        forward(touches, phase: .ended)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        forward(touches, phase: .cancelled)
+    }
+
+    private func forward(_ touches: Set<UITouch>, phase: UITouch.Phase) {
+        guard let ownerView = view,
+              let window = (ownerView as? UIWindow) ?? ownerView.window else { return }
+        for touch in touches {
+            switch phase {
+            case .began:
+                FloatingWindowManager.shared.touchBegan(
+                    touch, at: touch.location(in: window), in: window
+                )
+            case .ended:
+                FloatingWindowManager.shared.touchEnded(
+                    touch, at: touch.location(in: window), in: window
+                )
+            case .cancelled:
+                FloatingWindowManager.shared.touchCancelled(touch)
+            default:
+                break
+            }
+        }
+    }
+}
+
+/// Owns the two passive dismissal recognizers (window + root view),
+/// mirroring PencilHoverController's attach pattern.
+final class MiniWindowDismissalTouchController: NSObject, UIGestureRecognizerDelegate {
+    private let windowRecognizer = MiniWindowOutsideTouchRecognizer()
+    private let rootRecognizer = MiniWindowOutsideTouchRecognizer()
+    private weak var attachedWindow: UIWindow?
+    private weak var attachedRootView: UIView?
+
+    override init() {
+        super.init()
+        for recognizer in [windowRecognizer, rootRecognizer] {
+            recognizer.cancelsTouchesInView = false
+            recognizer.delaysTouchesBegan = false
+            recognizer.delaysTouchesEnded = false
+            recognizer.allowedTouchTypes = [
+                UITouch.TouchType.direct.rawValue as NSNumber,
+                UITouch.TouchType.pencil.rawValue as NSNumber
+            ]
+            recognizer.delegate = self
+        }
+    }
+
+    func attach(to window: UIWindow) {
+        detach()
+        window.addGestureRecognizer(windowRecognizer)
+        attachedWindow = window
+        if let rootView = window.rootViewController?.view, rootView !== window {
+            rootView.addGestureRecognizer(rootRecognizer)
+            attachedRootView = rootView
+        }
+    }
+
+    func detach() {
+        attachedWindow?.removeGestureRecognizer(windowRecognizer)
+        attachedRootView?.removeGestureRecognizer(rootRecognizer)
+        attachedWindow = nil
+        attachedRootView = nil
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
     }
 }

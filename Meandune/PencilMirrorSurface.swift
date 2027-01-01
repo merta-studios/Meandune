@@ -51,6 +51,7 @@ final class MirrorSurface: MTKView, MTKViewDelegate {
         isMultipleTouchEnabled = true
         // Transparentes Overlay über der App: Pass lädt mit Alpha 0.
         isOpaque = false
+        layer.isOpaque = false
         backgroundColor = .clear
         clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         isUserInteractionEnabled = false
@@ -203,6 +204,7 @@ final class PencilMirrorContainerView: UIView {
         super.init(frame: frame)
         backgroundColor = .clear
         isOpaque = false
+        layer.isOpaque = false
         isUserInteractionEnabled = false
         if let mirrorSurface {
             mirrorSurface.autoresizingMask = [.flexibleWidth, .flexibleHeight]

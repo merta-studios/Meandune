@@ -105,15 +105,18 @@ final class MirrorRenderer {
         descriptor.fragmentFunction = library.makeFunction(name: "pencilFragment")
         descriptor.colorAttachments[0].pixelFormat = pixelFormat
         descriptor.rasterSampleCount = sampleCount
-        // Transparentes Overlay: gerade Farbe mit Alpha über die App
-        // blenden (das Paket-Pass zeichnete den Hintergrund und mischte
-        // im Shader; hier trägt die Pipeline das Mischen).
+        // Transparentes Overlay mit premultiplizierter Ausgabe des
+        // Shaders (0.0.0.44): klassisches "over" mit Faktoren
+        // one/oneMinusSourceAlpha für Farbe UND Alpha. Die früheren
+        // sourceAlpha-Faktoren speicherten alpha² bei bereits
+        // skalierter Farbe — jeder Teil-Alpha-Pixel (Nebel, Fade-in)
+        // wirkte weiß statt durchsichtig.
         descriptor.colorAttachments[0].isBlendingEnabled = true
         descriptor.colorAttachments[0].rgbBlendOperation = .add
         descriptor.colorAttachments[0].alphaBlendOperation = .add
-        descriptor.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
+        descriptor.colorAttachments[0].sourceRGBBlendFactor = .one
         descriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
-        descriptor.colorAttachments[0].sourceAlphaBlendFactor = .sourceAlpha
+        descriptor.colorAttachments[0].sourceAlphaBlendFactor = .one
         descriptor.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
         pencilPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
     }
