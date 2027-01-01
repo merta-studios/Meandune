@@ -538,6 +538,12 @@ final class MultiTouchWindow: UIWindow {
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        // The catcher must be topmost when hit-tested, not only after
+        // layout — a SwiftUI-inserted sibling above it starves canvas
+        // hover/touch feeds intermittently (0.0.0.48).
+        if canvasInteractionViewInstalled, subviews.last !== canvasInteractionView {
+            bringSubviewToFront(canvasInteractionView)
+        }
         // SwiftUI can add controls after the initial layout. Refresh the
         // hierarchy before hit testing so a newly appeared control also accepts
         // a second contact instead of reverting to UIView's default.
@@ -588,7 +594,10 @@ final class MultiTouchWindow: UIWindow {
         // RECOGNIZERS (this window via PencilHoverController, and the
         // topmost CanvasInteractionView) remain pose sources alongside
         // it, all funnelling into the same state.
-        guard event.type == .touches, let allTouches = event.allTouches else {
+        let allTouches = event.type == .touches
+            ? (event.allTouches ?? event.touches(for: self))
+            : nil
+        guard let allTouches else {
             super.sendEvent(event)
             return
         }

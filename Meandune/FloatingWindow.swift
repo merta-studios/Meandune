@@ -113,6 +113,19 @@ enum FloatingWindowAnimation {
     static let openingScale: CGFloat = 0.72
 }
 
+/// Spec for a mini-window's optional top-leading button (0.0.0.48).
+/// The window module renders it; the caller only supplies the icon
+/// (own MeanduneAssets asset) and the actions.
+struct FloatingWindowLeadingButton {
+    let iconName: String
+    /// Short press, when no color picking is attached.
+    var onTap: (() -> Void)? = nil
+    /// When set, the module runs the pipette interaction (hold, drag
+    /// with loupe over a window snapshot, release applies the sampled
+    /// color here); other input is cancelled during the drag.
+    var onColorPicked: ((UIColor) -> Void)? = nil
+}
+
 struct FloatingWindowConfiguration {
     let id = UUID()
     // The identifier is stable across presentations; id is only used to
@@ -125,6 +138,13 @@ struct FloatingWindowConfiguration {
     // the canvas rather than back toward a left/right screen edge.
     let dockSide: ToolbarDockSide?
     let content: AnyView?
+    /// Optional circular button at the window's top-leading corner
+    /// (0.0.0.48, owner: the window module shows it when told to, the
+    /// caller supplies icon + behavior). Color windows use it as the
+    /// pipette: hold + drag over the screen, release applies the
+    /// sampled color via `onColorPicked`; a short press shows the
+    /// red hint module text instead of doing nothing.
+    var leadingButton: FloatingWindowLeadingButton? = nil
 
     static let standardWidth: CGFloat = 320
     static let defaultSize = CGSize(width: standardWidth, height: 240)
@@ -135,7 +155,8 @@ struct FloatingWindowConfiguration {
         size: CGSize = defaultSize,
         direction: FloatingWindowDirection = .generous,
         dockSide: ToolbarDockSide? = nil,
-        content: AnyView? = nil
+        content: AnyView? = nil,
+        leadingButton: FloatingWindowLeadingButton? = nil
     ) {
         self.identifier = identifier ?? title
         self.title = title
@@ -143,6 +164,7 @@ struct FloatingWindowConfiguration {
         self.direction = direction
         self.dockSide = dockSide
         self.content = content
+        self.leadingButton = leadingButton
     }
 }
 
@@ -548,6 +570,18 @@ enum FloatingWindowGeometry {
             break
         }
 
+        // VERRUTSCHT check (0.0.0.48): if the anchor-side desired rect
+        // does not fit within the margins, clamping would displace
+        // the bubble — fill the whole app instead (e.g. app wide
+        // enough but not tall enough for the bubble below its anchor).
+        let fitsHorizontally = x >= horizontalMargin - 0.5
+            && x + size.width <= container.width - horizontalMargin + 0.5
+        let fitsVertically = y >= verticalMargin - 0.5
+            && y + size.height <= container.height - verticalMargin + 0.5
+        if !fitsHorizontally || !fitsVertically {
+            return CGRect(origin: .zero, size: container)
+        }
+
         x = clamp(
             x,
             lower: horizontalMargin,
@@ -895,7 +929,17 @@ struct FloatingWindow: View {
                 .padding(.top, 10)
                 .padding(.trailing, 12)
         }
-        .scaleEffect(appeared ? 1 : FloatingWindowAnimation.openingScale, anchor: animationAnchor)
+        .overlay(alignment: .topLeading) {
+            if let leading = configuration.leadingButton {
+                PipetteButtonRepresentable(spec: leading)
+                    .frame(width: 36, height: 36)
+                    .padding(.top, 10)
+                    .padding(.leading, 12)
+            }
+        }
+        // Full-bleed windows only crossfade in (0.0.0.48) — no size
+        // animation; bubbles keep the opening scale.
+        .scaleEffect(fullBleed ? 1 : (appeared ? 1 : FloatingWindowAnimation.openingScale), anchor: animationAnchor)
         .opacity(appeared ? 1 : 0)
         .onAppear {
             withAnimation(.easeOut(duration: FloatingWindowAnimation.duration)) {
@@ -1051,5 +1095,284 @@ struct FloatingWindowTailOutline: Shape {
         // Deliberately no closing line: the bubble rim is covered by the tail
         // fill, and a base stroke would look like a seam.
         return path
+    }
+}
+
+
+    // MARK: - Optional leading button + pipette (0.0.0.48)
+
+/// Circular glass button hosting the pipette interaction. Short press
+/// shows the red hint; hold + drag runs the loupe over a window
+/// snapshot and applies the sampled color on release. Other input is
+/// cancelled by the long-press recognizer while pipetting.
+private final class PipetteButtonView: UIView, UIGestureRecognizerDelegate {
+    var onTap: (() -> Void)?
+    var onColorPicked: ((UIColor) -> Void)?
+
+    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+    private let iconView = UIImageView()
+    private var longPress: UILongPressGestureRecognizer?
+    private var tapGesture: UITapGestureRecognizer?
+    private var snapshot: UIImage?
+    private var loupe: UIView?
+    private var pressStartInWindow: CGPoint = .zero
+    private var pipetteActive = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        layer.cornerRadius = 18
+        layer.masksToBounds = true
+        layer.borderWidth = 0.5
+        layer.borderColor = UIColor.white.withAlphaComponent(0.35).cgColor
+        blurView.frame = bounds
+        blurView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(blurView)
+        iconView.contentMode = .scaleAspectFit
+        iconView.tintColor = .label
+        addSubview(iconView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) wird nicht verwendet") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        iconView.frame = bounds.insetBy(dx: 8, dy: 8)
+    }
+
+    private var configuredSignature: String?
+
+    func configure(iconName: String, onTap: (() -> Void)?, onColorPicked: ((UIColor) -> Void)?) {
+        self.onTap = onTap
+        self.onColorPicked = onColorPicked
+        // SwiftUI updateUIView runs often; only rebuild recognizers
+        // when the mode/icon actually changed (never mid-press).
+        let signature = iconName + "|" + (onColorPicked != nil ? "pick" : "tap")
+        guard signature != configuredSignature else { return }
+        configuredSignature = signature
+        iconView.image = UIImage(named: iconName)?.withRenderingMode(.alwaysTemplate)
+        if let longPress { removeGestureRecognizer(longPress); self.longPress = nil }
+        if let tapGesture { removeGestureRecognizer(tapGesture); self.tapGesture = nil }
+        if onColorPicked != nil {
+            let recognizer = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+            recognizer.minimumPressDuration = 0.22
+            recognizer.cancelsTouchesInView = true
+            recognizer.delegate = self
+            addGestureRecognizer(recognizer)
+            longPress = recognizer
+        } else {
+            let recognizer = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+            recognizer.delegate = self
+            addGestureRecognizer(recognizer)
+            tapGesture = recognizer
+        }
+    }
+
+    @objc private func handleTap() { onTap?() }
+
+    @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+        guard let window else { return }
+        let location = recognizer.location(in: window)
+        switch recognizer.state {
+        case .began:
+            pressStartInWindow = location
+            snapshot = Self.capture(window)
+            pipetteActive = false
+        case .changed:
+            if !pipetteActive {
+                let distance = hypot(location.x - pressStartInWindow.x,
+                                     location.y - pressStartInWindow.y)
+                guard distance > 14 else { return }
+                pipetteActive = true
+                installLoupe(in: window)
+            }
+            updateLoupe(at: location, in: window)
+        case .ended, .cancelled, .failed:
+            if pipetteActive, let snapshot {
+                if let color = Self.sample(snapshot, at: location, windowBounds: window.bounds) {
+                    onColorPicked?(color)
+                }
+            } else if recognizer.state == .ended {
+                // Short press / hold without dragging: the red hint.
+                let anchor = convert(bounds, to: window)
+                RedHintPresenter.show(
+                    in: window,
+                    text: "Halte mich gedrückt!",
+                    near: anchor
+                )
+            }
+            cleanupPipette()
+        default:
+            break
+        }
+    }
+
+    private func installLoupe(in window: UIWindow) {
+        let loupe = UIView(frame: CGRect(x: 0, y: 0, width: 54, height: 54))
+        loupe.layer.cornerRadius = 27
+        loupe.layer.borderWidth = 2.5
+        loupe.layer.borderColor = UIColor.white.cgColor
+        loupe.layer.shadowColor = UIColor.black.cgColor
+        loupe.layer.shadowOpacity = 0.35
+        loupe.layer.shadowRadius = 5
+        loupe.layer.shadowOffset = CGSize(width: 0, height: 2)
+        loupe.isUserInteractionEnabled = false
+        window.addSubview(loupe)
+        self.loupe = loupe
+    }
+
+    private func updateLoupe(at point: CGPoint, in window: UIWindow) {
+        guard let loupe, let snapshot else { return }
+        if let color = Self.sample(snapshot, at: point, windowBounds: window.bounds) {
+            loupe.backgroundColor = color
+        }
+        let clampedX = min(max(point.x, 27), max(27, window.bounds.width - 27))
+        let clampedY = min(max(point.y - 42, 27), max(27, window.bounds.height - 27))
+        loupe.center = CGPoint(x: clampedX, y: clampedY)
+    }
+
+    private func cleanupPipette() {
+        pipetteActive = false
+        snapshot = nil
+        loupe?.removeFromSuperview()
+        loupe = nil
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { cleanupPipette() }
+    }
+
+    private static func capture(_ window: UIWindow) -> UIImage? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = window.screen.scale
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(bounds: window.bounds, format: format)
+        return renderer.image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+        }
+    }
+
+    /// Samples one pixel of a snapshot at a window-space point.
+    /// Snapshot bytes are RGBA premultiplied; alpha is un-premultiplied.
+    private static func sample(_ image: UIImage, at point: CGPoint, windowBounds: CGRect) -> UIColor? {
+        guard windowBounds.width > 0, windowBounds.height > 0,
+              let cgImage = image.cgImage else { return nil }
+        let pixelX = Int(point.x / windowBounds.width * CGFloat(cgImage.width))
+        let pixelY = Int(point.y / windowBounds.height * CGFloat(cgImage.height))
+        guard pixelX >= 0, pixelY >= 0,
+              pixelX < cgImage.width, pixelY < cgImage.height,
+              let provider = cgImage.dataProvider,
+              let data = provider.data,
+              let bytes = CFDataGetBytePtr(data) else { return nil }
+        let components = cgImage.bitsPerPixel / 8
+        guard components >= 4 else { return nil }
+        let offset = pixelY * cgImage.bytesPerRow + pixelX * components
+        guard offset + 3 < CFDataGetLength(data) else { return nil }
+        var r = CGFloat(bytes[offset])
+        var g = CGFloat(bytes[offset + 1])
+        var b = CGFloat(bytes[offset + 2])
+        let a = CGFloat(bytes[offset + 3])
+        if a > 0, a < 255 {
+            r = min(255, r * 255 / a)
+            g = min(255, g * 255 / a)
+            b = min(255, b * 255 / a)
+        }
+        return UIColor(red: r / 255, green: g / 255, blue: b / 255, alpha: a / 255)
+    }
+}
+
+private struct PipetteButtonRepresentable: UIViewRepresentable {
+    let spec: FloatingWindowLeadingButton
+
+    func makeUIView(context: Context) -> PipetteButtonView {
+        let view = PipetteButtonView(frame: CGRect(x: 0, y: 0, width: 36, height: 36))
+        view.configure(iconName: spec.iconName, onTap: spec.onTap, onColorPicked: spec.onColorPicked)
+        return view
+    }
+
+    func updateUIView(_ uiView: PipetteButtonView, context: Context) {
+        uiView.configure(iconName: spec.iconName, onTap: spec.onTap, onColorPicked: spec.onColorPicked)
+    }
+}
+
+// MARK: - Red hint bubble module (0.0.0.48)
+
+/// Reusable red speech-bubble hint: callers pass only a window, the
+/// message and an anchor rect — layout, tail, timing and dismissal
+/// live here once (owner: several such hints will exist in the app).
+enum RedHintPresenter {
+    private static var currentView: UIView?
+    private static var dismissWorkItem: DispatchWorkItem?
+
+    static func show(in window: UIWindow, text: String, near anchor: CGRect) {
+        dismiss()
+        let label = UILabel()
+        label.text = text
+        label.font = AppTypography.uiFont(size: 14)
+        label.textColor = .white
+        label.numberOfLines = 0
+        label.sizeToFit()
+        let horizontalPadding: CGFloat = 14
+        let verticalPadding: CGFloat = 9
+        let bubbleWidth = label.bounds.width + horizontalPadding * 2
+        let bubbleHeight = label.bounds.height + verticalPadding * 2
+        let red = UIColor(red: 0.86, green: 0.16, blue: 0.14, alpha: 1)
+
+        let bubble = UIView(frame: CGRect(x: 0, y: 0, width: bubbleWidth, height: bubbleHeight))
+        bubble.backgroundColor = red
+        bubble.layer.cornerRadius = 10
+        label.frame = CGRect(
+            x: horizontalPadding, y: verticalPadding,
+            width: label.bounds.width, height: label.bounds.height
+        )
+        bubble.addSubview(label)
+
+        let centerX = min(
+            max(anchor.midX, bubbleWidth / 2 + 8),
+            max(bubbleWidth / 2 + 8, window.bounds.width - bubbleWidth / 2 - 8)
+        )
+        let placeAbove = anchor.minY - bubbleHeight - 14 >= 8
+        let bubbleY = placeAbove
+            ? anchor.minY - bubbleHeight - 14
+            : anchor.maxY + 14
+
+        // Tail: small rotated square overlapping the bubble edge,
+        // pointing at the anchor.
+        let tail = UIView(frame: CGRect(x: 0, y: 0, width: 11, height: 11))
+        tail.backgroundColor = red
+        tail.transform = CGAffineTransform(rotationAngle: .pi / 4)
+        let tailX = min(max(anchor.midX - centerX - 5.5, 10), bubbleWidth - 21)
+        tail.center = CGPoint(
+            x: tailX + 5.5,
+            y: placeAbove ? bubbleHeight - 1 : 1
+        )
+        bubble.addSubview(tail)
+
+        bubble.frame = CGRect(
+            x: centerX - bubbleWidth / 2,
+            y: bubbleY,
+            width: bubbleWidth,
+            height: bubbleHeight
+        )
+        bubble.isUserInteractionEnabled = false
+        bubble.alpha = 0
+        window.addSubview(bubble)
+        currentView = bubble
+        UIView.animate(withDuration: 0.18) { bubble.alpha = 1 }
+
+        let workItem = DispatchWorkItem { dismiss() }
+        dismissWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4, execute: workItem)
+    }
+
+    static func dismiss() {
+        dismissWorkItem?.cancel()
+        dismissWorkItem = nil
+        guard let view = currentView else { return }
+        currentView = nil
+        UIView.animate(withDuration: 0.15, animations: { view.alpha = 0 }) { _ in
+            view.removeFromSuperview()
+        }
     }
 }

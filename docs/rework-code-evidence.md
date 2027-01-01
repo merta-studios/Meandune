@@ -833,3 +833,113 @@ Executed: check_repository.py, test_version.py (5), git diff
 --check, brace balance. Cloud compile via existing 00-ipa.yml temp
 tag. On-device verification still required for every item above;
 the finger/pencil asymmetry theory is explicitly marked as theory.
+
+## Agent4 pass (0.0.0.48) — intermittent-input hardening, displaced-bubble full-bleed + crossfade-only, deferred bar clamp, system-drag reorder with .move proposal (researched), picker darkening/gray-marker/contrast fixes, custom grid in exact grid style with Bearbeiten/Entfernen, Farbcode tab, pipette window button + red-hint module, strict AppTypography rule
+
+User report after .47: dismissal still misses intermittently ("as
+if something blocks input now and then", correlating with the shadow
+not always appearing); full-bleed helps but a bubble still displaces
+when the app is wide but not tall enough, and full-bleed must arrive
+with a crossfade only (no size animation); bar scroll cannot be
+started from the color dots; bar position-after-resize bugs persist
+(incl. crown bug); reorder: keep trying Apple systems without the
+plus, research allowed (the wanted one gives Pencil haptics); color
+cells darken on click (no click animation); spectrum needs the
+grid's shadow, a pure-gray color hides the circle completely until
+touched, circle rim/fill must not clip at edges; custom grid exactly
+like the normal grid with 3 rows, field border without in/out
+animation, plus cell inner border + transparent, "Eigene Farben:"
+title in the app font (rule to be made stricter: ONLY this font),
+centered with a round liquid-glass "Bearbeiten" button on the right
+that becomes green "Fertig", states restored on reopen; edit mode
+tap shows "Entfernen" with the MeanduneAssets trash icon; reordering
+customs not yet; new third segment "Farbcode" (swatch with
+contrast shadow white/black when near background, "HEX:" label, gray
+textbox); new pipette: optional top-leading round liquid-glass
+button in ALL windows via the window module (tell module + give
+icon), placeholder icon first; short press shows red speech-bubble
+"Halte mich gedrückt!" — reusable module taking only position +
+message; hold-drag = pipette, color applied in the window on
+release, no other input while dragging.
+
+### Research (reorder)
+SwiftUI .draggable ALWAYS proposes copy, hence always the green
+plus [1](https://www.reddit.com/r/SwiftUI/comments/1hd0f6t/has_anyone_succeeded_in_making_manual_reordering/).
+The documented removal: .onDrag + .onDrop(of:delegate:) whose
+DropDelegate.dropUpdated returns DropProposal(operation: .move)
+[2](https://www.reddit.com/r/SwiftUI/comments/1jb6mse/how_to_remove_the_plus_button_when_dragging_ios_14/).
+Implemented exactly that (system session incl. Pencil haptics, live
+swap on dropEntered, lifted ColorDot preview); custom long-press
+gesture + jiggle removed.
+
+### Intermittent input / shadow hardening (MeanduneApp.swift)
+Window sendEvent falls back to event.touches(for:) when allTouches
+is nil; canvas catcher is brought to front at hit-test time (not
+only in layout), so a SwiftUI-inserted sibling above it cannot
+starve canvas hover/touch feeds between layouts. No single cause
+could be proven from here; both are cheap guarantees at the proven
+delivery points.
+
+### Full-bleed completeness (FloatingWindow.swift)
+Geometry now also returns the full container when the DESIRED
+anchor-side rect would be displaced by clamping (wide-but-short
+app windows included). Full-bleed views skip the opening scale
+animation (crossfade only).
+
+### Bar (ToolbarView.swift)
+- clampScrollOffset is now deferred one runloop turn: the scroll
+  tracking origins it reads are only fresh after the layout that
+  follows a resize/tool change; synchronously it read stale origins
+  and returned (the .47 clamp-after-resize therefore often did
+  nothing — consistent with the unchanged reports).
+- Color dots lost the custom gesture entirely (system drag now),
+  so bar scrolling can start from them again like from every cell.
+
+### Fonts rule (AGENTS.md, AppTypography.swift, settings view)
+AGENTS.md gained a strict "Schriftart" section: only AppTypography
+(Helvetica Neue) everywhere; dynamic-type text styles and direct
+.system fonts outside AppTypography's documented fallback are
+forbidden. All 7 legacy violations fixed (settings view + picker);
+AppTypography.uiFont(size:) added as the single UIKit source.
+
+### Picker (ColorPalettePickerView.swift)
+- Grid/custom cells use TapGesture instead of Button: no press
+  darkening/animation anywhere on cells.
+- Spectrum: field carries the grid's exact clip+shadow; the marker
+  is an unclipped sibling (rim/fill never cut); a pure gray slot
+  color (max-min RGB < 0.02) hides the marker until the field is
+  touched again.
+- Custom grid restyled to mirror the normal grid (adjacent squares,
+  outer rounding + shadow, 3 rows x 12, capacity 36); plus cell
+  transparent with inner gray strokeBorder, always last, gone when
+  full; field border animation stripped via transaction. Header:
+  "Eigene Farben:" in AppTypography, centered, glass "Bearbeiten"
+  button right (green "Fertig" when active; state in the STORE, so
+  reopening restores it). Edit mode: tap arms "Entfernen" (own
+  loeschen.imageset fetched from merta-studios/MeanduneAssets
+  KlassischeBearbeitung/loeschen.svg); tapping removes. Custom
+  reordering deliberately not built.
+- Farbcode tab: 56pt swatch (white/black contrast shadow only when
+  near the window background), "HEX:" label, gray rounded textbox;
+  valid 6-digit hex applies live; external color changes resync the
+  text unless the field is being edited. Color window 360x540.
+
+### Window module: pipette + red hint (FloatingWindow.swift)
+- FloatingWindowLeadingButton spec on the configuration (icon name
+  + callbacks; module renders it top-leading in EVERY window when
+  told to). PipetteButtonView (UIKit, blur-glass circle): long-press
+  captures a window snapshot, drag shows a loupe with the sampled
+  color (un-premultiplied pixel sampling), release applies via
+  onColorPicked; recognizer cancels other touches during the drag;
+  short press shows the hint. Color windows wire it with the
+  placeholder asset and setColor on the store.
+- RedHintPresenter: reusable module — show(in:text:near:) builds a
+  red bubble with tail, clamps to window margins, auto-dismisses
+  after 2.4s; one hint at a time.
+
+### Verification
+Executed: check_repository.py, test_version.py (5), git diff
+--check, brace balance, font-violation grep (clean outside
+AppTypography). Cloud compile via existing 00-ipa.yml temp tag.
+On-device verification still required for all items; the
+intermittent-input cause is hardened against, not proven.

@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import Combine
+import UniformTypeIdentifiers
 
 enum MainTool: String, CaseIterable {
     case pencil = "Stift"
@@ -206,18 +207,28 @@ enum ToolbarColorOption: String, CaseIterable {
 final class ToolbarColorPaletteStore: ObservableObject {
     @Published var order: [ToolbarColorOption] = ToolbarColorOption.allCases
     @Published var colors: [ToolbarColorOption: UIColor] = ToolbarColorOption.initialSlotColors
-    /// Own colors collected in the picker (0.0.0.47 preparation):
-    /// in-memory only for now — NOT persisted, per owner. Capacity
-    /// is the 3-row x 5-column custom grid; deleting/reordering
-    /// arrives later by owner spec, deliberately not built yet.
+    /// Own colors collected in the picker (0.0.0.47 preparation,
+    /// completed 0.0.0.48): in-memory only — NOT persisted, per
+    /// owner. The grid mirrors the normal color grid with 3 rows
+    /// (12 columns = 36 slots). Reordering customs is deliberately
+    /// NOT built yet (owner will specify later).
     @Published private(set) var customColors: [UIColor] = []
-    static let customColorsCapacity = 15
+    static let customColorsCapacity = 36
+    /// Bearbeiten/Fertig mode of the custom-colors section. Lives in
+    /// the store so the state is RESTORED when a color window is
+    /// reopened (0.0.0.48, owner).
+    @Published var customColorsEditing = false
 
     var canAddCustomColor: Bool { customColors.count < Self.customColorsCapacity }
 
     func addCustomColor(_ color: UIColor) {
         guard canAddCustomColor else { return }
         customColors.append(color)
+    }
+
+    func removeCustomColor(at index: Int) {
+        guard customColors.indices.contains(index) else { return }
+        customColors.remove(at: index)
     }
 
     func color(for option: ToolbarColorOption) -> UIColor {
@@ -810,12 +821,8 @@ struct ToolbarView: View {
     @StateObject private var paletteStore = ToolbarColorPaletteStore()
     /// Raw value of the color currently being dragged (live reorder).
     @State private var draggingColorRaw: String?
-    /// Live drag translation of the lifted color dot (0.0.0.46).
+    /// Kept for the drop finish reset (0.0.0.48 system drag).
     @State private var colorDragTranslation: CGSize = .zero
-    /// Home-Screen jiggle phase while rearranging (0.0.0.47): the
-    /// stationary dots wiggle like iOS edit mode, the dragged one
-    /// stays steady under the finger.
-    @State private var jigglePhase = false
 
     @State private var mainHovered: MainTool?
     @State private var mainPressed: MainTool?
@@ -1215,6 +1222,29 @@ struct ToolbarView: View {
     /// (iOS 18+) and on every width/tool/resize change — "bar got
     /// smaller: check the maximum and scroll back if needed".
     private func clampScrollOffset(
+        visibleSize: CGSize,
+        containerSize: CGSize,
+        dock: ToolbarDockSide,
+        proxy providedProxy: ScrollViewProxy? = nil
+    ) {
+        guard #available(iOS 17.0, *) else { return }
+        // Deferred to the next runloop turn (0.0.0.48): the scroll
+        // tracking origins this clamp reads are only current AFTER
+        // the layout that follows a resize/tool change. Calling it
+        // synchronously inside onChange read stale origins and
+        // silently returned — the leftover offset then shifted the
+        // bar on the next enlarge/tool change (owner crown bug).
+        DispatchQueue.main.async { [self] in
+            performClampScrollOffset(
+                visibleSize: visibleSize,
+                containerSize: containerSize,
+                dock: dock,
+                proxy: providedProxy
+            )
+        }
+    }
+
+    private func performClampScrollOffset(
         visibleSize: CGSize,
         containerSize: CGSize,
         dock: ToolbarDockSide,
@@ -2485,99 +2515,44 @@ struct ToolbarView: View {
             ForEach(Array(paletteStore.order.enumerated()), id: \.element) { _, option in
                 colorButton(option, isActive: isActive)
                     // Press-and-hold to pick up, drag to rearrange —
-                    // Home-Screen style WITHOUT a system drag session
-                    // (0.0.0.46): .45's .onDrag showed a "+" badge on
-                    // the drag (copy semantics of an external session).
-                    // A long-press-sequenced DragGesture lifts the dot
-                    // in place and swaps slots LIVE as its center
-                    // crosses each cell — same Apple feel, no badge,
-                    // no NSItemProvider/dropDestination.
-                    .offset(
-                        x: draggingColorRaw == option.rawValue ? colorDragTranslation.width : 0,
-                        y: draggingColorRaw == option.rawValue ? colorDragTranslation.height : 0
+                    // Apple's SYSTEM drag (0.0.0.48, researched):
+                    // .onDrag opens a real drag session (incl. the
+                    // Pencil lift/drop haptics custom gestures cannot
+                    // produce), and the DropDelegate answers every
+                    // hover with DropProposal(operation: .move), which
+                    // is what removes the "+" copy badge — SwiftUI's
+                    // .draggable/dropDestination always propose .copy
+                    // and therefore always show the plus. Live swap on
+                    // dropEntered like Photos rearranging.
+                    .onDrag {
+                        draggingColorRaw = option.rawValue
+                        return NSItemProvider(object: option.rawValue as NSString)
+                    } preview: {
+                        ColorDot(
+                            displayColor: paletteStore.color(for: option),
+                            isSelected: false,
+                            colorScheme: colorScheme
+                        )
+                        .frame(width: 52, height: 52)
+                    }
+                    .onDrop(
+                        of: [UTType.text],
+                        delegate: ColorSlotDropDelegate(
+                            target: option,
+                            draggedRaw: { draggingColorRaw },
+                            move: { raw, target in _ = moveColorSlot(raw, onto: target) },
+                            finish: {
+                                draggingColorRaw = nil
+                                colorDragTranslation = .zero
+                            }
+                        )
                     )
-                    .scaleEffect(draggingColorRaw == option.rawValue ? 1.12 : 1)
-                    .rotationEffect(.degrees(
-                        draggingColorRaw != nil && draggingColorRaw != option.rawValue
-                            ? (jigglePhase ? 1.3 : -1.3)
-                            : 0
-                    ))
-                    .zIndex(draggingColorRaw == option.rawValue ? 1 : 0)
-                    .simultaneousGesture(colorReorderGesture(for: option))
             }
         }
         .padding(.leading, ToolbarLayout.colorSectionPadding)
         .padding(.trailing, ToolbarLayout.colorTrailingPadding)
         .padding(.vertical, 10)
         .frame(width: ToolbarLayout.colorsSectionWidth, height: ToolbarLayout.sectionHeight)
-    }
-
-    /// Long-press picks the dot up (lifted via offset/scale in the
-    /// grid body), dragging swaps it live into the nearest cell.
-    /// A plain tap never recognizes the long press, so opening the
-    /// color window and selecting colors are unaffected (0.0.0.46).
-    private func colorReorderGesture(for option: ToolbarColorOption) -> some Gesture {
-        LongPressGesture(minimumDuration: 0.35)
-            .sequenced(before: DragGesture(minimumDistance: 0))
-            .onChanged { value in
-                switch value {
-                case .first(true):
-                    draggingColorRaw = option.rawValue
-                    colorDragTranslation = .zero
-                    withAnimation(.easeInOut(duration: 0.09).repeatForever(autoreverses: true)) {
-                        jigglePhase = true
-                    }
-                case .second(true, let drag):
-                    if let drag {
-                        colorDragTranslation = drag.translation
-                        updateLiveColorReorder(option, translation: drag.translation)
-                    }
-                default:
-                    break
-                }
-            }
-            .onEnded { _ in
-                draggingColorRaw = nil
-                colorDragTranslation = .zero
-                withAnimation(nil) { jigglePhase = false }
-            }
-    }
-
-    /// Moves the dragged slot into the cell nearest its current
-    /// center (grid is a fixed 5-column layout, so slot centers are
-    /// computable); the store move animates the swap.
-    private func updateLiveColorReorder(
-        _ option: ToolbarColorOption,
-        translation: CGSize
-    ) {
-        let order = paletteStore.order
-        guard let from = order.firstIndex(of: option) else { return }
-        let pitch = ToolbarLayout.colorButtonSize + ToolbarLayout.gridSpacing
-        let half = ToolbarLayout.colorButtonSize / 2
-        func center(of index: Int) -> CGPoint {
-            CGPoint(
-                x: CGFloat(index % 5) * pitch + half,
-                y: CGFloat(index / 5) * pitch + half
-            )
-        }
-        let resting = center(of: from)
-        let draggedCenter = CGPoint(
-            x: resting.x + translation.width,
-            y: resting.y + translation.height
-        )
-        var nearest = from
-        var best = CGFloat.greatestFiniteMagnitude
-        for index in order.indices {
-            let c = center(of: index)
-            let distance = hypot(c.x - draggedCenter.x, c.y - draggedCenter.y)
-            if distance < best {
-                best = distance
-                nearest = index
-            }
-        }
-        if nearest != from {
-            _ = moveColorSlot(option.rawValue, onto: order[nearest])
-        }
     }
 
     private func slotColor(_ option: ToolbarColorOption) -> UIColor {
@@ -2602,6 +2577,12 @@ struct ToolbarView: View {
             displayColor: slotColor(option),
             windowContent: AnyView(
                 ColorPalettePickerView(store: paletteStore, option: option)
+            ),
+            windowLeadingButton: FloatingWindowLeadingButton(
+                iconName: "platzhalter",
+                onColorPicked: { picked in
+                    paletteStore.setColor(picked, for: option)
+                }
             ),
             interactionEnabled: isActive,
             magneticHoverEnabled: true,
@@ -3390,6 +3371,7 @@ struct ToolbarButton<Content: View>: View {
     let floatingWindowSize: CGSize
     let floatingWindowDirection: FloatingWindowDirection
     let floatingWindowContent: AnyView?
+    let floatingWindowLeadingButton: FloatingWindowLeadingButton?
     let onHoverChanged: (Bool) -> Void
     let onPressedChanged: (Bool) -> Void
     let action: () -> Void
@@ -3423,6 +3405,7 @@ struct ToolbarButton<Content: View>: View {
         floatingWindowSize: CGSize = FloatingWindowConfiguration.defaultSize,
         floatingWindowDirection: FloatingWindowDirection = .generous,
         floatingWindowContent: AnyView? = nil,
+        floatingWindowLeadingButton: FloatingWindowLeadingButton? = nil,
         onHoverChanged: @escaping (Bool) -> Void,
         onPressedChanged: @escaping (Bool) -> Void,
         action: @escaping () -> Void
@@ -3460,6 +3443,7 @@ struct ToolbarButton<Content: View>: View {
         self.floatingWindowSize = floatingWindowSize
         self.floatingWindowDirection = floatingWindowDirection
         self.floatingWindowContent = floatingWindowContent
+        self.floatingWindowLeadingButton = floatingWindowLeadingButton
         self.onHoverChanged = onHoverChanged
         self.onPressedChanged = onPressedChanged
         self.action = action
@@ -3584,7 +3568,8 @@ struct ToolbarButton<Content: View>: View {
                             size: floatingWindowSize,
                             direction: floatingWindowDirection,
                             dockSide: toolbarDockSide,
-                            content: windowContent
+                            content: windowContent,
+                            leadingButton: floatingWindowLeadingButton
                         ),
                         anchorFrame: anchorFrame,
                         in: window,
@@ -3890,6 +3875,8 @@ struct ColorButton: View {
     let option: ToolbarColorOption
     let displayColor: UIColor
     let windowContent: AnyView?
+    /// Optional top-leading window button (pipette in color windows).
+    var windowLeadingButton: FloatingWindowLeadingButton? = nil
     let interactionEnabled: Bool
     let magneticHoverEnabled: Bool
     let isSelected: Bool
@@ -3921,8 +3908,9 @@ struct ColorButton: View {
             contentScale: bounceScale,
             selectionStyle: .neutral,
             floatingWindowTitle: "Farbe",
-            floatingWindowSize: CGSize(width: 360, height: 480), // +40pt: custom-colors section below grid/spectrum (0.0.0.47)
+            floatingWindowSize: CGSize(width: 360, height: 540), // room for grid/spectrum + custom-colors section (0.0.0.48)
             floatingWindowContent: windowContent,
+            floatingWindowLeadingButton: windowLeadingButton,
             onHoverChanged: onHoverChanged,
             onPressedChanged: onPressedChanged,
             action: {
@@ -3952,6 +3940,30 @@ struct ColorButton: View {
                 bounceScale = 1
             }
         }
+    }
+}
+
+/// Drop delegate for color-dot rearranging (0.0.0.48): proposes
+/// .move (no "+" badge — see colorsSection) and swaps live on entry.
+private struct ColorSlotDropDelegate: DropDelegate {
+    let target: ToolbarColorOption
+    let draggedRaw: () -> String?
+    let move: (String?, ToolbarColorOption) -> Void
+    let finish: () -> Void
+
+    func dropEntered(info: DropInfo) {
+        move(draggedRaw(), target)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {}
+
+    func performDrop(info: DropInfo) -> Bool {
+        finish()
+        return true
     }
 }
 

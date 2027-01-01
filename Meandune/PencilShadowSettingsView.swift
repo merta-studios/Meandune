@@ -60,9 +60,9 @@ struct PencilShadowSettingsView: View {
                     GridRow {
                         Text("")
                         Text("Hover aus max. Höhe")
-                            .font(.subheadline.weight(.semibold))
+                            .font(AppTypography.font(size: 15, emphasized: true))
                         Text("Berühren / letzte Höhe")
-                            .font(.subheadline.weight(.semibold))
+                            .font(AppTypography.font(size: 15, emphasized: true))
                     }
                     GridRow {
                         Text("Beginn")
@@ -91,7 +91,7 @@ struct PencilShadowSettingsView: View {
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
                 Text("Version 22")
-                    .font(.footnote.bold())
+                    .font(AppTypography.font(size: 13, emphasized: true))
                 FrameRate(meter: meter)
             }
         }
@@ -100,14 +100,14 @@ struct PencilShadowSettingsView: View {
     private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title)
-                .font(.headline)
+                .font(AppTypography.font(size: 17, emphasized: true))
             content()
         }
     }
 
     private func note(_ text: String) -> some View {
         Text(text)
-            .font(.footnote)
+            .font(AppTypography.font(size: 13))
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -151,7 +151,7 @@ private struct FrameRate: View {
 
     var body: some View {
         Text(meter.rate.map { "\($0) Bilder/s" } ?? " ")
-            .font(.footnote)
+            .font(AppTypography.font(size: 13))
             .monospacedDigit()
             .foregroundStyle(.secondary)
     }
