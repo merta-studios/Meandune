@@ -687,3 +687,72 @@ clear of the title and the top-trailing X in all mini-windows.
 Executed: check_repository.py, test_version.py (5), git diff
 --check, brace balance. Cloud compile via existing 00-ipa.yml temp
 tag. On-device verification still required; not claimed.
+
+## Agent4 pass (0.0.0.46) — color-window crash fix, rendered-frame dismissal classification, no-badge long-press reorder, right-anchored crossfade tool pages, sign-safe fog
+
+User report after .45: mini-window still does not close on free-area
+taps (borrow a piece from the now-everywhere shadow system); bar
+scrolling again explicitly not to be fixed; NEW: tool switching lost
+its right-anchored crossfade ("war schon so, jetzt nicht mehr");
+shadow fog/fade-in still white, not real transparency; reorder
+shows a "+" badge — wants another Apple arrangement without it;
+the color window crashes the app.
+
+### Color window crash (ColorPalettePickerView.swift) — ROOT CAUSE FOUND
+`rows` was declared 10 while `makeGridColors()` generates 9 rows
+(1 gray + 8 color). The grid and nearest-cell search index
+`gridColors[row]` for row 9 → out-of-bounds crash on open. Fixed:
+rows = 9, nearest-cell loop bounded by the generated array count,
+grid height matched to the 12:9 field (248pt).
+
+### Mini-window dismissal (FloatingWindow.swift, MeanduneApp.swift)
+Five delivery nets existed and classification was statically
+consistent, yet on device render and hit rect evidently diverge.
+- The host now reports the ACTUALLY RENDERED bubble frame (window
+  coordinates) to the manager on appear/change; classification
+  (inside/X/tail) prefers that rendered rect over the
+  anchor-recomputed geometry frame, which stays as fallback until
+  the first report. Render and hit-test are now the same rect by
+  construction, whatever the anchor inputs do on device.
+- Window sendEvent began-dismissal loop now iterates the
+  UNFILTERED touch set (like its ended reliability net below)
+  instead of the belongsToWindow-filtered subset — that filter is
+  session cleanup, not dismissal routing.
+- finishDismissal clears dismissalStartedForTouch: UITouch
+  ObjectIdentifiers can be recycled by later touches, and a stale
+  record could block legitimate present() calls.
+
+### Reorder without the "+" badge (ToolbarView.swift)
+45's .onDrag opened a system drag session whose copy badge is the
+"+" the owner saw. Replaced with a long-press-sequenced DragGesture:
+hold lifts the dot in place (offset + scale + zIndex), dragging
+swaps it live into the nearest fixed-grid cell (5-column centers
+computed from ToolbarLayout constants). No NSItemProvider, no
+dropDestination, no badge. Plain taps never recognize the long
+press, so picker opening/selection are unaffected.
+
+### Tool pages (ToolbarView.swift)
+Restored the pre-0.0.0.39 presentation the owner asked for: ZStack
+.trailing alignment (right edge stays put while the container
+width animates) + .opacity crossfade, replacing .39's
+slide-from-trailing. Bar scrolling untouched (explicit owner
+instruction).
+
+### Pencil shadow fog = real transparency (MirrorShaders.swift,
+PencilMirrorSurface.swift, PencilReflectionGeometry.swift)
+- Metal fragment: fog now smoothsteps abs(world.z). The mirrored
+  pose in this integration runs toward negative z (eye z is
+  negated when filling uniforms), so smoothstep(fog, z) sat at 0
+  forever — fog never engaged and the bright tail stayed solid
+  white. abs() engages it under either convention.
+- Surface fill clamps the fog range (persisted settings can
+  violate start < end since didSet does not run while decoding).
+- CPU fallback hidden() made sign-safe the same way.
+
+### Verification
+Executed: check_repository.py, brace balance, git diff --check.
+Cloud compile via existing 00-ipa.yml temp tag. On-device
+verification still required (dismissal, color window no longer
+crashing, reorder without badge, tool crossfade, fog transparency);
+not claimed. Which shadow path (Metal vs CPU fallback) a given
+device takes remains unobservable from here.

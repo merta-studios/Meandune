@@ -617,7 +617,12 @@ final class MultiTouchWindow: UIWindow {
         // inside the bubble is a no-op. The ended/cancelled loops below
         // remain solely for that X-button deferral and run before
         // super.sendEvent, i.e. before the X button's own action.
-        for touch in beganTouches {
+        // Iterate the UNFILTERED touch set like the ended net below:
+        // beganTouches passes touchesForEvent's belongsToWindow filter,
+        // which is a session-cleanup concern, not a dismissal concern —
+        // a canvas touch the filter drops must still close the window
+        // (0.0.0.46).
+        for touch in allTouches where touch.phase == .began {
             FloatingWindowManager.shared.touchBegan(
                 touch, at: touch.location(in: self), in: self
             )

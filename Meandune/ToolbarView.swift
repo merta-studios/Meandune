@@ -797,6 +797,8 @@ struct ToolbarView: View {
     @StateObject private var paletteStore = ToolbarColorPaletteStore()
     /// Raw value of the color currently being dragged (live reorder).
     @State private var draggingColorRaw: String?
+    /// Live drag translation of the lifted color dot (0.0.0.46).
+    @State private var colorDragTranslation: CGSize = .zero
 
     @State private var mainHovered: MainTool?
     @State private var mainPressed: MainTool?
@@ -1405,17 +1407,21 @@ struct ToolbarView: View {
         // empty through three different section constructions while the
         // initially-selected pencil page worked, because it had been
         // visible since launch). Conditional insertion realizes eagerly.
-        // Pages SLIDE (Agent4, 0.0.0.39): the incoming page travels in
-        // from the trailing edge while the outgoing one leaves leading —
-        // a crossfade here read as a smeary blend while interacting.
-        ZStack(alignment: .topLeading) {
+        // Pages CROSSFADE with the right edge anchored (owner,
+        // 0.0.0.46: "beim wechseln von tools sollte alles rechts
+        // stehen bleiben und überblenden — war schon so, jetzt nicht
+        // mehr"). The 0.0.0.39 slide-from-trailing replaced the old
+        // fade and moved the content's resting edge; trailing
+        // alignment keeps the right edge fixed while the container
+        // width animates, and opacity crossfades the pages.
+        ZStack(alignment: .topTrailing) {
             toolPage(for: selectedMainTool)
                 .id(selectedMainTool)
                 .frame(
                     width: toolPageWidth(for: selectedMainTool),
                     height: ToolbarLayout.sectionHeight
                 )
-                .transition(.move(edge: .trailing))
+                .transition(.opacity)
         }
         .frame(
             width: currentToolPageWidth,
@@ -2450,43 +2456,90 @@ struct ToolbarView: View {
             ForEach(Array(paletteStore.order.enumerated()), id: \.element) { _, option in
                 colorButton(option, isActive: isActive)
                     // Press-and-hold to pick up, drag to rearrange —
-                    // the other standard Apple grid arrangement
-                    // (0.0.0.45): native drag session with a lifted
-                    // preview, and LIVE swapping while dragging
-                    // (dropDestination isTargeted moves the slot as
-                    // the drag enters each cell, like Photos/Home
-                    // Screen rearranging) instead of .44's drop-only
-                    // swap. No custom drag geometry.
-                    .onDrag {
-                        draggingColorRaw = option.rawValue
-                        return NSItemProvider(object: option.rawValue as NSString)
-                    } preview: {
-                        ColorDot(
-                            displayColor: paletteStore.color(for: option),
-                            isSelected: false,
-                            colorScheme: colorScheme
-                        )
-                        .frame(width: 52, height: 52)
-                    }
-                    .dropDestination(
-                        for: String.self,
-                        action: { items, _ in
-                            let moved = moveColorSlot(draggingColorRaw ?? items.first, onto: option)
-                            draggingColorRaw = nil
-                            return moved
-                        },
-                        isTargeted: { entered in
-                            if entered {
-                                _ = moveColorSlot(draggingColorRaw, onto: option)
-                            }
-                        }
+                    // Home-Screen style WITHOUT a system drag session
+                    // (0.0.0.46): .45's .onDrag showed a "+" badge on
+                    // the drag (copy semantics of an external session).
+                    // A long-press-sequenced DragGesture lifts the dot
+                    // in place and swaps slots LIVE as its center
+                    // crosses each cell — same Apple feel, no badge,
+                    // no NSItemProvider/dropDestination.
+                    .offset(
+                        x: draggingColorRaw == option.rawValue ? colorDragTranslation.width : 0,
+                        y: draggingColorRaw == option.rawValue ? colorDragTranslation.height : 0
                     )
+                    .scaleEffect(draggingColorRaw == option.rawValue ? 1.12 : 1)
+                    .zIndex(draggingColorRaw == option.rawValue ? 1 : 0)
+                    .simultaneousGesture(colorReorderGesture(for: option))
             }
         }
         .padding(.leading, ToolbarLayout.colorSectionPadding)
         .padding(.trailing, ToolbarLayout.colorTrailingPadding)
         .padding(.vertical, 10)
         .frame(width: ToolbarLayout.colorsSectionWidth, height: ToolbarLayout.sectionHeight)
+    }
+
+    /// Long-press picks the dot up (lifted via offset/scale in the
+    /// grid body), dragging swaps it live into the nearest cell.
+    /// A plain tap never recognizes the long press, so opening the
+    /// color window and selecting colors are unaffected (0.0.0.46).
+    private func colorReorderGesture(for option: ToolbarColorOption) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.35)
+            .sequenced(before: DragGesture(minimumDistance: 0))
+            .onChanged { value in
+                switch value {
+                case .first(true):
+                    draggingColorRaw = option.rawValue
+                    colorDragTranslation = .zero
+                case .second(true, let drag):
+                    if let drag {
+                        colorDragTranslation = drag.translation
+                        updateLiveColorReorder(option, translation: drag.translation)
+                    }
+                default:
+                    break
+                }
+            }
+            .onEnded { _ in
+                draggingColorRaw = nil
+                colorDragTranslation = .zero
+            }
+    }
+
+    /// Moves the dragged slot into the cell nearest its current
+    /// center (grid is a fixed 5-column layout, so slot centers are
+    /// computable); the store move animates the swap.
+    private func updateLiveColorReorder(
+        _ option: ToolbarColorOption,
+        translation: CGSize
+    ) {
+        let order = paletteStore.order
+        guard let from = order.firstIndex(of: option) else { return }
+        let pitch = ToolbarLayout.colorButtonSize + ToolbarLayout.gridSpacing
+        let half = ToolbarLayout.colorButtonSize / 2
+        func center(of index: Int) -> CGPoint {
+            CGPoint(
+                x: CGFloat(index % 5) * pitch + half,
+                y: CGFloat(index / 5) * pitch + half
+            )
+        }
+        let resting = center(of: from)
+        let draggedCenter = CGPoint(
+            x: resting.x + translation.width,
+            y: resting.y + translation.height
+        )
+        var nearest = from
+        var best = CGFloat.greatestFiniteMagnitude
+        for index in order.indices {
+            let c = center(of: index)
+            let distance = hypot(c.x - draggedCenter.x, c.y - draggedCenter.y)
+            if distance < best {
+                best = distance
+                nearest = index
+            }
+        }
+        if nearest != from {
+            _ = moveColorSlot(option.rawValue, onto: order[nearest])
+        }
     }
 
     private func slotColor(_ option: ToolbarColorOption) -> UIColor {

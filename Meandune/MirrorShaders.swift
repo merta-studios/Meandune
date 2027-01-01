@@ -89,7 +89,12 @@ fragment float4 pencilFragment(Fragment in [[stage_in]],
     }
 
     color = blend(saturate(color), u.tint.rgb, u.tint.a);
-    float hidden = smoothstep(u.fog.x, u.fog.y, in.world.z);
+    // Depth BEHIND the glass: the mirrored pose may run toward
+    // negative z in this integration (eye z is negated in the surface),
+    // which left smoothstep at 0 forever — the fog never engaged and
+    // the bright tail stayed solid white (0.0.0.46). abs() makes the
+    // fog engage under either convention; positive-z setups unchanged.
+    float hidden = smoothstep(u.fog.x, u.fog.y, abs(in.world.z));
     float alpha = saturate(u.opacity * (1.0 - hidden));
     // Premultiplied output (0.0.0.44): the pipeline blends with
     // factors one/oneMinusSourceAlpha, so the stored RGB is already

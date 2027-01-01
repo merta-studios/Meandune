@@ -165,6 +165,13 @@ final class FloatingWindowManager: ObservableObject {
     @Published private(set) var isDismissing = false
 
     private weak var window: UIWindow?
+    /// The frame the host ACTUALLY rendered (window coordinates),
+    /// reported back on every host render (0.0.0.46). Classification
+    /// prefers it over the anchor-recomputed geometry frame: whatever
+    /// the anchor/geometry inputs do on device, the rect users tap
+    /// against is the rect they see — render and hit-test cannot
+    /// diverge. Geometry remains the fallback until the first report.
+    private(set) var renderedBubbleFrame: CGRect?
     private var dismissalWorkItem: DispatchWorkItem?
     private var dismissalGeneration = 0
     private var pendingPresentation: PendingPresentation?
@@ -279,6 +286,11 @@ final class FloatingWindowManager: ObservableObject {
         isDismissing = false
     }
 
+    func updateRenderedBubbleFrame(_ frame: CGRect?) {
+        guard renderedBubbleFrame != frame else { return }
+        renderedBubbleFrame = frame
+    }
+
     func updateVisibleFrame(_ frame: CGRect) {
         guard frame.width > 0, frame.height > 0, visibleFrame != frame else { return }
         visibleFrame = frame
@@ -301,6 +313,7 @@ final class FloatingWindowManager: ObservableObject {
         touchesBeganOutsideBubble.removeAll()
         touchesBeganOnCloseButton.removeAll()
         swallowedTouchIDs.removeAll()
+        renderedBubbleFrame = nil
         configuration = nil
         anchorFrame = .zero
         visibleFrame = .zero
@@ -340,6 +353,12 @@ final class FloatingWindowManager: ObservableObject {
         configuration = nil
         anchorFrame = .zero
         visibleFrame = .zero
+        renderedBubbleFrame = nil
+        // A finished dismissal must not leave its touch identity
+        // behind: UITouch ObjectIdentifiers can be RECYCLED by a new
+        // touch after deallocation, and a stale record would then
+        // block a legitimate later present() (0.0.0.46).
+        dismissalStartedForTouch = nil
         window = nil
         isDismissing = false
         if let pending = pendingPresentation {
@@ -363,6 +382,7 @@ final class FloatingWindowManager: ObservableObject {
     /// this rect, read by the single hitTest began-net. Rotation/resize
     /// is handled automatically because window.bounds is read live.
     private func bubbleFrameForHitTesting() -> CGRect? {
+        if let renderedBubbleFrame { return renderedBubbleFrame }
         guard let configuration, let window else { return nil }
         return FloatingWindowGeometry.frame(
             for: configuration,
@@ -632,6 +652,19 @@ struct FloatingWindowHost: View {
                 .position(x: frame.midX, y: frame.midY)
                 .id(configuration.id)
                 .zIndex(3000)
+                // Report the RENDERED bubble rect in window coords so
+                // dismissal classification uses exactly what is drawn
+                // (0.0.0.46) — proxy-local + visibleFrame.min == window.
+                .onAppear {
+                    manager.updateRenderedBubbleFrame(
+                        frame.offsetBy(dx: visibleFrame.minX, dy: visibleFrame.minY)
+                    )
+                }
+                .onChange(of: frame) { newFrame in
+                    manager.updateRenderedBubbleFrame(
+                        newFrame.offsetBy(dx: visibleFrame.minX, dy: visibleFrame.minY)
+                    )
+                }
                 // NOTE: the dismissal rect is computed in the manager
                 // from anchor + configuration + window bounds with the
                 // same geometry function used above — one rect, no probe.
