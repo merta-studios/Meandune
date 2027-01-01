@@ -321,11 +321,10 @@ enum ToolbarLayout {
         naturalWidth(forToolPageWidth: toolPageWidth)
     }
 
-    /// Widest page the bar can show. The scrollable content is padded
-    /// to a fixed width derived from this so UIScrollView's
-    /// contentSize never changes with the selection — a changing
-    /// contentSize makes the scroll view clamp/re-anchor its offset,
-    /// which read as the bar slipping sideways while interacting.
+    /// Widest page the bar can show. Kept for geometry reference; the
+    /// scroll content itself is per-page sized since 0.0.0.43 (see
+    /// toolbarScrollContent), so each page's own width defines its
+    /// scroll maximum and no dead range exists.
     static var maximumPageWidth: CGFloat {
         max(
             toolPageWidth,
@@ -703,12 +702,6 @@ private final class ScrollTrackingBox {
     /// nothing, so per-frame tracking never re-renders the body.
     var contentOrigin: CGPoint?
     var viewportOrigin: CGPoint?
-    /// Debounce token for the settle clamp scheduled from the content
-    /// origin reader (0.0.0.42): every offset change bumps it; only the
-    /// last scheduled check (0.35s after scrolling stops) runs. This
-    /// covers iOS < 18, where onScrollPhaseChange-based idle clamping
-    /// does not exist and over-scroll stayed forever.
-    var clampToken = 0
 }
 
 struct ToolbarView: View {
@@ -1105,13 +1098,13 @@ struct ToolbarView: View {
         }
     }
 
-    /// Clamps the scroll offset to the CURRENT tool page's end. The
-    /// scroll content is padded to the widest (pen) page so its size
-    /// never changes with the selection — without this clamp, narrower
-    /// pages scroll deep into that padding ("can scroll too far for
-    /// every tool except pen"). Runs at scroll-idle and on tool/resize
-    /// changes; mid-gesture the padded range only serves as
-    /// rubber-band headroom, then the clamp glides back.
+    /// Glides the scroll offset back to the CURRENT page's end when it
+    /// exceeds that page's maximum (symmetric edge margins). The
+    /// per-page content width makes this a shrink/resize correction
+    /// rather than a standing range limit: UIScrollView's physical
+    /// maximum already equals the page maximum. Runs at scroll-idle
+    /// (iOS 18+) and on every width/tool/resize change — "bar got
+    /// smaller: check the maximum and scroll back if needed".
     private func clampScrollOffset(
         visibleSize: CGSize,
         containerSize: CGSize,
@@ -1178,7 +1171,6 @@ struct ToolbarView: View {
         case (false, true): [.vertical]
         case (false, false): []
         }
-        let canScroll = !scrollAxes.isEmpty
         let rotation = ToolbarDockGeometry.rotation(for: dock, in: containerSize)
         let contentSize = CGSize(
             width: naturalWidth,
@@ -1195,11 +1187,11 @@ struct ToolbarView: View {
             // hierarchy whenever the bar gained/lost its scrollable
             // overflow (app resize), and the scroll view re-anchored
             // its content — the bar visibly jumped when first touched
-            // after a resize. Total scroll-content width is FIXED
-            // (trailing padding up to fixedScrollContentWidth), so a
-            // scroll-disabled scroll view has nothing to re-anchor on
-            // width changes; the offset clamp below additionally pulls
-            // any over-scroll back to the current page's end.
+            // after a resize. The scroll view therefore always stays
+            // mounted and enabled; its content width is the CURRENT
+            // page's natural width (0.0.0.43), so every page — eraser
+            // included — carries its own physical scroll maximum and
+            // the offset clamp below only glides back after shrinks.
             ScrollViewReader { proxy in
             // Refresh the stored proxy EVERY render (0.0.0.40): a proxy
             // captured once via onAppear can go stale when the scroll
@@ -1227,57 +1219,34 @@ struct ToolbarView: View {
                     )
                 )
                 .padding(.horizontal, horizontalScrollPadding)
-                // Constant total scroll-content width (see
-                // ToolbarLayout.fixedScrollContentWidth): selection
-                // changes grow/shrink the bar inside a fixed-size
-                // scroll content, so the scroll view never
-                // re-anchors and the bar cannot slip.
-                .padding(
-                    .trailing,
-                    max(
-                        0,
-                        ToolbarLayout.fixedScrollContentWidth(
-                            verticalDock: dock == .leading || dock == .trailing
-                        ) - contentSize.width
-                    )
-                )
+                // Per-page scroll content (0.0.0.43, owner's smart
+                // maximum): the content is exactly THIS page's natural
+                // width plus the edge pads, so UIScrollView's own
+                // maximum offset IS the current page's maximum — for
+                // every page, eraser included. The old fixed padding
+                // to the widest (pen) page left a dead scroll range
+                // that only a clamp could tame, and clamps that fire
+                // mid-touch or not at all read as scroll bugs.
+                // Shrinking pages are handled by the offset clamp on
+                // every natural-width change (.onChange below).
                 .padding(.vertical, verticalScrollPadding)
                 // Live offset tracking for the clamp: this background
                 // reader rides the scroll content; its global origin
                 // minus the viewport's (reader below) is the offset.
                 .background(
                     GeometryReader { geo in
-                        // Track the offset AND debounce a settle clamp:
-                        // onScrollPhaseChange-idle exists only on
-                        // iOS 18+, so below that over-scroll into the
-                        // fixed-width padding never glided back (0.0.0.42).
-                        // The token collapses continuous scrolling to one
-                        // check 0.35s after the last offset change. All
-                        // side effects stay inside let _ = { ... }() —
-                        // bare statements are not valid ViewBuilder content.
-                        let _ = {
-                            let origin = geo.frame(in: .global).origin
-                            if scrollTracking.contentOrigin != origin {
-                                scrollTracking.contentOrigin = origin
-                                scrollTracking.clampToken += 1
-                                let token = scrollTracking.clampToken
-                                let box = scrollTracking
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak box] in
-                                    guard let box, box.clampToken == token else { return }
-                                    clampScrollOffset(
-                                        visibleSize: visibleSize,
-                                        containerSize: containerSize,
-                                        dock: dock
-                                    )
-                                }
-                            }
-                        }()
+                        let _ = { scrollTracking.contentOrigin = geo.frame(in: .global).origin }()
                         Color.clear
                     }
                 )
             }
             .frame(width: visibleSize.width, height: visibleSize.height)
-            .scrollDisabled(isDragging || isGripperPressed || !canScroll)
+            // Never hard-disable scrolling (0.0.0.43): each page's
+            // content width defines its own maximum, so the scroll
+            // view is always live and simply has no range when the
+            // page fits. The old !canScroll disable read as "cannot
+            // scroll at all" on exactly those pages.
+            .scrollDisabled(isDragging || isGripperPressed)
             .meanduneOnScrollIdle {
                 // Fresh builder proxy (not the stored copy): the one
                 // guaranteed-live handle at scroll-idle time.
@@ -2065,7 +2034,15 @@ struct ToolbarView: View {
             selectionStyle: .accent,
             selectionNamespace: mainSelectionNamespace,
             selectionID: "main-tool-selection",
-            floatingWindowTitle: tool.rawValue,
+            // Improvised settings window (0.0.0.43): Extras opens the
+            // Pencil shadow settings (PencilShadowSettingsView) in a
+            // taller mini-window; its content is attached in
+            // ToolbarButton below. All other tools keep the empty
+            // standard window.
+            floatingWindowTitle: tool == .extras ? "Pencil-Schatten" : tool.rawValue,
+            floatingWindowSize: tool == .extras
+                ? CGSize(width: 340, height: 430)
+                : FloatingWindowConfiguration.defaultSize,
             onHoverChanged: { hovering in
                 withAnimation(.easeOut(duration: 0.12)) {
                     if hovering {
@@ -2536,6 +2513,11 @@ final class ToolbarInteractionTarget: ObservableObject {
     /// Window-space point of the latest begin(), used to make mini-window
     /// anchor frames robust even if a probe frame is stale under rotation.
     private(set) var beginPointInWindow: CGPoint?
+    /// Identity of the touch that began the latest session. Persists
+    /// after end() (the window ends the session before the Button
+    /// action runs) so present() can refuse reopening by the exact
+    /// touch that dismissed the window (0.0.0.43).
+    private(set) var beginTouchIdentifier: ObjectIdentifier?
     var onBegan: (() -> Void)?
     var onEnded: (() -> Void)?
 
@@ -2646,6 +2628,7 @@ final class ToolbarInteractionTarget: ObservableObject {
         guard isInteractionEnabled, isEnabled else { return false }
         if let touch {
             let key = ObjectIdentifier(touch)
+            beginTouchIdentifier = key
             // UIKit can deliver a duplicate began callback during a transition.
             // It must not add a second count or play duplicate feedback.
             if activeTouchKeys.contains(key) { return true }
@@ -3363,17 +3346,25 @@ struct ToolbarButton<Content: View>: View {
                 // Button action. Do not end another contact on the same target.
                 action()
                 if shouldOpenFloatingWindow, let title = floatingWindowTitle, let window {
+                    // Improvised content (0.0.0.43): the Extras button's
+                    // mini-window carries the Pencil shadow settings
+                    // from the PencilSpiegel22 package.
+                    let windowContent: AnyView? = accessibilityLabel == MainTool.extras.rawValue
+                        ? AnyView(PencilShadowSettingsView())
+                        : nil
                     FloatingWindowManager.shared.present(
                         FloatingWindowConfiguration(
                             identifier: accessibilityLabel,
                             title: title,
                             size: floatingWindowSize,
                             direction: floatingWindowDirection,
-                            dockSide: toolbarDockSide
+                            dockSide: toolbarDockSide,
+                            content: windowContent
                         ),
                         anchorFrame: anchorFrame,
                         in: window,
-                        initiatingTouchPoint: interactionTarget.beginPointInWindow
+                        initiatingTouchPoint: interactionTarget.beginPointInWindow,
+                        initiatingTouchID: interactionTarget.beginTouchIdentifier
                     )
                 }
             } label: {

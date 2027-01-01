@@ -168,11 +168,13 @@ final class FloatingWindowManager: ObservableObject {
     private var dismissalWorkItem: DispatchWorkItem?
     private var dismissalGeneration = 0
     private var pendingPresentation: PendingPresentation?
-    /// The touch (window point + time) that started the current
+    /// The touch (identity, window point + time) that started the current
     /// dismissal, so the button action of that very same touch cannot
     /// reopen the window when it is released after the dismissal
-    /// already finished (press-and-hold on the anchor button).
-    private var dismissalStartedForTouch: (identifier: String, point: CGPoint, date: Date)?
+    /// already finished (press-and-hold on the anchor button). The
+    /// identity is the strong check (0.0.0.43): no time/distance limits,
+    /// so a stale probe point can never let the same touch reopen.
+    private var dismissalStartedForTouch: (identifier: String, point: CGPoint, date: Date, touchID: ObjectIdentifier?)?
     /// Touches (by identity) that began outside the bubble: they already
     /// dismissed at touch-down; tracking only cleans up on release.
     private var touchesBeganOutsideBubble: Set<ObjectIdentifier> = []
@@ -198,8 +200,20 @@ final class FloatingWindowManager: ObservableObject {
         _ configuration: FloatingWindowConfiguration,
         anchorFrame: CGRect,
         in window: UIWindow,
-        initiatingTouchPoint: CGPoint? = nil
+        initiatingTouchPoint: CGPoint? = nil,
+        initiatingTouchID: ObjectIdentifier? = nil
     ) {
+        // Strongest same-touch guard: the touch that began this
+        // dismissal (by identity) can never reopen from its release
+        // action, however long it was held or wherever its probe
+        // frame points. Backstop for the hitTest swallow.
+        if let initiatingTouchID,
+           let dismissal = dismissalStartedForTouch,
+           dismissal.touchID == initiatingTouchID {
+            dismissalStartedForTouch = nil
+            pendingPresentation = nil
+            return
+        }
         if let point = initiatingTouchPoint,
            let dismissal = dismissalStartedForTouch,
            dismissal.identifier == configuration.identifier,
@@ -403,21 +417,18 @@ final class FloatingWindowManager: ObservableObject {
         }
         if bubbleOrTailContains(point) { return }
         touchesBeganOutsideBubble.insert(identifier)
-        // Outside input closes IMMEDIATELY, with no animation (fixed
-        // spec: "gibt's keine Animation, sondern das verschwindet
-        // einfach"). The animated reverse path left a ~0.2s window in
-        // which the same touch could still reach a toolbar button and
-        // reopen/switch the window from its release action — the
-        // measured "clicking free area does not close" failure.
-        // dismissImmediately clears the records below, so they are
-        // re-established after it: the swallow set stops this touch in
-        // hitTest, and dismissalStartedForTouch stays as the present()
-        // backstop if a button action somehow still runs.
-        let closingIdentifier = configuration!.identifier
-        dismissalStartedForTouch = (closingIdentifier, point, Date())
-        dismissImmediately()
-        dismissalStartedForTouch = (closingIdentifier, point, Date())
+        // Outside input closes WITH the reverse animation (owner,
+        // 0.0.0.43: "keine Schließanimation mehr!" was a .42
+        // regression). What broke closing before was never the
+        // animation itself but the same touch still reaching a
+        // toolbar button and reopening/switching from its release
+        // action. That path is now closed twice: this touch is
+        // swallowed in hitTest (land as no-op, press feedback still
+        // plays via the probe session), and present() refuses the
+        // identical touch by identity as a backstop.
         swallowedTouchIDs.insert(identifier)
+        dismissalStartedForTouch = (configuration!.identifier, point, Date(), identifier)
+        dismiss()
     }
 
     /// True for touches that began outside the bubble and closed it:
@@ -438,17 +449,14 @@ final class FloatingWindowManager: ObservableObject {
         } else if configuration != nil,
                   !isInCloseButton(point),
                   !bubbleOrTailContains(point) {
-            // End-net (Agent4, 0.0.0.41; immediate since 0.0.0.42): a
-            // release outside the bubble closes even if the began
-            // routing missed this touch — point-based, independent of
-            // began recording. Immediate like the began net; the
-            // dismissalStartedForTouch record (restored after the
-            // immediate clear) keeps present() from reopening when
-            // this release still reaches a selected button's action.
-            let closingIdentifier = configuration!.identifier
-            dismissalStartedForTouch = (closingIdentifier, point, Date())
-            dismissImmediately()
-            dismissalStartedForTouch = (closingIdentifier, point, Date())
+            // End-net (Agent4, 0.0.0.41): a release outside the bubble
+            // closes even if the began routing missed this touch —
+            // point-based, independent of began recording. Animated
+            // like the began net (0.0.0.43); the identity record
+            // keeps present() from reopening when this release still
+            // reaches a selected button's action.
+            dismissalStartedForTouch = (configuration!.identifier, point, Date(), identifier)
+            dismiss()
         }
     }
 

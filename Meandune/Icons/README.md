@@ -1,6 +1,6 @@
 # Icons der Werkzeugleiste
 
-Quelle: [merta-studios/MeanduneIcons](https://github.com/merta-studios/MeanduneIcons).
+Quelle: [merta-studios/MeanduneAssets](https://github.com/merta-studios/MeanduneAssets).
 Die verwendeten SVGs liegen unverändert in `Source/`. Die PNG-Dateien im
 Xcode-Asset-Katalog sind transparente 1x/2x/3x-Renditions dieser SVGs und sind
 als Template Images angelegt. Es werden keine Apple-SF-Symbole verwendet.

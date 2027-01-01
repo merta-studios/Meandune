@@ -39,7 +39,7 @@ Bei einer Wiederherstellung bleibt die ausdrücklich genannte Version exakt steh
 
 ## Eigene Icons
 
-Die Werkzeugleiste verwendet ausschließlich eigene Icons aus [merta-studios/MeanduneIcons](https://github.com/merta-studios/MeanduneIcons). Apple-eigene Icons und SF Symbols sind nicht zulässig. Für später fehlende Icons ist der dort bereitgestellte `PlatzhalterIcon.PNG` vorgesehen; die Regel steht auch in [AGENTS.md](AGENTS.md).
+Die Werkzeugleiste verwendet ausschließlich eigene Icons aus [merta-studios/MeanduneAssets](https://github.com/merta-studios/MeanduneAssets). Apple-eigene Icons und SF Symbols sind nicht zulässig. Für später fehlende Icons ist der dort bereitgestellte `PlatzhalterIcon.PNG` vorgesehen; die Regel steht auch in [AGENTS.md](AGENTS.md).
 
 ## Lokal öffnen
 

@@ -1236,7 +1236,7 @@ Alternativ: Release-Seite öffnen
 16s | 3 days ago
 22:12
 
-Fang jetzt an die ersten Sachen in der App vorzubereiten. Schreibe erstmal in die Regeln mit rein das zwingend keine Apple icons die Apple vorgibt benutzt werden dürfen sondern nur eigene, und zwar aus diesem repository: ++https://github.com/merta-studios/MeanduneIcons/tree/main++ und ist für bestimmte icons noch kein verfügbares im repo soll dieses verwendet werden: ++https://github.com/merta-studios/MeanduneIcons/blob/main/PlatzhalterIcon.PNG++ und dann fang an eine Werkzeugleiste in der App zu programmieren die ich dir genau beschreibe. Das wird eine riesige Notizen App aber wir entwickeln die App Stück für Stück. Weiteres außer die Werkzeugleiste sollst du noch nicht machen. Im repo findest du die ersten icons die du für die Werkzeugleiste brauchst.
+Fang jetzt an die ersten Sachen in der App vorzubereiten. Schreibe erstmal in die Regeln mit rein das zwingend keine Apple icons die Apple vorgibt benutzt werden dürfen sondern nur eigene, und zwar aus diesem repository: ++https://github.com/merta-studios/MeanduneAssets/tree/main++ und ist für bestimmte icons noch kein verfügbares im repo soll dieses verwendet werden: ++https://github.com/merta-studios/MeanduneAssets/blob/main/PlatzhalterIcon.PNG++ und dann fang an eine Werkzeugleiste in der App zu programmieren die ich dir genau beschreibe. Das wird eine riesige Notizen App aber wir entwickeln die App Stück für Stück. Weiteres außer die Werkzeugleiste sollst du noch nicht machen. Im repo findest du die ersten icons die du für die Werkzeugleiste brauchst.
 
 Die Werkzeugleiste soll eine schwebende, weiße bis ganz leicht hellgraue Bar mit stark abgerundeten Ecken, einer feinen grauen Umrandung und einem weichen, leichten Schatten darunter sein. Sie ist in 5 Bereiche aufgeteilt, die durch dünne, senkrechte graue Trennlinien voneinander getrennt sind:
 
@@ -1592,7 +1592,7 @@ Thought for 5 seconds
 Fertig ✅
 
     Die Werkzeugleiste mit den korrigierten Haupt-Tools ist umgesetzt.
-    Ausschließlich eigene Icons aus MeanduneIcons; Apple-Icons/SF Symbols sind in den Regeln verboten. Der Platzhalter ist als Fallback eingebunden.
+    Ausschließlich eigene Icons aus MeanduneAssets; Apple-Icons/SF Symbols sind in den Regeln verboten. Der Platzhalter ist als Fallback eingebunden.
     Haupt- und Neben-Tools werden unabhängig ausgewählt.
     PR #4 ist gemergt.
     Version: 0.0.0.2 / Build 2
@@ -8721,7 +8721,7 @@ Xcode-Build und XCTest für den finalen Stand sind erfolgreich. Die nach dem Mer
 32m 34s | 18 hours ago
 19:16
 
-textmarker icon ist neu nimm das hier: https://github.com/merta-studios/MeanduneIcons/blob/main/WerkzeugBar/textmarker.svg
+textmarker icon ist neu nimm das hier: https://github.com/merta-studios/MeanduneAssets/blob/main/WerkzeugBar/textmarker.svg
 
 haptisches feedback am apple pencil pro gibt es nur am button links mit den 6 punkten zum ziehen, einmal zum berühren und loslassen, das finde ich cool, mach es aber bitte ein wenig schwächer. und alle anderen buttons sollten auch haptisches feedback haben, haben sie aber nicht. baue es ein.
 
@@ -8743,7 +8743,7 @@ Stopped
 19:36
 BESCHREIBUNG_Schatten.md
 
-textmarker icon ist neu nimm das hier: https://github.com/merta-studios/MeanduneIcons/blob/main/WerkzeugBar/textmarker.svg
+textmarker icon ist neu nimm das hier: https://github.com/merta-studios/MeanduneAssets/blob/main/WerkzeugBar/textmarker.svg
 
 haptisches feedback am apple pencil pro gibt es nur am button links mit den 6 punkten zum ziehen, einmal zum berühren und loslassen, das finde ich cool, mach es aber bitte ein wenig schwächer. und alle anderen buttons sollten auch haptisches feedback haben, haben sie aber nicht. baue es ein.
 
