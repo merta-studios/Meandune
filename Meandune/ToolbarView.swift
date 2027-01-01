@@ -675,14 +675,14 @@ enum ToolbarReadingOrder {
 }
 
 extension View {
-    /// Scroll-idle callback (iOS 17+), no-oped below iOS 17
-    /// (deployment floor 16: there the bar simply keeps its padded
-    /// scroll range, as before).
+    /// Scroll-idle callback (onScrollPhaseChange is iOS 18+), no-oped
+    /// below iOS 18 (deployment floor 16: there the bar simply keeps
+    /// its padded scroll range, as before).
     @ViewBuilder
     func meanduneOnScrollIdle(
         _ action: @escaping () -> Void
     ) -> some View {
-        if #available(iOS 17.0, *) {
+        if #available(iOS 18.0, *) {
             self.onScrollPhaseChange { _, newPhase in
                 if newPhase == .idle { action() }
             }
