@@ -675,24 +675,28 @@ enum ToolbarReadingOrder {
 }
 
 extension View {
-    /// iOS 17 scroll-offset binding plus scroll-idle callback, no-oped
-    /// below iOS 17 (deployment floor 16: there the bar simply keeps
-    /// its padded scroll range, as before).
+    /// Scroll-idle callback (iOS 17+), no-oped below iOS 17
+    /// (deployment floor 16: there the bar simply keeps its padded
+    /// scroll range, as before).
     @ViewBuilder
-    func meanduneScrollClamp(
-        position: Binding<CGPoint?>,
-        onIdle: @escaping () -> Void
+    func meanduneOnScrollIdle(
+        _ action: @escaping () -> Void
     ) -> some View {
         if #available(iOS 17.0, *) {
-            self
-                .scrollPosition(position, anchor: .topLeading)
-                .onScrollPhaseChange { _, newPhase in
-                    if newPhase == .idle { onIdle() }
-                }
+            self.onScrollPhaseChange { _, newPhase in
+                if newPhase == .idle { action() }
+            }
         } else {
             self
         }
     }
+}
+
+/// Non-published storage for the live scroll offset/proxy: writes during
+/// scrolling must not re-render the whole toolbar body every frame.
+private final class ScrollTrackingBox {
+    var offset: CGPoint = .zero
+    var proxy: ScrollViewProxy?
 }
 
 struct ToolbarView: View {
@@ -741,10 +745,11 @@ struct ToolbarView: View {
     @State private var dragSafetyCircleExpired = false
     @State private var lastDragTranslation = CGSize.zero
     @State private var isDragging = false
-    /// ScrollView content offset (iOS 17+ binding; nil = top-leading).
-    /// Used only to clamp the offset to the CURRENT tool page's end so
-    /// narrower pages cannot over-scroll into the pen-width padding.
-    @State private var scrollPosition: CGPoint? = nil
+    /// Live ScrollView content offset, tracked via a named coordinate
+    /// space (works on the iOS 16 floor), plus the ScrollViewProxy used
+    /// to glide the offset back to the current page's end when it
+    /// over-scrolls into the pen-width padding.
+    @State private var scrollTracking = ScrollTrackingBox()
     /// Generation guard for the gripper-drag watchdog (see
     /// finishGripperDrag): a new drag or a completed finish invalidates
     /// any pending watchdog callback.
@@ -1091,14 +1096,14 @@ struct ToolbarView: View {
             (canScrollShort ? ToolbarLayout.edgeMargin : 0)
                 + ToolbarLayout.naturalHeight - visibleSize.height
         )
-        let current = scrollPosition ?? .zero
+        let currentOffset = scrollTracking.offset
         let clamped = CGPoint(
-            x: min(max(current.x, 0), maxX),
-            y: min(max(current.y, 0), maxY)
+            x: min(max(currentOffset.x, 0), maxX),
+            y: min(max(currentOffset.y, 0), maxY)
         )
-        guard clamped != current else { return }
+        guard clamped != currentOffset, let proxy = scrollTracking.proxy else { return }
         withAnimation(.easeOut(duration: 0.25)) {
-            scrollPosition = clamped
+            proxy.scrollTo(clamped, anchor: .topLeading)
         }
     }
 
@@ -1141,6 +1146,7 @@ struct ToolbarView: View {
             // scroll-disabled scroll view has nothing to re-anchor on
             // width changes; the offset clamp below additionally pulls
             // any over-scroll back to the current page's end.
+            ScrollViewReader { proxy in
             ScrollView(
                 scrollAxes.isEmpty ? [.horizontal, .vertical] : scrollAxes,
                 showsIndicators: false
@@ -1175,11 +1181,28 @@ struct ToolbarView: View {
                     )
                 )
                 .padding(.vertical, verticalScrollPadding)
+                // Live offset tracking for the clamp (named space =
+                // unstretched scroll-content origin; the background
+                // geometry reader rides the content).
+                .background(
+                    GeometryReader { geo in
+                        Color.clear
+                            .onChange(of: geo.frame(in: .named("meanduneScroll"))) { frame in
+                                let newOffset = CGPoint(x: -frame.minX, y: -frame.minY)
+                                if newOffset != scrollTracking.offset {
+                                    scrollTracking.offset = newOffset
+                                }
+                            }
+                    }
+                )
             }
             .frame(width: visibleSize.width, height: visibleSize.height)
             .scrollDisabled(isDragging || isGripperPressed || !canScroll)
-            .meanduneScrollClamp(position: $scrollPosition) {
+            .coordinateSpace(name: "meanduneScroll")
+            .meanduneOnScrollIdle {
                 clampScrollOffset(visibleSize: visibleSize)
+            }
+            .onAppear { scrollTracking.proxy = proxy }
             }
         }
         .frame(width: visibleSize.width, height: visibleSize.height)
