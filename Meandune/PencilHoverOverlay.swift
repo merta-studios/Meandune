@@ -48,6 +48,13 @@ final class PencilHoverOverlayState: ObservableObject {
     /// (SwiftUI canvas) is suppressed while a full source is live, so the
     /// two never alternate stale/fresh angles (jitter).
     private var lastFullHoverPoseTime: Date = .distantPast
+    /// When the last RECOGNIZER pose arrived (window/root/canvas hover
+    /// recognizers carry a fresh zOffset; the sendEvent touch feed has
+    /// no zOffset and reuses a stale one). While a recognizer pose is
+    /// fresh, touch-feed poses are ignored (0.0.0.44): over the bar the
+    /// two sources alternated fresh/stale heights every sample and the
+    /// reflection trembled, while on the canvas only the feed runs.
+    private var lastRecognizerHoverTime: Date = .distantPast
 
     private init() {}
 
@@ -163,6 +170,17 @@ final class PencilHoverOverlayState: ObservableObject {
     }
 
 
+    /// A pose from a UIHoverGestureRecognizer (fresh zOffset + angles).
+    /// Marks the recognizer source live so the touch feed (no zOffset)
+    /// steps back instead of alternating heights with it (0.0.0.44).
+    func showRecognizerHover(
+        _ newPose: PencilHoverPoseData,
+        millimetersPerPoint: CGFloat = 1
+    ) {
+        lastRecognizerHoverTime = Date()
+        showHover(newPose, millimetersPerPoint: millimetersPerPoint)
+    }
+
     /// Delayed idle-hide (Agent4, 0.0.0.39): recognizer-end paths call
     /// this instead of hiding immediately. Immediate hides from one
     /// source killed poses other sources were still streaming, which
@@ -171,14 +189,27 @@ final class PencilHoverOverlayState: ObservableObject {
     /// for the whole grace period and no touch session is active.
     /// The feed's regionExited still hides promptly when it arrives;
     /// this is the backstop for recognizer-only delivery.
-    func scheduleHideIfIdle(delay: TimeInterval = 0.35) {
+    func scheduleHideIfIdle(delay: TimeInterval = 0.3) {
         let token = generation
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, self.generation == token,
-                  !self.isTouching,
-                  self.activeHoverTouches.isEmpty,
-                  Date().timeIntervalSince(self.lastFullHoverPoseTime) >= delay
-            else { return }
+            guard let self else { return }
+            // A Pencil contact owns the reflection; touch-end paths
+            // schedule their own hide after release.
+            if self.isTouching { return }
+            let idleFor = Date().timeIntervalSince(self.lastFullHoverPoseTime)
+            if self.generation != token || idleFor < delay {
+                // Poses arrived during the grace period (a stray sample
+                // after regionExited used to cancel the only scheduled
+                // hide forever — the reflection then never faded).
+                // Keep waiting in bounded steps until a full quiet
+                // delay passes with no new pose, then hide below.
+                self.scheduleHideIfIdle(delay: delay)
+                return
+            }
+            // Truly idle — also drop stale hover-touch identities whose
+            // regionExited never arrived (identity churn), which used to
+            // block this hide permanently.
+            self.activeHoverTouches.removeAll()
             self.hoverSessionActive = false
             self.suppressHoverUntilExit = false
             self.hideHover()
@@ -280,6 +311,12 @@ final class PencilHoverOverlayState: ObservableObject {
                 // NOT touching must never be blocked by suppression
                 // left over from an earlier contact/session.
                 suppressHoverUntilExit = false
+            }
+            // Source arbitration (0.0.0.44): a fresh recognizer pose
+            // (with real zOffset) wins over this feed's reused height.
+            // Alternating the two over the bar read as jitter.
+            if Date().timeIntervalSince(lastRecognizerHoverTime) < 0.1 {
+                return
             }
             let hoverDistance = lastHoverAngles?.hoverDistance ?? 0
             let pose = makePose(for: touch, in: view, hoverDistance: hoverDistance)
@@ -518,7 +555,7 @@ final class PencilHoverController: NSObject, UIGestureRecognizerDelegate {
         } else {
             roll = 0
         }
-        state.showHover(
+        state.showRecognizerHover(
             PencilHoverPoseData(
                 location: sender.location(in: view),
                 altitude: altitude,

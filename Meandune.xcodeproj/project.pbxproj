@@ -15,6 +15,7 @@
 		00000000000000000000001A /* FloatingWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000021 /* FloatingWindow.swift */; };
 		00000000000000000000001B /* AppTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000022 /* AppTypography.swift */; };
 		00000000000000000000001C /* PencilHoverOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000023 /* PencilHoverOverlay.swift */; };
+		E8A440000000000000000002 /* ColorPalettePickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A440000000000000000001 /* ColorPalettePickerView.swift */; };
 		E8A430000000000000000002 /* MirrorSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A430000000000000000001 /* MirrorSettings.swift */; };
 		E8A430000000000000000004 /* MirrorMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A430000000000000000003 /* MirrorMath.swift */; };
 		E8A430000000000000000006 /* PencilMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A430000000000000000005 /* PencilMotion.swift */; };
@@ -47,6 +48,7 @@
 		000000000000000000000021 /* FloatingWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingWindow.swift; sourceTree = "<group>"; };
 		000000000000000000000022 /* AppTypography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTypography.swift; sourceTree = "<group>"; };
 		000000000000000000000023 /* PencilHoverOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilHoverOverlay.swift; sourceTree = "<group>"; };
+		E8A440000000000000000001 /* ColorPalettePickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorPalettePickerView.swift; sourceTree = "<group>"; };
 		E8A430000000000000000001 /* MirrorSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MirrorSettings.swift; sourceTree = "<group>"; };
 		E8A430000000000000000003 /* MirrorMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MirrorMath.swift; sourceTree = "<group>"; };
 		E8A430000000000000000005 /* PencilMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilMotion.swift; sourceTree = "<group>"; };
@@ -125,6 +127,7 @@
 				000000000000000000000021 /* FloatingWindow.swift */,
 				000000000000000000000022 /* AppTypography.swift */,
 				000000000000000000000023 /* PencilHoverOverlay.swift */,
+				E8A440000000000000000001 /* ColorPalettePickerView.swift */,
 				E8A430000000000000000001 /* MirrorSettings.swift */,
 				E8A430000000000000000003 /* MirrorMath.swift */,
 				E8A430000000000000000005 /* PencilMotion.swift */,
@@ -283,6 +286,7 @@
 				00000000000000000000001A /* FloatingWindow.swift in Sources */,
 				00000000000000000000001B /* AppTypography.swift in Sources */,
 				00000000000000000000001C /* PencilHoverOverlay.swift in Sources */,
+				E8A440000000000000000002 /* ColorPalettePickerView.swift in Sources */,
 				E8A430000000000000000002 /* MirrorSettings.swift in Sources */,
 				E8A430000000000000000004 /* MirrorMath.swift in Sources */,
 				E8A430000000000000000006 /* PencilMotion.swift in Sources */,
@@ -360,7 +364,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 43;
+				CURRENT_PROJECT_VERSION = 44;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -369,7 +373,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.0.43;
+				MARKETING_VERSION = 0.0.0.44;
 				PRODUCT_BUNDLE_IDENTIFIER = com.merta-studios.Meandune;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = NO;
@@ -381,7 +385,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 43;
+				CURRENT_PROJECT_VERSION = 44;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -390,7 +394,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.0.43;
+				MARKETING_VERSION = 0.0.0.44;
 				PRODUCT_BUNDLE_IDENTIFIER = com.merta-studios.Meandune;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = NO;

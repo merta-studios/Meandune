@@ -223,6 +223,63 @@ struct TopBarButton: View {
     }
 }
 
+/// Improvised floating button (0.0.0.44): opens the Pencil shadow
+/// settings (PencilShadowSettingsView from the PencilSpiegel22 packet)
+/// in a mini-window anchored at the button itself. Same stable
+/// identifier ("Extras") as the Extras toolbar button, so the two
+/// toggle paths stay consistent.
+struct PencilShadowSettingsFloatingButton: UIViewRepresentable {
+    final class Coordinator: NSObject {
+        @objc func tapped(_ sender: UIButton, forEvent event: UIEvent) {
+            guard let window = sender.window else { return }
+            let anchor = sender.convert(sender.bounds, to: window)
+            let touch = event.allTouches?.first
+            FloatingWindowManager.shared.present(
+                FloatingWindowConfiguration(
+                    identifier: MainTool.extras.rawValue,
+                    title: "Pencil-Schatten",
+                    size: CGSize(width: 340, height: 430),
+                    direction: .generous,
+                    dockSide: nil,
+                    content: AnyView(PencilShadowSettingsView())
+                ),
+                anchorFrame: anchor,
+                in: window,
+                initiatingTouchPoint: touch?.location(in: window),
+                initiatingTouchID: touch.map { ObjectIdentifier($0) }
+            )
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .custom)
+        button.setImage(
+            UIImage(named: MainTool.extras.assetName)?.withRenderingMode(.alwaysTemplate),
+            for: .normal
+        )
+        button.tintColor = .label
+        button.backgroundColor = UIColor.secondarySystemBackground.withAlphaComponent(0.88)
+        button.layer.cornerRadius = 26
+        button.layer.borderWidth = 1
+        button.layer.borderColor = UIColor.separator.cgColor
+        button.layer.shadowColor = UIColor.black.cgColor
+        button.layer.shadowOpacity = 0.18
+        button.layer.shadowRadius = 6
+        button.layer.shadowOffset = CGSize(width: 0, height: 2)
+        button.accessibilityLabel = "Pencil-Schatten Einstellungen"
+        button.addTarget(
+            context.coordinator,
+            action: #selector(Coordinator.tapped(_:forEvent:)),
+            for: .touchUpInside
+        )
+        return button
+    }
+
+    func updateUIView(_ uiView: UIButton, context: Context) {}
+}
+
 // UIKit reports the actual window insets, including changes caused by a
 // resize, rotation, or a system bar appearing/disappearing. SwiftUI's environment
 // value is used as an additional lower bound during the first layout pass.
@@ -391,6 +448,15 @@ struct ContentArea: View {
                 Rectangle()
                     .fill(Color.clear)
                     .contentShape(Rectangle())
+                    // Top-bar strip stays uncovered (0.0.0.44): this
+                    // full-window rectangle sits ABOVE AppTopBar in the
+                    // root ZStack and swallowed its SwiftUI continuous
+                    // hover (buttons looked dead on hover while their
+                    // probe press feedback still worked). Insetting the
+                    // hit rect below the docking line leaves the top
+                    // strip to the top-bar buttons; canvas touches there
+                    // are still covered by CanvasInteractionView.
+                    .padding(.top, toolbarInsets.top)
                     // No dismissal gesture here anymore (Agent4): neither
                     // the container gesture (.34 open+close bug) nor a
                     // rectangle gesture is needed — the single net in
@@ -497,6 +563,17 @@ struct ContentView: View {
                 ContentArea(state: contentState, toolbarInsets: toolbarInsets)
                     .frame(width: size.width, height: size.height)
                     .zIndex(3000)
+                // Improvised Pencil-shadow settings button (0.0.0.44,
+                // owner's explicit request): a small always-visible
+                // round button in the bottom-trailing corner opens the
+                // shadow settings mini-window in one tap. It is a real
+                // UIButton so its frame is an exact present() anchor.
+                PencilShadowSettingsFloatingButton()
+                    .frame(width: 52, height: 52)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .padding(.trailing, 18)
+                    .padding(.bottom, 18)
+                    .zIndex(3500)
             }
             .frame(width: size.width, height: size.height)
             .background(
