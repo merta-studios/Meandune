@@ -118,7 +118,21 @@ final class MirrorRenderer {
         descriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
         descriptor.colorAttachments[0].sourceAlphaBlendFactor = .one
         descriptor.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
-        pencilPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        // Depth buffer (0.0.0.47): with depth test/write the NEAREST
+        // fragment owns each pixel, so per-fragment fog alpha becomes
+        // final-image transparency. Before, painter-order blending let
+        // fogged far-side fragments tint over the front surface — the
+        // model looked hollow instead of fading as one image (owner).
+        // Falls back to the painter pipeline if depth creation fails.
+        descriptor.depthAttachmentPixelFormat = .depth32Float
+        descriptor.depthCompareFunction = .lessEqual
+        descriptor.isDepthWriteEnabled = true
+        do {
+            pencilPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        } catch {
+            descriptor.depthAttachmentPixelFormat = .invalid
+            pencilPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        }
     }
 
     /// - Returns: `false`, wenn die Ansicht gerade keine Zeichenfläche hat.

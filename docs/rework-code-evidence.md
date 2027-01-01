@@ -756,3 +756,80 @@ verification still required (dismissal, color window no longer
 crashing, reorder without badge, tool crossfade, fog transparency);
 not claimed. Which shadow path (Metal vs CPU fallback) a given
 device takes remains unobservable from here.
+
+## Agent4 pass (0.0.0.47) — finger dismissal + began-outside-only rule, full-bleed bubble when no room, bar clamp after resize, depth-resolved fog, picker frame/spectrum fixes, custom-colors preparation
+
+User report after .46: mini-window STILL does not close for finger
+(pencil works — new finding); close only when input STARTED outside,
+never when dragged from inside out. Contents may sit a bit higher.
+If the app window is too small (multitasking), the bubble fills the
+screen displaced — instead fill the whole app edge-to-edge (no
+margin/border/shadow) when the bubble has no room. Bar scrolling
+again explicitly not to be fixed; tool-switch crossfade/right-anchor
+still reported broken; bar slides too far up/left after
+enlarge-from-tiny and shrink-tool-grow sequences (crown bug: widens
+further left on switching to a longer tool). Shadow does not appear
+hovering free area; fog makes the MODEL transparent (far side shows
+through) instead of the final image. Reorder: keep trying Apple
+systems without the plus (the wanted one gives Pencil haptics).
+Color window: selection frame instant (no hover/click animation),
+rounded, not clipped by the field (sole exception); spectrum circle
+jitters while dragging and cannot reach edges with its center;
+spectrum center = normal hue, left = complete white; compress
+spectrum to grid size. Preparation for own colors: "Eigene Farben:"
+label + 3-row grid, initially one special gray-bordered plus
+rectangle (last position, disappears when full); tap adds current
+slot color; not persisted; delete/reorder later by owner spec;
+selected custom color carries the selection frame and is tappable.
+
+### Dismissal (FloatingWindow.swift, MeanduneApp.swift)
+- Removed the 0.0.0.41 release-outside end-net: closing now happens
+  only for touches that BEGAN outside (plus the X deferral) — a
+  begun-inside drag-out release no longer closes (owner spec).
+- hitTest feeds (canvas + window) fall back to event.touches(for:)
+  when allTouches is unavailable at hit-test time. Working theory
+  for the pencil/finger asymmetry: the Pencil's touch is
+  pre-associated by preceding hover hit-tests, a finger's is not,
+  so allTouches-dependent feeds can miss finger began events.
+### Full-bleed bubble (FloatingWindow.swift)
+Geometry returns the full container rect when the configured bubble
+size no longer fits beside margins; the view then renders without
+rounded corners, border, shadow or tail (Rectangle fill).
+### Bar position after resize (ToolbarView.swift)
+systemInsets changes now also run clampScrollOffset after
+resizeContainer: when the content fits after growing, maxima
+collapse to 0 and the offset returns to center instead of keeping a
+leftover small-window offset (the left/up drift in the
+enlarge/shrink/tool/grow sequences). Scroll behavior itself
+untouched per owner instruction.
+### Shadow fog on the final image (MirrorRenderer.swift,
+PencilMirrorSurface.swift)
+Depth attachment (.depth32Float, lessEqual, depth write) on the
+Metal pipeline (with painter fallback if creation fails): the
+nearest fragment owns each pixel, so fog alpha now fades the
+composed image instead of letting fogged far-side fragments tint
+over the front surface. MTKView surface requests the depth format.
+### Picker (ColorPalettePickerView.swift, ToolbarView.swift)
+- Grid selection frame: rounded-rectangle stroke as an unclipped
+  sibling overlay above the field, transaction animation stripped
+  (instant, no hover/click animation).
+- Spectrum: height = grid height; mapping white (left) -> normal
+  hue (center) -> black (right); marker follows the exact drag
+  point while scrubbing (no sampling jitter) and its center may
+  reach the field edges (inset clamp removed).
+- Custom colors: store.customColors (in-memory, capacity 15 =
+  3 rows x 5); label "Eigene Farben:" under grid/spectrum; plus
+  rectangle (own "plus" asset, gray inner border) always last,
+  gone when full; tap appends current slot color; collected colors
+  tappable with selection frame. Color window grows to 360x480.
+- Reorder iteration: Home-Screen jiggle added to the long-press
+  drag (stationary dots wiggle, dragged one steady). Still no
+  system drag session (no plus); the Pencil-haptic system-drag
+  variant needs UIKit drag interaction on the dots and remains a
+  deliberate next iteration, not risked alongside the crash fixes.
+
+### Verification
+Executed: check_repository.py, test_version.py (5), git diff
+--check, brace balance. Cloud compile via existing 00-ipa.yml temp
+tag. On-device verification still required for every item above;
+the finger/pencil asymmetry theory is explicitly marked as theory.

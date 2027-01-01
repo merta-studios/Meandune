@@ -25,6 +25,10 @@ struct ColorPalettePickerView: View {
     @ObservedObject var store: ToolbarColorPaletteStore
     let option: ToolbarColorOption
     @State private var mode: Mode = .grid
+    /// Exact finger position while scrubbing the spectrum (0.0.0.47):
+    /// the marker follows it 1:1 instead of snapping to the coarse
+    /// nearest-sample grid, which read as total jitter.
+    @State private var spectrumDragPoint: CGPoint?
 
     private enum Mode {
         case grid
@@ -56,6 +60,77 @@ struct ColorPalettePickerView: View {
             case .spectrum:
                 spectrumView
             }
+
+            // Preparation for the own color system (0.0.0.47, owner):
+            // collected colors live in the store (in-memory only for
+            // now). Deleting/reordering comes later by owner spec —
+            // deliberately not built yet.
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Eigene Farben:")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                customColorsGrid
+            }
+        }
+    }
+
+    /// 3 rows x 5 columns of collected colors. The plus rectangle is
+    /// always LAST and disappears once all 15 slots are full; tapping
+    /// it appends the current slot color. A collected color tapped
+    /// becomes the slot color and carries the selection frame.
+    private var customColorsGrid: some View {
+        LazyVGrid(
+            columns: Array(
+                repeating: GridItem(.fixed(56), spacing: 8),
+                count: 5
+            ),
+            alignment: .leading,
+            spacing: 8
+        ) {
+            ForEach(Array(store.customColors.enumerated()), id: \.offset) { index, custom in
+                let isSelected = color.isEqual(custom)
+                Button {
+                    store.setColor(custom, for: option)
+                } label: {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(custom))
+                        .frame(width: 56, height: 44)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(
+                                    isSelected
+                                        ? (luminance(custom) > 0.55 ? Color.black : Color.white)
+                                        : Color.clear,
+                                    lineWidth: 3
+                                )
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(hexLabel(custom))
+            }
+            if store.canAddCustomColor {
+                Button {
+                    store.addCustomColor(color)
+                } label: {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.gray.opacity(0.15))
+                        .frame(width: 56, height: 44)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(Color.gray, lineWidth: 2)
+                        )
+                        .overlay {
+                            Image("plus")
+                                .renderingMode(.template)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 20, height: 20)
+                                .foregroundStyle(Color.gray)
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Aktuelle Farbe zu Eigenen Farben hinzufügen")
+            }
         }
     }
 
@@ -65,36 +140,42 @@ struct ColorPalettePickerView: View {
         GeometryReader { proxy in
             let cell = proxy.size.width / CGFloat(Self.columns)
             let selected = nearestGridCell(to: color)
-            VStack(spacing: 0) {
-                ForEach(0..<Self.rows, id: \.self) { row in
-                    HStack(spacing: 0) {
-                        ForEach(0..<Self.columns, id: \.self) { column in
-                            let cellColor = Self.gridColors[row][column]
-                            let isSelected = selected.row == row && selected.column == column
-                            Button {
-                                store.setColor(cellColor, for: option)
-                            } label: {
-                                Rectangle()
-                                    .fill(Color(cellColor))
-                                    .frame(width: cell, height: cell)
-                                    .overlay(
-                                        Rectangle()
-                                            .stroke(
-                                                isSelected
-                                                    ? selectionFrameColor(for: selected)
-                                                    : Color.clear,
-                                                lineWidth: 3
-                                            )
-                                    )
+            ZStack(alignment: .topLeading) {
+                VStack(spacing: 0) {
+                    ForEach(0..<Self.rows, id: \.self) { row in
+                        HStack(spacing: 0) {
+                            ForEach(0..<Self.columns, id: \.self) { column in
+                                let cellColor = Self.gridColors[row][column]
+                                Button {
+                                    store.setColor(cellColor, for: option)
+                                } label: {
+                                    Rectangle()
+                                        .fill(Color(cellColor))
+                                        .frame(width: cell, height: cell)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(hexLabel(cellColor))
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(hexLabel(cellColor))
                         }
                     }
                 }
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .shadow(color: Color.black.opacity(0.28), radius: 10, x: 0, y: 4)
+
+                // Selection frame (0.0.0.47, owner): appears INSTANTLY
+                // (no fade/hover/click animation), is ROUNDED, and is
+                // the one element allowed to leave the field rect —
+                // it sits OUTSIDE the clipped field as a sibling, so
+                // edge cells show the full frame instead of a clipped
+                // half. Animations are stripped for this subtree.
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(selectionFrameColor(for: selected), lineWidth: 3)
+                    .frame(width: cell, height: cell)
+                    .offset(x: CGFloat(selected.column) * cell,
+                            y: CGFloat(selected.row) * cell)
+                    .allowsHitTesting(false)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .shadow(color: Color.black.opacity(0.28), radius: 10, x: 0, y: 4)
+            .transaction { $0.animation = nil }
         }
         .frame(height: gridHeight)
     }
@@ -113,7 +194,7 @@ struct ColorPalettePickerView: View {
     private var spectrumView: some View {
         GeometryReader { proxy in
             let size = proxy.size
-            let marker = nearestSpectrumPoint(to: color, in: size)
+            let marker = spectrumDragPoint ?? nearestSpectrumPoint(to: color, in: size)
             ZStack(alignment: .topLeading) {
                 Canvas { context, canvasSize in
                     let strips = 120
@@ -158,23 +239,41 @@ struct ColorPalettePickerView: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
+                        spectrumDragPoint = CGPoint(
+                            x: min(max(value.location.x, 0), size.width),
+                            y: min(max(value.location.y, 0), size.height)
+                        )
                         setSpectrumColor(at: value.location, in: size)
+                    }
+                    .onEnded { _ in
+                        spectrumDragPoint = nil
                     }
             )
             .accessibilityLabel("Spektrum")
         }
-        .frame(height: 272)
+        .frame(height: gridHeight)
     }
 
-    /// One spectrum field color: hue around, saturation AND brightness
-    /// both fall from 1 (left) to 0 (right, full black) — saturation is
-    /// represented as the horizontal axis (0.0.0.45).
+    /// One spectrum field color (0.0.0.47, owner mapping): LEFT is
+    /// complete white (brightest, no saturation), the CENTER is the
+    /// normal hue (full saturation, full brightness), RIGHT is full
+    /// black. Left half builds saturation white->hue at full
+    /// brightness; right half darkens hue->black at full saturation.
     private func spectrumColor(hue: CGFloat, t: CGFloat) -> UIColor {
         let clamped = min(max(t, 0), 1)
+        let saturation: CGFloat
+        let brightness: CGFloat
+        if clamped < 0.5 {
+            saturation = clamped * 2
+            brightness = 1
+        } else {
+            saturation = 1
+            brightness = 1 - (clamped - 0.5) * 2
+        }
         return UIColor(
             hue: hue,
-            saturation: 1 - clamped,
-            brightness: 1 - clamped,
+            saturation: saturation,
+            brightness: brightness,
             alpha: 1
         )
     }
@@ -204,9 +303,10 @@ struct ColorPalettePickerView: View {
                 }
             }
         }
+        // Center may reach the very edge (0.0.0.47) — no radius inset.
         return CGPoint(
-            x: min(max(best.x, 15), size.width - 15),
-            y: min(max(best.y, 15), size.height - 15)
+            x: min(max(best.x, 0), size.width),
+            y: min(max(best.y, 0), size.height)
         )
     }
 
