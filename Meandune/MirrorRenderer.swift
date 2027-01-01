@@ -52,6 +52,9 @@ enum MirrorError: LocalizedError {
 final class MirrorRenderer {
     private let queue: MTLCommandQueue
     private let pencilPipeline: MTLRenderPipelineState
+    /// Depth test/write state for the depth pipeline (0.0.0.47);
+    /// nil when the painter fallback pipeline is in use.
+    private let depthStencilState: MTLDepthStencilState?
     /// Mit der flachen Seite und ganz rund; der Schriftzug sitzt nur auf der flachen.
     private let flatMesh: Mesh
     private let roundMesh: Mesh
@@ -125,13 +128,18 @@ final class MirrorRenderer {
         // model looked hollow instead of fading as one image (owner).
         // Falls back to the painter pipeline if depth creation fails.
         descriptor.depthAttachmentPixelFormat = .depth32Float
-        descriptor.depthCompareFunction = .lessEqual
-        descriptor.isDepthWriteEnabled = true
+        // Compare/write live on the depth-stencil descriptor, not the
+        // pipeline descriptor (0.0.0.47 compile fix).
+        let depthDescriptor = MTLDepthStencilDescriptor()
+        depthDescriptor.depthCompareFunction = .lessEqual
+        depthDescriptor.isDepthWriteEnabled = true
         do {
             pencilPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+            depthStencilState = device.makeDepthStencilState(descriptor: depthDescriptor)
         } catch {
             descriptor.depthAttachmentPixelFormat = .invalid
             pencilPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+            depthStencilState = nil
         }
     }
 
@@ -150,6 +158,9 @@ final class MirrorRenderer {
 
         let mesh = uniforms.variant.y > 0.5 ? roundMesh : flatMesh
         encoder.setRenderPipelineState(pencilPipeline)
+        if let depthStencilState {
+            encoder.setDepthStencilState(depthStencilState)
+        }
         encoder.setCullMode(.back)
         encoder.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
         encoder.setVertexBytes(&uniforms, length: length, index: 1)
