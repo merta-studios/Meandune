@@ -21,13 +21,133 @@ import UIKit
 /// (ObservableObject): Änderungen am Slot werden sofort neu
 /// gezeichnet — eine von außen erzeugte manuelle Binding wurde vom
 /// Fenster-Host nicht neu evaluiert (0.0.0.44-Bug).
+/// Per-corner radii for field shapes (0.0.0.49): 6pt default, the
+/// field's 14pt exactly on corners touching the field edge.
+private struct FieldCornerRadii {
+    var topLeading: CGFloat = 6
+    var topTrailing: CGFloat = 6
+    var bottomLeading: CGFloat = 6
+    var bottomTrailing: CGFloat = 6
+}
+
+private struct FieldCornerRoundedRect: Shape {
+    var radii: FieldCornerRadii
+
+    func path(in rect: CGRect) -> Path {
+        let width = rect.width
+        let height = rect.height
+        let tl = min(radii.topLeading, width / 2, height / 2)
+        let tr = min(radii.topTrailing, width / 2, height / 2)
+        let br = min(radii.bottomTrailing, width / 2, height / 2)
+        let bl = min(radii.bottomLeading, width / 2, height / 2)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + tl, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - tr, y: rect.minY))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.maxX, y: rect.minY + tr),
+            control: CGPoint(x: rect.maxX, y: rect.minY)
+        )
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - br))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.maxX - br, y: rect.maxY),
+            control: CGPoint(x: rect.maxX, y: rect.maxY)
+        )
+        path.addLine(to: CGPoint(x: rect.minX + bl, y: rect.maxY))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.minX, y: rect.maxY - bl),
+            control: CGPoint(x: rect.minX, y: rect.maxY)
+        )
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + tl))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.minX + tl, y: rect.minY),
+            control: CGPoint(x: rect.minX, y: rect.minY)
+        )
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// Outline of a PREFIX-filled field (cells fill left-to-right,
+/// top-to-bottom): a staircase polygon whose OUTER corners carry
+/// the field radius while inner step corners stay sharp
+/// (0.0.0.49 auto corner rounding by occupancy).
+private struct OccupiedFieldShape: Shape {
+    let occupied: Int
+    let columns: Int
+    let radius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        guard occupied > 0, rect.width > 0 else { return Path() }
+        let cell = rect.width / CGFloat(columns)
+        let rows = (occupied + columns - 1) / columns
+        func rowWidth(_ row: Int) -> Int { min(columns, occupied - row * columns) }
+        func point(_ column: CGFloat, _ row: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + column * cell, y: rect.minY + row * cell)
+        }
+        // Clockwise outline from the top-leading corner; the flag
+        // marks convex corners (rounded) vs concave steps (sharp).
+        var vertices: [(CGPoint, Bool)] = []
+        vertices.append((point(0, 0), true))
+        vertices.append((point(CGFloat(rowWidth(0)), 0), true))
+        for row in 0..<rows {
+            if row < rows - 1 {
+                vertices.append((point(CGFloat(rowWidth(row)), CGFloat(row + 1)), true))
+                vertices.append((point(CGFloat(rowWidth(row + 1)), CGFloat(row + 1)), false))
+            } else {
+                vertices.append((point(CGFloat(rowWidth(row)), CGFloat(rows)), true))
+            }
+        }
+        vertices.append((point(0, CGFloat(rows)), true))
+
+        func direction(from a: CGPoint, to b: CGPoint) -> CGVector {
+            let dx = b.x - a.x
+            let dy = b.y - a.y
+            let length = max(hypot(dx, dy), 0.001)
+            return CGVector(dx: dx / length, dy: dy / length)
+        }
+
+        var path = Path()
+        let count = vertices.count
+        for index in 0..<count {
+            let (vertex, convex) = vertices[index]
+            let previous = vertices[(index + count - 1) % count].0
+            let next = vertices[(index + 1) % count].0
+            if convex {
+                let inDirection = direction(from: previous, to: vertex)
+                let outDirection = direction(from: vertex, to: next)
+                let inLength = hypot(vertex.x - previous.x, vertex.y - previous.y)
+                let outLength = hypot(next.x - vertex.x, next.y - vertex.y)
+                let cornerRadius = min(radius, 0.45 * min(inLength, outLength))
+                let entry = CGPoint(
+                    x: vertex.x - inDirection.dx * cornerRadius,
+                    y: vertex.y - inDirection.dy * cornerRadius
+                )
+                let exit = CGPoint(
+                    x: vertex.x + outDirection.dx * cornerRadius,
+                    y: vertex.y + outDirection.dy * cornerRadius
+                )
+                if index == 0 {
+                    path.move(to: exit)
+                } else {
+                    path.addLine(to: entry)
+                    path.addQuadCurve(to: exit, control: vertex)
+                }
+            } else if index == 0 {
+                path.move(to: vertex)
+            } else {
+                path.addLine(to: vertex)
+            }
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+
 struct ColorPalettePickerView: View {
     @ObservedObject var store: ToolbarColorPaletteStore
     let option: ToolbarColorOption
     @Environment(\.colorScheme) private var colorScheme
     @State private var mode: Mode = .grid
-    /// Custom color tapped in Bearbeiten mode, awaiting "Entfernen".
-    @State private var removalSelection: Int?
     /// Hex text field state (Farbcode tab, 0.0.0.48).
     @State private var hexText = ""
     @FocusState private var hexFocused: Bool
@@ -73,6 +193,20 @@ struct ColorPalettePickerView: View {
 
             customColorsSection
         }
+        // Fluid window height (0.0.0.49): report this root's height
+        // to the window module; the bubble follows the content
+        // (custom-color rows change the height automatically).
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: FloatingWindowContentHeightKey.self,
+                    value: proxy.size.height
+                )
+            }
+        )
+        .onPreferenceChange(FloatingWindowContentHeightKey.self) { height in
+            FloatingWindowManager.shared.reportContentHeight(height)
+        }
     }
 
     // MARK: - Eigene Farben (0.0.0.48: exact grid style, 3 rows)
@@ -84,94 +218,117 @@ struct ColorPalettePickerView: View {
     /// the "Entfernen" bar instead of applying the color.
     private var customColorsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ZStack {
+            // Title LEFT (0.0.0.49, owner — supersedes the centered
+            // 0.0.0.48 layout). "Bearbeiten" is hidden while there
+            // are no custom colors, and editing is forced off then.
+            HStack(alignment: .center) {
                 Text("Eigene Farben:")
                     .font(AppTypography.font(size: 15))
-                    .frame(maxWidth: .infinity, alignment: .center)
-                HStack {
-                    Spacer()
+                Spacer()
+                if !store.customColors.isEmpty {
                     editModeButton
                 }
             }
 
             customColorsGrid
-
-            if store.customColorsEditing, removalSelection != nil {
-                HStack {
-                    Spacer()
-                    removeColorButton
-                    Spacer()
-                }
-            }
         }
-        .onChange(of: store.customColorsEditing) { editing in
-            if !editing { removalSelection = nil }
+        .onChange(of: store.customColors.count) { count in
+            if count == 0 { store.customColorsEditing = false }
         }
     }
 
+    @ViewBuilder
     private var editModeButton: some View {
-        Button {
-            store.customColorsEditing.toggle()
-            if !store.customColorsEditing { removalSelection = nil }
-        } label: {
-            Text(store.customColorsEditing ? "Fertig" : "Bearbeiten")
-                .font(AppTypography.font(size: 15))
-                .foregroundStyle(
-                    store.customColorsEditing
-                        ? Color.white
-                        : ToolbarColors.icon(for: colorScheme)
-                )
-                .padding(.horizontal, 16)
-                .padding(.vertical, 7)
-                .background(
-                    Capsule()
-                        .fill(
-                            store.customColorsEditing
-                                ? Color.green
-                                : Color.gray.opacity(0.25)
-                        )
-                )
+        if #available(iOS 26.0, *) {
+            // Real Liquid Glass exactly like the window X button
+            // (0.0.0.49, owner): system .glass style, capsule shape.
+            Button {
+                store.customColorsEditing.toggle()
+            } label: {
+                Text(store.customColorsEditing ? "Fertig" : "Bearbeiten")
+                    .font(AppTypography.font(size: 15))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 7)
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
+            .tint(store.customColorsEditing ? Color.green : Color.clear)
+            .accessibilityLabel("Eigene Farben bearbeiten")
+        } else {
+            Button {
+                store.customColorsEditing.toggle()
+            } label: {
+                Text(store.customColorsEditing ? "Fertig" : "Bearbeiten")
+                    .font(AppTypography.font(size: 15))
+                    .foregroundStyle(
+                        store.customColorsEditing
+                            ? Color.white
+                            : ToolbarColors.icon(for: colorScheme)
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 7)
+                    .background(
+                        Capsule()
+                            .fill(
+                                store.customColorsEditing
+                                    ? Color.green
+                                    : Color.gray.opacity(0.25)
+                            )
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Eigene Farben bearbeiten")
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Eigene Farben bearbeiten")
     }
 
-    private var removeColorButton: some View {
-        Button {
-            if let index = removalSelection {
-                store.removeCustomColor(at: index)
-                removalSelection = nil
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Image("loeschen")
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 16, height: 16)
-                Text("Entfernen")
-                    .font(AppTypography.font(size: 15))
-            }
-            .foregroundStyle(Color.white)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 7)
-            .background(Capsule().fill(Color.red.opacity(0.9)))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Ausgewählte eigene Farbe entfernen")
+    /// Occupied cells of the custom field: the custom colors plus
+    /// the plus cell (always last, gone when full).
+    private var customOccupiedCount: Int {
+        store.customColors.count + (store.canAddCustomColor ? 1 : 0)
+    }
+
+    private var customRows: Int {
+        max(1, (customOccupiedCount + 11) / 12)
+    }
+
+    /// Per-corner radii for a cell frame: the field radius (14) on
+    /// corners touching the field/occupied outline, 6 elsewhere.
+    private func frameRadii(
+        row: Int,
+        column: Int,
+        lastRow: Int,
+        lastColumnInLastRow: Int
+    ) -> FieldCornerRadii {
+        var radii = FieldCornerRadii()
+        if row == 0 && column == 0 { radii.topLeading = 14 }
+        if row == 0 && column == 11 { radii.topTrailing = 14 }
+        if row == lastRow && column == 0 { radii.bottomLeading = 14 }
+        if row == lastRow && column == lastColumnInLastRow { radii.bottomTrailing = 14 }
+        return radii
+    }
+
+    /// Radii for the custom-field cell at occupied position `index`.
+    private func occupiedFrameRadii(forOccupiedIndex index: Int) -> FieldCornerRadii {
+        let lastRow = customRows - 1
+        return frameRadii(
+            row: index / 12,
+            column: index % 12,
+            lastRow: lastRow,
+            lastColumnInLastRow: customOccupiedCount - lastRow * 12 - 1
+        )
     }
 
     /// The custom field mirrors the normal grid exactly (adjacent
-    /// square cells, outer rounding + shadow only) with 3 rows.
-    /// The plus cell is transparent with an inner gray border,
-    /// always the last cell, gone when all 36 slots are full.
-    /// The field border never animates in or out (owner).
+    /// square cells + shadow only). Its height follows the occupied
+    /// rows (aspect 12:rows) and its outer corners round only where
+    /// cells exist (0.0.0.49): a lone color is rounded top-left and
+    /// bottom-left, the plus cell top-right and bottom-right.
     private var customColorsGrid: some View {
         GeometryReader { proxy in
             let cell = proxy.size.width / 12
             ZStack(alignment: .topLeading) {
                 VStack(spacing: 0) {
-                    ForEach(0..<3, id: \.self) { row in
+                    ForEach(0..<customRows, id: \.self) { row in
                         HStack(spacing: 0) {
                             ForEach(0..<12, id: \.self) { column in
                                 customCell(row: row, column: column, cell: cell)
@@ -179,11 +336,11 @@ struct ColorPalettePickerView: View {
                         }
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .clipShape(OccupiedFieldShape(occupied: customOccupiedCount, columns: 12, radius: 14))
                 .shadow(color: Color.black.opacity(0.28), radius: 10, x: 0, y: 4)
 
                 if let highlighted = highlightedCustomIndex {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    FieldCornerRoundedRect(radii: occupiedFrameRadii(forOccupiedIndex: highlighted))
                         .stroke(
                             luminance(store.customColors[highlighted]) > 0.55
                                 ? Color.black : Color.white,
@@ -199,19 +356,14 @@ struct ColorPalettePickerView: View {
             }
             .transaction { $0.animation = nil }
         }
-        .frame(height: 84)
+        .aspectRatio(CGFloat(12) / CGFloat(customRows), contentMode: .fit)
     }
 
     private var highlightedCustomIndex: Int? {
-        let candidate: Int?
-        if store.customColorsEditing {
-            candidate = removalSelection
-        } else {
-            candidate = store.customColors.firstIndex(where: { color.isEqual($0) })
-        }
-        // A removal selection can go stale if the list shrinks.
-        guard let candidate, candidate < store.customColors.count else { return nil }
-        return candidate
+        guard !store.customColorsEditing,
+              let index = store.customColors.firstIndex(where: { color.isEqual($0) }),
+              index < store.customColors.count else { return nil }
+        return index
     }
 
     @ViewBuilder
@@ -219,30 +371,56 @@ struct ColorPalettePickerView: View {
         let index = row * 12 + column
         if index < store.customColors.count {
             let custom = store.customColors[index]
-            Rectangle()
-                .fill(Color(custom))
-                .frame(width: cell, height: cell)
-                .simultaneousGesture(
-                    TapGesture().onEnded {
-                        if store.customColorsEditing {
-                            removalSelection = index
-                        } else {
-                            store.setColor(custom, for: option)
+            if store.customColorsEditing {
+                // Editing (0.0.0.49, owner): Apple's context menu
+                // with the "Entfernen" option (trash icon) replaces
+                // the old bottom bar; long-press the color to open.
+                Rectangle()
+                    .fill(Color(custom))
+                    .frame(width: cell, height: cell)
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            store.removeCustomColor(at: index)
+                        } label: {
+                            Label {
+                                Text("Entfernen")
+                                    .font(AppTypography.font(size: 15))
+                            } icon: {
+                                Image("loeschen")
+                                    .renderingMode(.template)
+                            }
                         }
                     }
-                )
-                .accessibilityLabel(hexLabel(custom))
+                    .accessibilityLabel(hexLabel(custom))
+            } else {
+                Rectangle()
+                    .fill(Color(custom))
+                    .frame(width: cell, height: cell)
+                    .simultaneousGesture(
+                        TapGesture().onEnded {
+                            store.setColor(custom, for: option)
+                        }
+                    )
+                    .accessibilityLabel(hexLabel(custom))
+            }
         } else if index == store.customColors.count && store.canAddCustomColor {
+            // Plus cell: transparent, its border EXACTLY on the cell
+            // edge (0.0.0.49 — no inset, never crossing the field),
+            // corners following the occupied outline. New plus icon
+            // from MeineAssets (MehrereMiniFenster/plus.svg).
             Rectangle()
                 .fill(Color.clear)
                 .frame(width: cell, height: cell)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(Color.gray, lineWidth: 2)
-                        .padding(2)
+                    // stroke centered on the path, inset by half the
+                    // line width so the border's outer edge lands
+                    // EXACTLY on the cell edge (never crossing it).
+                    FieldCornerRoundedRect(radii: occupiedFrameRadii(forOccupiedIndex: index))
+                        .stroke(Color.gray, lineWidth: 2)
+                        .padding(1)
                 )
                 .overlay {
-                    Image("plus")
+                    Image("plus-neu")
                         .renderingMode(.template)
                         .resizable()
                         .scaledToFit()
@@ -270,35 +448,41 @@ struct ColorPalettePickerView: View {
         let swatchLuminance = luminance(color)
         let backgroundLuminance: CGFloat = colorScheme == .dark ? 0.17 : 0.99
         let needsContrastShadow = abs(swatchLuminance - backgroundLuminance) < 0.18
-        return HStack(spacing: 14) {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(color))
-                .frame(width: 56, height: 56)
-                .shadow(
-                    color: needsContrastShadow
-                        ? (backgroundLuminance > 0.5 ? Color.black : Color.white).opacity(0.55)
-                        : Color.clear,
-                    radius: needsContrastShadow ? 7 : 0
-                )
-            Text("HEX:")
-                .font(AppTypography.font(size: 15))
-            TextField("#RRGGBB", text: $hexText)
-                .font(AppTypography.font(size: 16))
-                .multilineTextAlignment(.center)
-                .textInputAutocapitalization(.characters)
-                .autocorrectionDisabled()
-                .focused($hexFocused)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 9)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.gray.opacity(0.18))
-                )
-                .onChange(of: hexText) { newValue in
-                    applyHex(newValue)
-                }
+        // Free space below the input (0.0.0.49, owner): the block is
+        // exactly the grid tab's height, so "Eigene Farben" stays at
+        // the same height in every tab.
+        return VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color(color))
+                    .frame(width: 56, height: 56)
+                    .shadow(
+                        color: needsContrastShadow
+                            ? (backgroundLuminance > 0.5 ? Color.black : Color.white).opacity(0.55)
+                            : Color.clear,
+                        radius: needsContrastShadow ? 7 : 0
+                    )
+                Text("HEX:")
+                    .font(AppTypography.font(size: 15))
+                TextField("#RRGGBB", text: $hexText)
+                    .font(AppTypography.font(size: 16))
+                    .multilineTextAlignment(.center)
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled()
+                    .focused($hexFocused)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 9)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.gray.opacity(0.18))
+                    )
+                    .onChange(of: hexText) { newValue in
+                        applyHex(newValue)
+                    }
+            }
+            Spacer(minLength: 0)
         }
-        .frame(height: 72)
+        .frame(height: gridHeight, alignment: .top)
         .onAppear { hexText = hexString(color) }
         .onChange(of: color) { _ in
             if !hexFocused { hexText = hexString(color) }
@@ -343,17 +527,9 @@ struct ColorPalettePickerView: View {
                         HStack(spacing: 0) {
                             ForEach(0..<Self.columns, id: \.self) { column in
                                 let cellColor = Self.gridColors[row][column]
-                                // Tap gesture instead of a Button (0.0.0.48,
-                                // owner): buttons darken on click — cells
-                                // must not animate at all.
                                 Rectangle()
                                     .fill(Color(cellColor))
                                     .frame(width: cell, height: cell)
-                                    .simultaneousGesture(
-                                        TapGesture().onEnded {
-                                            store.setColor(cellColor, for: option)
-                                        }
-                                    )
                                     .accessibilityLabel(hexLabel(cellColor))
                             }
                         }
@@ -362,13 +538,18 @@ struct ColorPalettePickerView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .shadow(color: Color.black.opacity(0.28), radius: 10, x: 0, y: 4)
 
-                // Selection frame (0.0.0.47, owner): appears INSTANTLY
-                // (no fade/hover/click animation), is ROUNDED, and is
-                // the one element allowed to leave the field rect —
-                // it sits OUTSIDE the clipped field as a sibling, so
-                // edge cells show the full frame instead of a clipped
-                // half. Animations are stripped for this subtree.
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                // Selection frame (0.0.0.47/49, owner): appears
+                // INSTANTLY (no fade/hover/click animation), is
+                // ROUNDED, unclipped (sibling outside the field
+                // clip), and its corners take the field's 14pt
+                // radius exactly where the selected cell touches a
+                // field corner (0.0.0.49 corner matching).
+                FieldCornerRoundedRect(radii: frameRadii(
+                    row: selected.row,
+                    column: selected.column,
+                    lastRow: Self.rows - 1,
+                    lastColumnInLastRow: Self.columns - 1
+                ))
                     .stroke(selectionFrameColor(for: selected), lineWidth: 3)
                     .frame(width: cell, height: cell)
                     .offset(x: CGFloat(selected.column) * cell,
@@ -376,8 +557,27 @@ struct ColorPalettePickerView: View {
                     .allowsHitTesting(false)
             }
             .transaction { $0.animation = nil }
+            // Scrubbing (0.0.0.49, owner): dragging starting on a
+            // grid color live-updates the slot while scrubbing; a
+            // tap is just a zero-distance drag on the same path.
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        applyGrid(at: value.location, cell: cell)
+                    }
+                    .onEnded { value in
+                        applyGrid(at: value.location, cell: cell)
+                    }
+            )
         }
         .frame(height: gridHeight)
+    }
+
+    private func applyGrid(at point: CGPoint, cell: CGFloat) {
+        guard cell > 0 else { return }
+        let column = min(max(Int(point.x / cell), 0), Self.columns - 1)
+        let row = min(max(Int(point.y / cell), 0), Self.rows - 1)
+        store.setColor(Self.gridColors[row][column], for: option)
     }
 
     private var gridHeight: CGFloat {
