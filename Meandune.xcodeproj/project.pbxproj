@@ -15,6 +15,18 @@
 		00000000000000000000001A /* FloatingWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000021 /* FloatingWindow.swift */; };
 		00000000000000000000001B /* AppTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000022 /* AppTypography.swift */; };
 		00000000000000000000001C /* PencilHoverOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000023 /* PencilHoverOverlay.swift */; };
+		E8A430000000000000000002 /* MirrorSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A430000000000000000001 /* MirrorSettings.swift */; };
+		E8A430000000000000000004 /* MirrorMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A430000000000000000003 /* MirrorMath.swift */; };
+		E8A430000000000000000006 /* PencilMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A430000000000000000005 /* PencilMotion.swift */; };
+		E8A430000000000000000008 /* PencilTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A430000000000000000007 /* PencilTracker.swift */; };
+		E8A43000000000000000000A /* FlatSide.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A430000000000000000009 /* FlatSide.swift */; };
+		E8A43000000000000000000C /* FrameMeter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A43000000000000000000B /* FrameMeter.swift */; };
+		E8A43000000000000000000E /* PencilMirrorOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A43000000000000000000D /* PencilMirrorOptions.swift */; };
+		E8A430000000000000000010 /* PencilMirrorData.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A43000000000000000000F /* PencilMirrorData.swift */; };
+		E8A430000000000000000012 /* MirrorShaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A430000000000000000011 /* MirrorShaders.swift */; };
+		E8A430000000000000000014 /* MirrorRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A430000000000000000013 /* MirrorRenderer.swift */; };
+		E8A430000000000000000016 /* PencilMirrorSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A430000000000000000015 /* PencilMirrorSurface.swift */; };
+		E8A430000000000000000018 /* PencilShadowSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8A430000000000000000017 /* PencilShadowSettingsView.swift */; };
 		00000000000000000000002F /* MeanduneGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000025 /* MeanduneGeometryTests.swift */; };
 		000000000000000000000038 /* ToolbarDockGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000037 /* ToolbarDockGeometry.swift */; };
 		000000000000000000000051 /* PencilReflectionTip.bin in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000055 /* PencilReflectionTip.bin */; };
@@ -35,6 +47,18 @@
 		000000000000000000000021 /* FloatingWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingWindow.swift; sourceTree = "<group>"; };
 		000000000000000000000022 /* AppTypography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTypography.swift; sourceTree = "<group>"; };
 		000000000000000000000023 /* PencilHoverOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilHoverOverlay.swift; sourceTree = "<group>"; };
+		E8A430000000000000000001 /* MirrorSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MirrorSettings.swift; sourceTree = "<group>"; };
+		E8A430000000000000000003 /* MirrorMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MirrorMath.swift; sourceTree = "<group>"; };
+		E8A430000000000000000005 /* PencilMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilMotion.swift; sourceTree = "<group>"; };
+		E8A430000000000000000007 /* PencilTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilTracker.swift; sourceTree = "<group>"; };
+		E8A430000000000000000009 /* FlatSide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlatSide.swift; sourceTree = "<group>"; };
+		E8A43000000000000000000B /* FrameMeter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameMeter.swift; sourceTree = "<group>"; };
+		E8A43000000000000000000D /* PencilMirrorOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilMirrorOptions.swift; sourceTree = "<group>"; };
+		E8A43000000000000000000F /* PencilMirrorData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilMirrorData.swift; sourceTree = "<group>"; };
+		E8A430000000000000000011 /* MirrorShaders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MirrorShaders.swift; sourceTree = "<group>"; };
+		E8A430000000000000000013 /* MirrorRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MirrorRenderer.swift; sourceTree = "<group>"; };
+		E8A430000000000000000015 /* PencilMirrorSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilMirrorSurface.swift; sourceTree = "<group>"; };
+		E8A430000000000000000017 /* PencilShadowSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilShadowSettingsView.swift; sourceTree = "<group>"; };
 		000000000000000000000025 /* MeanduneGeometryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeanduneGeometryTests.swift; sourceTree = "<group>"; };
 		000000000000000000000037 /* ToolbarDockGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolbarDockGeometry.swift; sourceTree = "<group>"; };
 		000000000000000000000028 /* MeanduneTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MeanduneTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -101,6 +125,18 @@
 				000000000000000000000021 /* FloatingWindow.swift */,
 				000000000000000000000022 /* AppTypography.swift */,
 				000000000000000000000023 /* PencilHoverOverlay.swift */,
+				E8A430000000000000000001 /* MirrorSettings.swift */,
+				E8A430000000000000000003 /* MirrorMath.swift */,
+				E8A430000000000000000005 /* PencilMotion.swift */,
+				E8A430000000000000000007 /* PencilTracker.swift */,
+				E8A430000000000000000009 /* FlatSide.swift */,
+				E8A43000000000000000000B /* FrameMeter.swift */,
+				E8A43000000000000000000D /* PencilMirrorOptions.swift */,
+				E8A43000000000000000000F /* PencilMirrorData.swift */,
+				E8A430000000000000000011 /* MirrorShaders.swift */,
+				E8A430000000000000000013 /* MirrorRenderer.swift */,
+				E8A430000000000000000015 /* PencilMirrorSurface.swift */,
+				E8A430000000000000000017 /* PencilShadowSettingsView.swift */,
 				000000000000000000000057 /* PencilReflectionGeometry.swift */,
 				000000000000000000000058 /* PencilReflectionRasterizer.swift */,
 				000000000000000000000060 /* PencilReflection.metal */,
@@ -247,6 +283,18 @@
 				00000000000000000000001A /* FloatingWindow.swift in Sources */,
 				00000000000000000000001B /* AppTypography.swift in Sources */,
 				00000000000000000000001C /* PencilHoverOverlay.swift in Sources */,
+				E8A430000000000000000002 /* MirrorSettings.swift in Sources */,
+				E8A430000000000000000004 /* MirrorMath.swift in Sources */,
+				E8A430000000000000000006 /* PencilMotion.swift in Sources */,
+				E8A430000000000000000008 /* PencilTracker.swift in Sources */,
+				E8A43000000000000000000A /* FlatSide.swift in Sources */,
+				E8A43000000000000000000C /* FrameMeter.swift in Sources */,
+				E8A43000000000000000000E /* PencilMirrorOptions.swift in Sources */,
+				E8A430000000000000000010 /* PencilMirrorData.swift in Sources */,
+				E8A430000000000000000012 /* MirrorShaders.swift in Sources */,
+				E8A430000000000000000014 /* MirrorRenderer.swift in Sources */,
+				E8A430000000000000000016 /* PencilMirrorSurface.swift in Sources */,
+				E8A430000000000000000018 /* PencilShadowSettingsView.swift in Sources */,
 				000000000000000000000053 /* PencilReflectionGeometry.swift in Sources */,
 				000000000000000000000054 /* PencilReflectionRasterizer.swift in Sources */,
 				000000000000000000000061 /* PencilReflection.metal in Sources */,
@@ -312,7 +360,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 42;
+				CURRENT_PROJECT_VERSION = 43;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -321,7 +369,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.0.42;
+				MARKETING_VERSION = 0.0.0.43;
 				PRODUCT_BUNDLE_IDENTIFIER = com.merta-studios.Meandune;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = NO;
@@ -333,7 +381,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 42;
+				CURRENT_PROJECT_VERSION = 43;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -342,7 +390,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.0.42;
+				MARKETING_VERSION = 0.0.0.43;
 				PRODUCT_BUNDLE_IDENTIFIER = com.merta-studios.Meandune;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = NO;

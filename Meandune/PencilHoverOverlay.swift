@@ -535,6 +535,10 @@ final class PencilHoverController: NSObject, UIGestureRecognizerDelegate {
 struct PencilHoverOverlay: View {
     @ObservedObject var contentState: ContentAreaState
     @ObservedObject private var state: PencilHoverOverlayState
+    /// Settings des PencilSpiegel22-Pakets (0.0.0.43): Änderungen aus
+    /// dem Einstellungsfenster müssen auch eine laufende Oberfläche
+    /// sofort neu zeichnen lassen.
+    @ObservedObject private var mirrorOptions = MirrorOptions.shared
 
     init(contentState: ContentAreaState) {
         self.contentState = contentState
@@ -553,9 +557,12 @@ struct PencilHoverOverlay: View {
                 if let pose = state.pose {
                     // Hover and contact poses share the same azimuth
                     // convention; the release fade keeps the orientation.
-                    PencilReflectionRepresentable(
+                    // Rendering: PencilSpiegel22 module (Metal) with the
+                    // CPU reflection as fallback (0.0.0.43).
+                    PencilMirrorRepresentable(
                         pose: pose,
-                        isTouching: state.isTouching
+                        isTouching: state.isTouching,
+                        settings: mirrorOptions.settings
                     )
                 }
             }

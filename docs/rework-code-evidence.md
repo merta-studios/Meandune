@@ -13,7 +13,7 @@
 - `Meandune/MeanduneApp.swift`: `SingleInputGate` admits one touch sequence. `SingleInputWindow.sendEvent` forwards only admitted Pencil samples to `PencilHoverOverlayState.updateTouch`; ended/cancelled cleanup goes through `finishEndedTouches`.
 - `ToolbarInteractionRegistry.target` receives whether the point is inside a floating window. Only the close-button target has `allowsInsideFloatingWindow = true`; underlying toolbar targets are filtered out inside a mini-window.
 - `MainTool.allCases` retains eight tools and `Subtool.allCases` retains seven. Non-Pencil pages remain empty; no drawing, notes or storage feature was added.
-- `MainTool.highlighter.assetName` and `Subtool.marker.assetName` use `textmarker`. The source SVG and 1×/2×/3× PNGs are the project-owned `merta-studios/MeanduneIcons` versions. No SF Symbol or Apple substitute is used.
+- `MainTool.highlighter.assetName` and `Subtool.marker.assetName` use `textmarker`. The source SVG and 1×/2×/3× PNGs are the project-owned `merta-studios/MeanduneAssets` versions. No SF Symbol or Apple substitute is used.
 
 ## Top bar
 
@@ -469,3 +469,78 @@ not claimed from the sandbox. Behavior note for the owner: a first
 tap outside the mini-window now closes it instantly and does not
 trigger the control beneath (press feedback still shows); a second
 tap acts normally.
+
+## Agent4 pass (0.0.0.43) — animated dismissal restored + touch-identity guard, per-page bar maxima, MeanduneAssets rename, PencilSpiegel22 shadow module integrated
+
+User report after .42: mini-window still does not close on free-area
+click; NEW BUG no closing animation; bar too small + scroll bugs
+(pages need their own/smartly determined maximum, eraser included,
+no hard scroll-disable, check maxima + scroll back when the bar
+shrinks); top bar FINALLY PERFECT (untouched this pass);
+MeanduneIcons renamed to MeanduneAssets everywhere; finally use the
+entire PencilShadowModul packet (PencilSpiegel22.swiftpm.zip) for
+the shadow, its settings too, in an improvised button window.
+
+### Mini-window (FloatingWindow.swift, MeanduneApp.swift, ToolbarView.swift)
+- Closing animation restored everywhere (outside begin/end nets and
+  resize): .42's instant disappearance was a regression per owner.
+- The actual reopen path is closed by touching identity instead of
+  time/distance heuristics: dismissalStartedForTouch now stores the
+  dismissing touch's ObjectIdentifier; ToolbarInteractionTarget
+  records beginTouchIdentifier at begin(); present() refuses the
+  identical touch unconditionally (before the <1s/<120pt fallback).
+  The .42 hitTest swallow set remains as the first line.
+- X behaviour unchanged (release-deferred, animated).
+
+### Bar scroll (ToolbarView.swift)
+Smart per-page maximum as requested: the fixed widest-page dead
+padding is gone; scroll content is exactly the current page's
+natural width + edge pads, so UIScrollView's physical maximum IS
+each page's maximum (eraser included, computed from its own page
+width). Scrolling is never hard-disabled (only drag/gripper guard);
+the symmetric clamp glides back on idle (iOS 18+) and on every
+natural-width/tool/resize change (shrink check). The .42 debounce
+reader (which could fight a held finger) is removed.
+
+### Top bar
+Untouched — owner: "ENDLICH PERFEKT".
+
+### Icon repository rename
+MeanduneIcons -> MeanduneAssets in AGENTS.md (with a one-line alias
+note so agents searching the old name still find it), README.md,
+Meandune/Icons/README.md and this evidence file. AgentHistory
+archive logs intentionally left as historical record.
+
+### Pencil shadow: PencilSpiegel22 packet integrated
+Downloaded PencilSpiegel22.swiftpm.zip from
+merta-studios/MeanduneAssets (PencilShadowModul) and integrated the
+whole packet for the shadow rendering/tracking:
+- Verbatim: MirrorSettings, MirrorMath, PencilMotion (PencilPose +
+  CalmFollower), PencilTracker, FlatSide.
+- Adapted: MirrorRenderer (meshes/lettering embedded as base64 in
+  PencilMirrorData.swift instead of bundle resources; one shared
+  renderer per app start; alpha blending instead of the package's
+  opaque backdrop pass), MirrorShaders (transparent overlay output,
+  lighting/lettering/slot/fog unchanged), MirrorSurface (fed from
+  Meandune's hit-independent pose pipeline with lifted() transition
+  handling instead of its own recognizers; fallible Metal with the
+  previous CPU view as fallback in PencilMirrorContainerView).
+- Settings: the package panel (minus the photo/background section,
+  which cannot apply over the app) lives in PencilShadowSettings-
+  View as the content of the improvised Extras mini-window
+  (Extras selected -> tap again -> "Pencil-Schatten", 340x430).
+  Settings persist via MirrorSettings (UserDefaults) through the
+  shared MirrorOptions; FrameMeter.shared feeds the footer.
+- Overlay now renders PencilMirrorRepresentable and observes
+  MirrorOptions.shared so slider changes redraw a live shadow.
+
+### Verification
+Executed: version/repository checks (incl. pbxproj reference
+validation for the 12 new files), Tests (5), brace balance,
+cloud compile-check via the existing IPA workflow (temp validation
+tag, deleted after). On-device verification per item still
+required; not claimed from the sandbox. Risks called out: Metal
+path was abandoned in an earlier version of this app for a device
+abort — the package renderer is used as-is with the CPU view as
+automatic fallback if renderer creation fails; first hover compiles
+the runtime shader once.

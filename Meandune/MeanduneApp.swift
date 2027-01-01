@@ -467,10 +467,9 @@ final class MultiTouchWindow: UIWindow {
             if lastCanvasSize.width > 0, lastCanvasSize.height > 0,
                abs(size.width - lastCanvasSize.width) > 0.5
                 || abs(size.height - lastCanvasSize.height) > 0.5 {
-                // Size change closes instantly (0.0.0.42): the anchor
-                // geometry is already stale, an animated reverse would
-                // paint the bubble at the old size during the resize.
-                FloatingWindowManager.shared.dismissImmediately()
+                // Size change closes with the normal reverse animation
+                // (0.0.0.43: instant hiding read as a new bug).
+                FloatingWindowManager.shared.dismiss()
             }
             lastCanvasSize = size
         }
