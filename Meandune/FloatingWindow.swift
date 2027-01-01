@@ -180,6 +180,13 @@ final class FloatingWindowManager: ObservableObject {
     /// Dismissal is deferred until that touch ends, so the button's press
     /// animation plays to completion instead of vanishing at touch-down.
     private var touchesBeganOnCloseButton: Set<ObjectIdentifier> = []
+    /// Touches that began outside the bubble and already closed it at
+    /// touch-down. CanvasInteractionView swallows exactly these touches
+    /// in hitTest, so the underlying control never receives them: an
+    /// outside click closes the window WITHOUT triggering the button
+    /// below it (spec since Agent1) and can never reopen/switch the
+    /// window from its own release action.
+    private var swallowedTouchIDs: Set<ObjectIdentifier> = []
 
     private init() {}
 
@@ -268,6 +275,7 @@ final class FloatingWindowManager: ObservableObject {
         dismissalStartedForTouch = nil
         touchesBeganOutsideBubble.removeAll()
         touchesBeganOnCloseButton.removeAll()
+        swallowedTouchIDs.removeAll()
         configuration = nil
         anchorFrame = .zero
         visibleFrame = .zero
@@ -395,12 +403,33 @@ final class FloatingWindowManager: ObservableObject {
         }
         if bubbleOrTailContains(point) { return }
         touchesBeganOutsideBubble.insert(identifier)
-        dismissalStartedForTouch = (configuration!.identifier, point, Date())
-        dismiss()
+        // Outside input closes IMMEDIATELY, with no animation (fixed
+        // spec: "gibt's keine Animation, sondern das verschwindet
+        // einfach"). The animated reverse path left a ~0.2s window in
+        // which the same touch could still reach a toolbar button and
+        // reopen/switch the window from its release action — the
+        // measured "clicking free area does not close" failure.
+        // dismissImmediately clears the records below, so they are
+        // re-established after it: the swallow set stops this touch in
+        // hitTest, and dismissalStartedForTouch stays as the present()
+        // backstop if a button action somehow still runs.
+        let closingIdentifier = configuration!.identifier
+        dismissalStartedForTouch = (closingIdentifier, point, Date())
+        dismissImmediately()
+        dismissalStartedForTouch = (closingIdentifier, point, Date())
+        swallowedTouchIDs.insert(identifier)
+    }
+
+    /// True for touches that began outside the bubble and closed it:
+    /// CanvasInteractionView returns itself for them, so they land as
+    /// no-ops instead of activating whatever control sits underneath.
+    func isSwallowedTouch(_ touch: UITouch) -> Bool {
+        swallowedTouchIDs.contains(ObjectIdentifier(touch))
     }
 
     func touchEnded(_ touch: UITouch, at point: CGPoint, in window: UIWindow) {
         let identifier = ObjectIdentifier(touch)
+        swallowedTouchIDs.remove(identifier)
         touchesBeganOutsideBubble.remove(identifier)
         if touchesBeganOnCloseButton.remove(identifier) != nil {
             // Input on the X button has ended: only now does the mini
@@ -409,18 +438,23 @@ final class FloatingWindowManager: ObservableObject {
         } else if configuration != nil,
                   !isInCloseButton(point),
                   !bubbleOrTailContains(point) {
-            // End-net (Agent4, 0.0.0.41): a release outside the bubble
-            // closes even if the began routing missed this touch —
-            // point-based, independent of began recording. Safe for
-            // toggle/switch: present() runs after this in the same
-            // event (pendingPresentation completes the switch; the
-            // anchor toggle's isDismissing branch keeps it closed).
-            dismiss()
+            // End-net (Agent4, 0.0.0.41; immediate since 0.0.0.42): a
+            // release outside the bubble closes even if the began
+            // routing missed this touch — point-based, independent of
+            // began recording. Immediate like the began net; the
+            // dismissalStartedForTouch record (restored after the
+            // immediate clear) keeps present() from reopening when
+            // this release still reaches a selected button's action.
+            let closingIdentifier = configuration!.identifier
+            dismissalStartedForTouch = (closingIdentifier, point, Date())
+            dismissImmediately()
+            dismissalStartedForTouch = (closingIdentifier, point, Date())
         }
     }
 
     func touchCancelled(_ touch: UITouch) {
         let identifier = ObjectIdentifier(touch)
+        swallowedTouchIDs.remove(identifier)
         touchesBeganOutsideBubble.remove(identifier)
         touchesBeganOnCloseButton.remove(identifier)
     }
@@ -545,8 +579,14 @@ struct FloatingWindowHost: View {
     var body: some View {
         GeometryReader { proxy in
             if let configuration = manager.configuration {
+                // Fallback origin is ZERO, never .global: .global is
+                // screen coordinates, which differ from window
+                // coordinates exactly in floating windows (the mode
+                // the owner uses most) and would shift the rendered
+                // bubble away from its hit-test rect. The host fills
+                // the window, so window coords == host-local coords.
                 let visibleFrame = contentState.frameInWindow == .zero
-                    ? proxy.frame(in: .global)
+                    ? CGRect(origin: .zero, size: proxy.size)
                     : contentState.frameInWindow
                 let anchor = manager.anchorFrame.offsetBy(
                     dx: -visibleFrame.minX,

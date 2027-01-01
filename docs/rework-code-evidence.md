@@ -401,3 +401,71 @@ compile-check via the existing IPA workflow. On-device verification
 per item still required; not claimed from the sandbox. Top-bar
 mapping is called out explicitly in the report so any remaining
 terminology mismatch is one word to correct.
+
+## Agent4 pass (0.0.0.42) — immediate outside-dismissal with touch-swallowing, symmetric bar clamp, floating top-bar center 22, hover hitTest feed + brighter pencil
+
+User report after .41: again ~90% unchanged (mini-window does not
+close on free-area click; bar scroll bugs; bar floats too far above
+bar/edge sometimes; Pencil shadow only over bar/buttons, jittery,
+shaft darkens surroundings) + floating top-bar now too deep.
+
+### Mini-window dismissal (FloatingWindow.swift, MeanduneApp.swift)
+Root causes found against the original spec (Agent1:4634/4753):
+1. Outside dismissal used the ANIMATED reverse path (~0.19s). In that
+   window the same touch still reached the toolbar button underneath;
+   its release action called present() and reopened/switched the
+   window — net effect "does not close". Spec: outside click closes
+   WITHOUT triggering the underlying button and WITHOUT animation.
+2. Floating-mode coordinate poisoning: two `.global` fallbacks
+   (FloatingWindowHost visibleFrame, ContentArea.onAppear) could set
+   the window frame to SCREEN coordinates, shifting the rendered
+   bubble away from its hit-test rect exactly in floating windows.
+Fixes:
+- touchBegan/touchEnded outside nets now dismissImmediately()
+  (record + swallow set restored after the immediate clear);
+  resize dismissal in MultiTouchWindow.layoutSubviews likewise.
+  X-button close stays animated and release-deferred.
+- New swallowedTouchIDs: CanvasInteractionView.hitTest returns itself
+  for exactly those touches, so they land as no-ops (press feedback
+  still plays via the window probe session; no button action, no
+  selection change, no reopen). Opening taps and inside/X touches
+  are never in the set.
+- Both .global fallbacks replaced by zero-origin rects sized like
+  the host/area (hosts fill the window at origin zero).
+
+### Bar scroll (ToolbarView.swift)
+- naturalWidth changes now clamp too: subtool/detail shrink (pen ->
+  marker) fires only naturalWidth, never selectedMainTool — that was
+  "gets smaller but does not slide under maximum".
+- Symmetric maxima: scroll content pads BOTH ends by edgeMargin, so
+  maxX/maxY now count 2*edgeMargin — trailing rest distance equals
+  leading (was flush 0pt, "side distances always different").
+- Version-independent settle clamp: the content-origin reader now
+  debounces a clamp 0.35s after the last offset change (token in
+  ScrollTrackingBox). The iOS-18-only idle hook remains on top.
+
+### Top bar (ContentView.swift)
+- Floating ("über der Systemleiste"): padding 10 -> 4, button-row
+  center 28pt -> 22pt (raised 6pt; .41 overshot downward). Full
+  screen ("unter der Systemleiste: perfekt") untouched at center 42.
+
+### Pencil (Geometry/Metal/Overlay)
+- Hover feed in both hitTests (window + CanvasInteractionView):
+  hitTest runs for every hover point decision, so canvas hover can
+  no longer starve behind hit-view routing (the canvas catcher is a
+  sibling of the hosting view, outside the root recognizer subtree).
+- Rest jitter: hover smoothing taus raised (location .075->.10,
+  lean .09->.12), wider hover deadband in show() (1.5pt / 0.05 rad).
+- Brightness: light 0.66+0.58k -> 0.80+0.32k+0.08f (CPU + Metal
+  parity), slot 0.78->0.68, cuff 0.55->0.38. Front saturates bright
+  white; only silhouette edges fall off softly. No shadow blob
+  exists in either renderer (verified by grep).
+
+### Verification
+Executed: version/repository checks, brace balance, cloud
+compile-check via the existing IPA workflow (temp validation tag,
+deleted after). On-device verification per item still required;
+not claimed from the sandbox. Behavior note for the owner: a first
+tap outside the mini-window now closes it instantly and does not
+trigger the control beneath (press feedback still shows); a second
+tap acts normally.
