@@ -225,6 +225,17 @@ final class FloatingWindowManager: ObservableObject {
             pendingPresentation = nil
             return
         }
+        // An outside-touch dismissal is already animating: this same
+        // touch must not reopen/switch from underneath (0.0.0.45).
+        // The touch already closed the window at touch-down; a
+        // present() arriving from its release (any identifier) is the
+        // reopen path that made outside taps read as "does not close".
+        // Explicit programmatic opens after the animation are unaffected
+        // (isDismissing is false again by then).
+        if isDismissing, dismissalStartedForTouch != nil {
+            pendingPresentation = nil
+            return
+        }
         if let current = self.configuration {
             if current.identifier == configuration.identifier {
                 if isDismissing {
@@ -801,8 +812,14 @@ struct FloatingWindow: View {
                     .padding(.horizontal, 88)
                     .padding(.top, 18)
                 if let content = configuration.content {
+                    // Content clearance (0.0.0.45, owner): generous
+                    // distance from the title and from the X button in
+                    // EVERY mini-window — 20pt sides, 28pt below the
+                    // title (the X occupies the top-trailing ~48pt).
                     content
-                        .padding(12)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 28)
+                        .padding(.bottom, 16)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 } else {
                     Spacer(minLength: 0)

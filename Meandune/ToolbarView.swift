@@ -193,6 +193,37 @@ enum ToolbarColorOption: String, CaseIterable {
     }
 }
 
+/// Observable palette state (0.0.0.45): order + per-slot colors.
+///
+/// An ObservableObject (not manual Bindings) so every observer — the
+/// bar dots AND the mini-window picker hosted outside the toolbar —
+/// redraws the moment a color or the order changes. The 0.0.0.44
+/// manual-Binding picker never updated its selection marker because
+/// the floating-window host does not re-evaluate stored content.
+///
+/// Deliberately in-memory only for now (owner: palette is not yet
+/// stored in app data).
+final class ToolbarColorPaletteStore: ObservableObject {
+    @Published var order: [ToolbarColorOption] = ToolbarColorOption.allCases
+    @Published var colors: [ToolbarColorOption: UIColor] = ToolbarColorOption.initialSlotColors
+
+    func color(for option: ToolbarColorOption) -> UIColor {
+        colors[option] ?? option.initialUIColor
+    }
+
+    func setColor(_ color: UIColor, for option: ToolbarColorOption) {
+        colors[option] = color
+    }
+
+    func move(_ dragged: ToolbarColorOption, onto target: ToolbarColorOption) {
+        guard dragged != target,
+              let from = order.firstIndex(of: dragged),
+              let to = order.firstIndex(of: target) else { return }
+        order.remove(at: from)
+        order.insert(dragged, at: to)
+    }
+}
+
 extension UIColor {
     /// A darker shade of the same hue, for a slot's inner rim
     /// (0.0.0.44: works for picker-chosen colors, not just defaults).
@@ -760,12 +791,12 @@ struct ToolbarView: View {
     @State private var selectedEraserSize: EraserSize = .medium
     @State private var selectedLineWidth: LineWidth = .veryThin
     @State private var selectedColor: ToolbarColorOption = .black
-    /// Palette order (0.0.0.44): changed by long-press drag ("typical
-    /// Apple" rearranging via SwiftUI draggable/dropDestination).
-    /// Deliberately NOT persisted yet — the owner asked for in-memory
-    /// order only for now; slot colors likewise reset on relaunch.
-    @State private var colorPalette: [ToolbarColorOption] = ToolbarColorOption.allCases
-    @State private var slotColors: [ToolbarColorOption: UIColor] = ToolbarColorOption.initialSlotColors
+    /// Palette order + slot colors (0.0.0.45 store): observed by the
+    /// bar dots and by the mini-window picker alike. Deliberately NOT
+    /// persisted yet — in-memory only for now (owner).
+    @StateObject private var paletteStore = ToolbarColorPaletteStore()
+    /// Raw value of the color currently being dragged (live reorder).
+    @State private var draggingColorRaw: String?
 
     @State private var mainHovered: MainTool?
     @State private var mainPressed: MainTool?
@@ -2416,15 +2447,40 @@ struct ToolbarView: View {
             ),
             spacing: ToolbarLayout.gridSpacing
         ) {
-            ForEach(Array(colorPalette.enumerated()), id: \.element) { _, option in
+            ForEach(Array(paletteStore.order.enumerated()), id: \.element) { _, option in
                 colorButton(option, isActive: isActive)
                     // Press-and-hold to pick up, drag to rearrange —
-                    // SwiftUI's native drag/drop (the standard Apple
-                    // mechanism), no custom drag geometry (0.0.0.44).
-                    .draggable(option.rawValue)
-                    .dropDestination(for: String.self) { items, _ in
-                        moveColorSlot(items.first, onto: option)
+                    // the other standard Apple grid arrangement
+                    // (0.0.0.45): native drag session with a lifted
+                    // preview, and LIVE swapping while dragging
+                    // (dropDestination isTargeted moves the slot as
+                    // the drag enters each cell, like Photos/Home
+                    // Screen rearranging) instead of .44's drop-only
+                    // swap. No custom drag geometry.
+                    .onDrag {
+                        draggingColorRaw = option.rawValue
+                        return NSItemProvider(object: option.rawValue as NSString)
+                    } preview: {
+                        ColorDot(
+                            displayColor: paletteStore.color(for: option),
+                            isSelected: false,
+                            colorScheme: colorScheme
+                        )
+                        .frame(width: 52, height: 52)
                     }
+                    .dropDestination(
+                        for: String.self,
+                        action: { items, _ in
+                            let moved = moveColorSlot(draggingColorRaw ?? items.first, onto: option)
+                            draggingColorRaw = nil
+                            return moved
+                        },
+                        isTargeted: { entered in
+                            if entered {
+                                _ = moveColorSlot(draggingColorRaw, onto: option)
+                            }
+                        }
+                    )
             }
         }
         .padding(.leading, ToolbarLayout.colorSectionPadding)
@@ -2434,18 +2490,17 @@ struct ToolbarView: View {
     }
 
     private func slotColor(_ option: ToolbarColorOption) -> UIColor {
-        slotColors[option] ?? option.initialUIColor
+        paletteStore.color(for: option)
     }
 
     private func moveColorSlot(_ raw: String?, onto target: ToolbarColorOption) -> Bool {
         guard let raw,
               let dragged = ToolbarColorOption(rawValue: raw),
               dragged != target,
-              let from = colorPalette.firstIndex(of: dragged),
-              let to = colorPalette.firstIndex(of: target) else { return false }
+              paletteStore.order.contains(dragged),
+              paletteStore.order.contains(target) else { return false }
         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-            colorPalette.remove(at: from)
-            colorPalette.insert(dragged, at: to)
+            paletteStore.move(dragged, onto: target)
         }
         return true
     }
@@ -2455,12 +2510,7 @@ struct ToolbarView: View {
             option: option,
             displayColor: slotColor(option),
             windowContent: AnyView(
-                ColorPalettePickerView(
-                    color: Binding(
-                        get: { slotColor(option) },
-                        set: { slotColors[option] = $0 }
-                    )
-                )
+                ColorPalettePickerView(store: paletteStore, option: option)
             ),
             interactionEnabled: isActive,
             magneticHoverEnabled: true,
