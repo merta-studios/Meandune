@@ -41,8 +41,8 @@ final class MirrorSurface: MTKView, MTKViewDelegate {
     /// Verhalten bei touchesEnded), sonst ignoriert er Hover-Werte.
     private var wasTouching = false
 
-    override init(frame: CGRect) {
-        super.init(frame: frame, device: MTLCreateSystemDefaultDevice())
+    override init(frame: CGRect, device: MTLDevice?) {
+        super.init(frame: frame, device: device ?? MTLCreateSystemDefaultDevice())
         colorPixelFormat = .bgra8Unorm_srgb
         sampleCount = 4
         // Gezeichnet wird nur, wenn `clock` es sagt.

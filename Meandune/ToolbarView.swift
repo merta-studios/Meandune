@@ -1171,7 +1171,6 @@ struct ToolbarView: View {
         case (false, true): [.vertical]
         case (false, false): []
         }
-        let canScroll = !scrollAxes.isEmpty
         let rotation = ToolbarDockGeometry.rotation(for: dock, in: containerSize)
         let contentSize = CGSize(
             width: naturalWidth,

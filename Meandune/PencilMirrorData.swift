@@ -1,3 +1,5 @@
+import Foundation
+
 // Meshes (PNC2) und Schriftzug-Textur aus dem Paket PencilSpiegel22
 // (MeanduneAssets/PencilShadowModul), eingebettet statt als Bundle-
 // Ressourcen, damit keine Projekt-Ressourcenphase nötig ist (0.0.0.43).
