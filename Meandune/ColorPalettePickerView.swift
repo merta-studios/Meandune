@@ -412,8 +412,12 @@ struct ColorPalettePickerView: View {
                 .fill(Color.clear)
                 .frame(width: cell, height: cell)
                 .overlay(
+                    // stroke centered on the path, inset by half the
+                    // line width so the border's outer edge lands
+                    // EXACTLY on the cell edge (never crossing it).
                     FieldCornerRoundedRect(radii: occupiedFrameRadii(forOccupiedIndex: index))
-                        .strokeBorder(Color.gray, lineWidth: 2)
+                        .stroke(Color.gray, lineWidth: 2)
+                        .padding(1)
                 )
                 .overlay {
                     Image("plus-neu")
