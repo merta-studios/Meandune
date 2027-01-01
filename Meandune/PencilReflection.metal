@@ -85,7 +85,7 @@ fragment float4 pencilFragmentShader(
     // Balanced (0.0.0.40): bright front, but a soft visible falloff at
     // the silhouette edges — 0.62 floor flattened them to nothing,
     // 0.22 (pre-.39) made the whole shaft grey-dark.
-    float light = 0.45 + 0.72 * key + 0.12 * fill;
+    float light = 0.80 + 0.32 * key + 0.08 * fill;
     // The model's flat side is local -x. This term is intentionally separate
     // from the key light so the flat plane remains visibly shaded.
     float3 modelNormal = safeNormalize(input.modelNormal, float3(0.0, 0.0, 1.0));
@@ -103,13 +103,13 @@ fragment float4 pencilFragmentShader(
     // A clearly dark seam between tip and shaft, not per-fragment fog.
     float slotDistance = abs(input.modelPosition.z + 74.48);
     float slot = 1.0 - smoothstep(0.03, 0.42, slotDistance);
-    color *= 1.0 - 0.78 * slot;
+    color *= 1.0 - 0.68 * slot;
     // Dark cuff at the shaft end next to the seam (parity with the CPU
     // renderer): keeps tip/shaft separation unmistakable.
     if (input.modelPosition.z > -74.48) {
         float cuffDistance = input.modelPosition.z + 74.48;
         float cuff = 1.0 - smoothstep(0.0, 7.0, cuffDistance);
-        color *= 1.0 - 0.55 * cuff;
+        color *= 1.0 - 0.38 * cuff;
     }
     // settings.w is the shared CPU/Metal shadow tint, not an alpha change.
     color *= settings.w;

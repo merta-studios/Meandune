@@ -153,11 +153,13 @@ struct AppTopBar: View {
             // after ten versions of mode confusion: the user's
             // "unter der Systemleiste: perfekt" is FULL SCREEN
             // (center 42pt, restored in topBarTopPadding), and
-            // "ueber der Systemleiste: viel zu hoch" is the FLOATING
-            // window, whose row sat at center 10pt jammed against the
-            // window's top edge. Floating now: padding 10 (center
-            // 28pt, level with the traffic-light row). Full screen:
-            // inset-capped 24 (center 42pt, long-standing perfect).
+            // "ueber der Systemleiste" is the FLOATING window.
+            // Floating trajectory: center 10pt jammed at the top edge
+            // ("viel zu hoch", pre-.41), center 28pt in .41 ("zu tief,
+            // alle Buttons"). 0.0.0.42: padding 4 (center 22pt) —
+            // raised 6pt from .41, still clear of the window edge.
+            // Full screen: inset-capped 24 (center 42pt, perfect,
+            // never touched again).
             .frame(
                 maxWidth: .infinity,
                 minHeight: AppTopBarLayout.dockingLineOffset,
@@ -179,10 +181,11 @@ struct AppTopBar: View {
 
     private var topBarTopPadding: CGFloat {
         // Floating window (detected geometrically by the caller):
-        // padding 10, row center 28pt — clear of the window's top edge
-        // and level with the traffic-light row (was -8/10pt: jammed at
-        // the top edge, "viel zu hoch").
-        if belowSystemBar { return 10 }
+        // padding 4, row center 22pt. Was 10/28pt in 0.0.0.41 — the
+        // owner reported all buttons too deep there; 22pt splits the
+        // correction between the .41 overshoot and the old jammed
+        // position without touching the perfect full-screen state.
+        if belowSystemBar { return 4 }
         // Full screen: the long-standing inset-capped allowance
         // (center 42pt) — repeatedly "perfekt"; the .39/.40 flat-40
         // lowering experiment (58pt) is reverted.
@@ -420,9 +423,13 @@ struct ContentArea: View {
             )
             .onAppear {
                 // The UIKit probe normally supplies this before the first
-                // interaction. This fallback also covers preview hosts.
+                // interaction. Fallback ONLY as a zero-origin rect sized
+                // like this area: proxy.frame(in: .global) is screen
+                // coordinates and poisoned every window-coordinate
+                // consumer in floating windows (0.0.0.42). This area
+                // fills the window at origin zero, so this is exact.
                 if state.frameInWindow == .zero {
-                    state.frameInWindow = proxy.frame(in: .global)
+                    state.frameInWindow = CGRect(origin: .zero, size: proxy.size)
                 }
             }
         }

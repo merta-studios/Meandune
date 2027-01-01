@@ -187,6 +187,31 @@ final class CanvasInteractionView: UIView, UIGestureRecognizerDelegate {
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard bounds.contains(point), let window else { return nil }
+        // Swallow the exact touches that already closed the mini-window
+        // from outside (Agent4, 0.0.0.42): they must land HERE as no-ops
+        // instead of reaching the toolbar button underneath. Without
+        // this, a tap on any already-selected button with a floating
+        // title reopened/switched the window from its release action
+        // and the mini-window read as "does not close on free area".
+        // Identity-based, so opening taps (begun while no window was
+        // open) and inside-bubble/X touches pass through untouched.
+        if event?.type == .touches,
+           let eventTouches = event?.allTouches,
+           eventTouches.contains(where: { FloatingWindowManager.shared.isSwallowedTouch($0) }) {
+            return self
+        }
+        // Hover feed (0.0.0.42): this hitTest runs for EVERY hover point
+        // decision before any pass-through, so feeding the pose here
+        // guarantees canvas hover reaches the overlay even where every
+        // recognizer is starved by hit-view routing. Same touch values
+        // the recognizers would report; the state deadband/smoothing
+        // absorbs the duplication.
+        if event?.type == .hover {
+            let hoverTouches = event?.allTouches ?? event?.touches(for: window) ?? []
+            for touch in hoverTouches where touch.type == .pencil {
+                PencilHoverOverlayState.shared.updateHoverTouch(touch, in: window)
+            }
+        }
         // NOTE (Agent4, 0.0.0.39): NO dismissal/hover nets here anymore.
         // They lived here in 0.0.0.38, but this view's hitTest is only
         // consulted when this view is actually reached in the traversal
@@ -442,7 +467,10 @@ final class MultiTouchWindow: UIWindow {
             if lastCanvasSize.width > 0, lastCanvasSize.height > 0,
                abs(size.width - lastCanvasSize.width) > 0.5
                 || abs(size.height - lastCanvasSize.height) > 0.5 {
-                FloatingWindowManager.shared.dismiss()
+                // Size change closes instantly (0.0.0.42): the anchor
+                // geometry is already stale, an animated reverse would
+                // paint the bubble at the old size during the resize.
+                FloatingWindowManager.shared.dismissImmediately()
             }
             lastCanvasSize = size
         }
@@ -455,6 +483,18 @@ final class MultiTouchWindow: UIWindow {
         enableMultiTouchRecursively(in: self)
         if let touches = event?.allTouches {
             remember(touches)
+        }
+        // Hover feed (Agent4, 0.0.0.42): window hitTest is consulted for
+        // every hover event before subview routing, so this feed cannot
+        // starve on empty canvas the way descendant/root recognizers
+        // do (CanvasInteractionView is a SIBLING of the hosting view,
+        // outside the root recognizer's subtree). Duplicates of the
+        // application feed/recognizers carry identical values.
+        if event?.type == .hover {
+            let hoverTouches = event?.allTouches ?? event?.touches(for: self) ?? []
+            for touch in hoverTouches where touch.type == .pencil {
+                PencilHoverOverlayState.shared.updateHoverTouch(touch, in: self)
+            }
         }
         // NOTE: no dismissal/hover nets and no catcher fallback here
         // (Agent4, 0.0.0.39). The single began-dismissal net lives in

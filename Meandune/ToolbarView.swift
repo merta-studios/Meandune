@@ -703,6 +703,12 @@ private final class ScrollTrackingBox {
     /// nothing, so per-frame tracking never re-renders the body.
     var contentOrigin: CGPoint?
     var viewportOrigin: CGPoint?
+    /// Debounce token for the settle clamp scheduled from the content
+    /// origin reader (0.0.0.42): every offset change bumps it; only the
+    /// last scheduled check (0.35s after scrolling stops) runs. This
+    /// covers iOS < 18, where onScrollPhaseChange-based idle clamping
+    /// does not exist and over-scroll stayed forever.
+    var clampToken = 0
 }
 
 struct ToolbarView: View {
@@ -978,6 +984,16 @@ struct ToolbarView: View {
                 // with the in-flight drag's own immediate repositioning.
                 guard !isDragging else { return }
                 resizeContainer(to: currentContainerSize == .zero ? containerSize : currentContainerSize)
+                // 0.0.0.42: EVERY width change clamps the scroll offset to
+                // the new page end — including pen-detail shrink via
+                // subtool change (fountain pen -> marker), which only
+                // fires naturalWidth, never selectedMainTool. That was
+                // "bar gets smaller but does not slide under maximum".
+                clampScrollOffset(
+                    visibleSize: visibleSize,
+                    containerSize: containerSize,
+                    dock: dock
+                )
             }
             .onChange(of: geometry.frame(in: .global)) { newFrame in
                 containerOrigin = newFrame.origin
@@ -1105,14 +1121,20 @@ struct ToolbarView: View {
         guard #available(iOS 17.0, *) else { return }
         let canScrollLong = visibleSize.width < naturalWidth - 0.5
         let canScrollShort = visibleSize.height < ToolbarLayout.naturalHeight - 0.5
+        // Symmetric maxima (0.0.0.42): the scroll content carries the
+        // edge margin as padding on BOTH ends, so at offset 0 the bar
+        // starts one margin from the viewport edge and at maximum it
+        // must END one margin from the opposite edge. The old formula
+        // counted only the leading margin and left the trailing end
+        // flush (0pt) — "side distances always different".
         let maxX = max(
             0,
-            (canScrollLong ? ToolbarLayout.edgeMargin : 0)
+            (canScrollLong ? 2 * ToolbarLayout.edgeMargin : 0)
                 + naturalWidth - visibleSize.width
         )
         let maxY = max(
             0,
-            (canScrollShort ? ToolbarLayout.edgeMargin : 0)
+            (canScrollShort ? 2 * ToolbarLayout.edgeMargin : 0)
                 + ToolbarLayout.naturalHeight - visibleSize.height
         )
         guard let contentOrigin = scrollTracking.contentOrigin,
@@ -1225,7 +1247,31 @@ struct ToolbarView: View {
                 // minus the viewport's (reader below) is the offset.
                 .background(
                     GeometryReader { geo in
-                        let _ = { scrollTracking.contentOrigin = geo.frame(in: .global).origin }()
+                        // Track the offset AND debounce a settle clamp:
+                        // onScrollPhaseChange-idle exists only on
+                        // iOS 18+, so below that over-scroll into the
+                        // fixed-width padding never glided back (0.0.0.42).
+                        // The token collapses continuous scrolling to one
+                        // check 0.35s after the last offset change. All
+                        // side effects stay inside let _ = { ... }() —
+                        // bare statements are not valid ViewBuilder content.
+                        let _ = {
+                            let origin = geo.frame(in: .global).origin
+                            if scrollTracking.contentOrigin != origin {
+                                scrollTracking.contentOrigin = origin
+                                scrollTracking.clampToken += 1
+                                let token = scrollTracking.clampToken
+                                let box = scrollTracking
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak box] in
+                                    guard let box, box.clampToken == token else { return }
+                                    clampScrollOffset(
+                                        visibleSize: visibleSize,
+                                        containerSize: containerSize,
+                                        dock: dock
+                                    )
+                                }
+                            }
+                        }()
                         Color.clear
                     }
                 )

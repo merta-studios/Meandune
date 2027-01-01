@@ -70,16 +70,22 @@ final class PencilHoverOverlayState: ObservableObject {
         guard newPose.location.x.isFinite, newPose.location.y.isFinite else { return }
         // Deadband: drop sub-perceptual pose chatter (resting hover noise
         // restarting the display link / re-rasterizing every sample).
+        // Wider while hovering (0.0.0.42): multi-source hover samples
+        // alternate by more than the contact tolerances, which read as
+        // trembling; the display-link smoothing interpolates between
+        // accepted poses so slow tracking stays continuous.
         if !sessionTransition, let current = pose, visibility > 0.99 {
+            let locationTolerance: CGFloat = isTouching ? 1.0 : 1.5
+            let angleTolerance: CGFloat = isTouching ? 0.035 : 0.05
             let azimuthDelta = ((newPose.azimuth - current.azimuth + .pi)
                 .truncatingRemainder(dividingBy: 2 * .pi) - .pi)
             let rollDelta = ((newPose.roll - current.roll + .pi)
                 .truncatingRemainder(dividingBy: 2 * .pi) - .pi)
-            if abs(newPose.location.x - current.location.x) < 1.0
-                && abs(newPose.location.y - current.location.y) < 1.0
+            if abs(newPose.location.x - current.location.x) < locationTolerance
+                && abs(newPose.location.y - current.location.y) < locationTolerance
                 && abs(newPose.altitude - current.altitude) < 0.016
-                && abs(azimuthDelta) < 0.035
-                && abs(rollDelta) < 0.035
+                && abs(azimuthDelta) < angleTolerance
+                && abs(rollDelta) < angleTolerance
                 && abs(newPose.hoverDistance - current.hoverDistance) < 0.02 {
                 return
             }

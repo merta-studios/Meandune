@@ -412,10 +412,14 @@ enum PencilReflectionTransform {
             1.25
         )
         let fill = clamp(simd_dot(worldNormal, fillDirection), lower: 0, upper: 1)
-        // High ambient floor: the white plastic reads bright from the
-        // front at every orientation; the key term adds the light-to-
-        // shadow ramp toward the edges instead of graying the whole body.
-        let light = 0.66 + 0.58 * key + 0.10 * fill
+        // High ambient floor (0.0.0.42): bright white product look from
+        // the front light. The key term now only adds a soft ramp
+        // toward the silhouette edges (front ~1.2, edges ~0.85 of the
+        // near-white base) instead of graying the whole shaft — the
+        // owner still read the shaft as dark/grey and as darkening its
+        // surroundings after the .40 rebalance. Separation from the tip
+        // lives only in the slot + cuff below.
+        let light = 0.80 + 0.32 * key + 0.08 * fill
         // The supplied model's flat side is local -x. A separate, narrow
         // flat-face term keeps that plane visibly shaded instead of letting
         // the ambient term flatten the whole silhouette to white.
@@ -432,7 +436,7 @@ enum PencilReflectionTransform {
         // The gap between tip and shaft stays a clearly dark seam.
         let slotDistance = abs(modelPosition.z + 74.48)
         let slot = 1 - smoothstep(0.03, 0.55, slotDistance)
-        color *= 1 - 0.78 * slot
+        color *= 1 - 0.68 * slot
         // Dark cuff at the shaft end next to the seam: together with the
         // seam and the physical tip gap this makes the separation between
         // model tip, shaft end and the real Pencil unmistakable.
@@ -441,7 +445,7 @@ enum PencilReflectionTransform {
             // from the seam into the shaft.
             let cuffDistance = modelPosition.z + 74.48
             let cuff = 1 - smoothstep(0.0, 7.0, cuffDistance)
-            color *= 1 - 0.55 * cuff
+            color *= 1 - 0.38 * cuff
         }
         // Match the Metal shader's near-neutral scale (kept only so both
         // renderers share one constant; it must not gray the whole pencil).
@@ -510,10 +514,14 @@ struct PencilReflectionSmoothingState {
         // taus below are heavy enough that the jitter never reaches the
         // rendered model, and the snap thresholds swallow whatever is
         // left. The slight lag (~40ms) is far less noticeable than tremble.
-        let locationTau: Float = isTouching ? 0.030 : 0.075
-        let heightTau: Float = isTouching ? 0.05 : 0.09
-        let leanTau: Float = isTouching ? 0.05 : 0.09
-        let rollTau: Float = isTouching ? 0.05 : 0.09
+        // Hover taus raised again in 0.0.0.42: at rest the multi-source
+        // pose chatter (feed + recognizers + hitTest feed) still reached
+        // the model as tremble. ~100-120ms lag at hover reads smoother
+        // than any tremble; contact keeps its fast response.
+        let locationTau: Float = isTouching ? 0.030 : 0.100
+        let heightTau: Float = isTouching ? 0.05 : 0.11
+        let leanTau: Float = isTouching ? 0.05 : 0.12
+        let rollTau: Float = isTouching ? 0.05 : 0.11
 
         locationX = exponential(
             locationX, toward: Float(pose.location.x), dt: dt, tau: locationTau,
