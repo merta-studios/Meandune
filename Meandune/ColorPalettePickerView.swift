@@ -1,21 +1,29 @@
 import SwiftUI
 import UIKit
 
-/// Farbwahl im Mini-Fenster der Farb-Slots (0.0.0.44, Eigentümer-Wunsch).
+/// Farbwahl im Mini-Fenster der Farb-Slots (0.0.0.44, überarbeitet 0.0.0.45).
 ///
 /// Zwei Ansichten, per Segment-Steuerung umschaltbar:
-/// - **Gitter**: 12×10 Farbfelder in einem abgerundeten Rechteck. Erste
-///   Zeile Weiß → Schwarz, darunter die zwölf Farbtöne mit nach unten
-///   wachsender Sättigung. Ein Antippen färbt den Slot, dessen Fenster
-///   geöffnet ist. Das aktuell gewählte Feld (bei Nicht-Treffern das
-///   nächstgelegene) trägt einen weißen oder schwarzen Rahmen, je nach
-///   Helligkeit seiner Umgebung.
-/// - **Spektrum**: Freie Fläche, links alle Farbtöne untereinander in
-///   voller Sättigung, nach rechts zu vollem Schwarz. Das Gewählte ist
-///   ein gefüllter Kreis mit kontrastpassendem Rand an der nächsten
-///   Stelle des Spektrums. Ziehen/Antippen färbt den Slot direkt.
+/// - **Gitter**: 12×10 Farbfelder als EIN kombiniertes, nur außen
+///   abgerundetes Feld mit Schatten (kein Hintergrund-Rahmen). Erste
+///   Zeile Weiß → Schwarz, darunter die zwölf Farbtöne: Sättigung
+///   wächst nach unten; ab der Hälfte ist die Farbe normal, darunter
+///   wird sie dunkler. Ein Antippen färbt den Slot, dessen Fenster
+///   geöffnet ist; das nächstgelegene Feld trägt einen weißen oder
+///   schwarzen Rahmen, je nach Helligkeit seiner Umgebung.
+/// - **Spektrum**: Freie Fläche, links alle Farbtöne untereinander
+///   voll gesättigt, nach rechts werden Sättigung UND Helligkeit bis
+///   zu vollem Schwarz abgebaut — die Sättigung ist also als Achse
+///   dargestellt. Das Gewählte ist ein gefüllter Kreis mit
+///   kontrastpassendem Rand an der nächsten Spektrum-Stelle.
+///
+/// Der Picker beobachtet den `ToolbarColorPaletteStore` direkt
+/// (ObservableObject): Änderungen am Slot werden sofort neu
+/// gezeichnet — eine von außen erzeugte manuelle Binding wurde vom
+/// Fenster-Host nicht neu evaluiert (0.0.0.44-Bug).
 struct ColorPalettePickerView: View {
-    @Binding var color: UIColor
+    @ObservedObject var store: ToolbarColorPaletteStore
+    let option: ToolbarColorOption
     @State private var mode: Mode = .grid
 
     private enum Mode {
@@ -26,6 +34,8 @@ struct ColorPalettePickerView: View {
     private static let columns = 12
     private static let rows = 10
     private static let gridColors: [[UIColor]] = makeGridColors()
+
+    private var color: UIColor { store.color(for: option) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -46,80 +56,84 @@ struct ColorPalettePickerView: View {
         }
     }
 
-    // MARK: - Gitter
+    // MARK: - Gitter (ein kombiniertes Feld, Schatten statt Rahmen)
 
     private var gridView: some View {
         GeometryReader { proxy in
-            let spacing: CGFloat = 3
-            let innerWidth = max(0, proxy.size.width - 20)
-            let cell = floor((innerWidth - CGFloat(Self.columns - 1) * spacing) / CGFloat(Self.columns))
+            let cell = proxy.size.width / CGFloat(Self.columns)
             let selected = nearestGridCell(to: color)
-            ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color.secondary.opacity(0.10))
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(Color.secondary.opacity(0.22), lineWidth: 1)
-                VStack(spacing: spacing) {
-                    ForEach(0..<Self.rows, id: \.self) { row in
-                        HStack(spacing: spacing) {
-                            ForEach(0..<Self.columns, id: \.self) { column in
-                                let cellColor = Self.gridColors[row][column]
-                                let isSelected = selected.row == row && selected.column == column
-                                Button {
-                                    color = cellColor
-                                } label: {
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                        .fill(Color(cellColor))
-                                        .frame(width: cell, height: cell)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                .stroke(
-                                                    isSelected
-                                                        ? selectionFrameColor(for: selected)
-                                                        : Color.clear,
-                                                    lineWidth: 2.5
-                                                )
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(hexLabel(cellColor))
+            VStack(spacing: 0) {
+                ForEach(0..<Self.rows, id: \.self) { row in
+                    HStack(spacing: 0) {
+                        ForEach(0..<Self.columns, id: \.self) { column in
+                            let cellColor = Self.gridColors[row][column]
+                            let isSelected = selected.row == row && selected.column == column
+                            Button {
+                                store.setColor(cellColor, for: option)
+                            } label: {
+                                Rectangle()
+                                    .fill(Color(cellColor))
+                                    .frame(width: cell, height: cell)
+                                    .overlay(
+                                        Rectangle()
+                                            .stroke(
+                                                isSelected
+                                                    ? selectionFrameColor(for: selected)
+                                                    : Color.clear,
+                                                lineWidth: 3
+                                            )
+                                    )
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(hexLabel(cellColor))
                         }
                     }
                 }
-                .padding(10)
             }
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .shadow(color: Color.black.opacity(0.28), radius: 10, x: 0, y: 4)
         }
         .frame(height: gridHeight)
     }
 
     private var gridHeight: CGFloat {
-        // Cell size is derived from the width in gridView; this fixed
-        // height only reserves the same 12:10-aspect block so the
-        // window does not jump when toggling views. The grid centers
-        // itself vertically inside via GeometryReader's default.
-        292
+        // Matches the 12:10 cell aspect at the window's content width
+        // (~320pt after the 0.0.0.45 window padding): cells stay square
+        // and the field fills the reserved block. The GeometryReader
+        // derives the exact cell from the real width; this height is
+        // the same proportion (320 × 10/12 ≈ 267) plus rounding slack.
+        272
     }
 
-    // MARK: - Spektrum
+    // MARK: - Spektrum (Sättigung + Helligkeit → Schwarz)
 
     private var spectrumView: some View {
         GeometryReader { proxy in
             let size = proxy.size
             let marker = nearestSpectrumPoint(to: color, in: size)
             ZStack(alignment: .topLeading) {
-                // All hues stacked under each other, full saturation.
-                LinearGradient(
-                    colors: spectrumHueStops,
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                // Toward the right: fade to full black.
-                LinearGradient(
-                    colors: [Color.black.opacity(0), Color.black],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
+                Canvas { context, canvasSize in
+                    let strips = 120
+                    let stripWidth = canvasSize.width / CGFloat(strips)
+                    for index in 0..<strips {
+                        let t = (CGFloat(index) + 0.5) / CGFloat(strips)
+                        let rect = CGRect(
+                            x: CGFloat(index) * stripWidth,
+                            y: 0,
+                            width: stripWidth + 1,
+                            height: canvasSize.height
+                        )
+                        let colors = (0...12).map { step in
+                            Color(spectrumColor(hue: CGFloat(step) / 12, t: t))
+                        }
+                        let shading = GraphicsContext.Shading.linearGradient(
+                            Gradient(colors: colors),
+                            startPoint: CGPoint(x: 0, y: 0),
+                            endPoint: CGPoint(x: 0, y: canvasSize.height)
+                        )
+                        context.fill(Path(rect), with: shading)
+                    }
+                }
                 // Selected color: filled circle, contrast-matched rim.
                 ZStack {
                     Circle()
@@ -130,16 +144,14 @@ struct ColorPalettePickerView: View {
                             lineWidth: 2.5
                         )
                 }
-                .frame(width: 26, height: 26)
-                .offset(x: marker.x - 13, y: marker.y - 13)
+                .frame(width: 30, height: 30)
+                .shadow(color: Color.black.opacity(0.35), radius: 4, x: 0, y: 1)
+                .offset(x: marker.x - 15, y: marker.y - 15)
                 .allowsHitTesting(false)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(Color.secondary.opacity(0.22), lineWidth: 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .shadow(color: Color.black.opacity(0.28), radius: 10, x: 0, y: 4)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
@@ -148,22 +160,31 @@ struct ColorPalettePickerView: View {
             )
             .accessibilityLabel("Spektrum")
         }
-        .frame(height: 292)
+        .frame(height: 272)
     }
 
-    private var spectrumHueStops: [Color] {
-        (0...12).map { Color(UIColor(hue: CGFloat($0) / 12, saturation: 1, brightness: 1, alpha: 1)) }
+    /// One spectrum field color: hue around, saturation AND brightness
+    /// both fall from 1 (left) to 0 (right, full black) — saturation is
+    /// represented as the horizontal axis (0.0.0.45).
+    private func spectrumColor(hue: CGFloat, t: CGFloat) -> UIColor {
+        let clamped = min(max(t, 0), 1)
+        return UIColor(
+            hue: hue,
+            saturation: 1 - clamped,
+            brightness: 1 - clamped,
+            alpha: 1
+        )
     }
 
     private func setSpectrumColor(at point: CGPoint, in size: CGSize) {
         guard size.width > 0, size.height > 0 else { return }
         let t = min(max(point.x / size.width, 0), 1)
         let hue = min(max(point.y / size.height, 0), 0.999)
-        color = UIColor(hue: hue, saturation: 1, brightness: 1 - t, alpha: 1)
+        store.setColor(spectrumColor(hue: hue, t: t), for: option)
     }
 
-    /// Nearest point of the spectrum field (hue × brightness-to-black)
-    /// for the current slot color, sampled on a coarse grid.
+    /// Nearest point of the spectrum field for the current slot color,
+    /// sampled on a coarse grid.
     private func nearestSpectrumPoint(to target: UIColor, in size: CGSize) -> CGPoint {
         guard size.width > 0, size.height > 0 else { return .zero }
         let targetRGB = rgb(target)
@@ -173,7 +194,7 @@ struct ColorPalettePickerView: View {
             let t = CGFloat(xi) / CGFloat(steps - 1)
             for yi in 0..<steps {
                 let hue = CGFloat(yi) / CGFloat(steps - 1)
-                let field = rgb(UIColor(hue: hue, saturation: 1, brightness: 1 - t, alpha: 1))
+                let field = rgb(spectrumColor(hue: hue, t: t))
                 let d = squaredDistance(field, targetRGB)
                 if d < best.distance {
                     best = (d, t * size.width, hue * size.height)
@@ -181,8 +202,8 @@ struct ColorPalettePickerView: View {
             }
         }
         return CGPoint(
-            x: min(max(best.x, 13), size.width - 13),
-            y: min(max(best.y, 13), size.height - 13)
+            x: min(max(best.x, 15), size.width - 15),
+            y: min(max(best.y, 15), size.height - 15)
         )
     }
 
@@ -190,26 +211,30 @@ struct ColorPalettePickerView: View {
 
     private static func makeGridColors() -> [[UIColor]] {
         var rows: [[UIColor]] = []
-        // Erste Zeile: Weiß → Schwarz in zwölf Stufen.
+        // Row 1: Weiß → Schwarz in zwölf Stufen.
         rows.append((0..<columns).map { column in
             UIColor(white: 1 - CGFloat(column) / CGFloat(columns - 1), alpha: 1)
         })
-        // Darunter die zwölf Farbtöne, Sättigung wächst nach unten.
-        for row in 1..<rowsCount {
-            let saturation = 0.12 + 0.88 * CGFloat(row - 1) / CGFloat(rowsCount - 2)
+        // Rows below: hues across; saturation grows downward; from the
+        // middle the color is normal, below it gets darker (0.0.0.45).
+        for row in 1..<rows {
+            let colorRow = row - 1            // 0...8 below the gray row
+            let t = CGFloat(colorRow) / 8     // 0 top → 1 bottom
+            let saturation = 0.20 + 0.80 * t
+            let brightness: CGFloat = colorRow <= 4
+                ? 1
+                : 1 - 0.55 * (CGFloat(colorRow - 4) / 4)
             rows.append((0..<columns).map { column in
                 UIColor(
                     hue: CGFloat(column) / CGFloat(columns),
                     saturation: saturation,
-                    brightness: 1,
+                    brightness: brightness,
                     alpha: 1
                 )
             })
         }
         return rows
     }
-
-    private static var rowsCount: Int { rows }
 
     private func nearestGridCell(to target: UIColor) -> (row: Int, column: Int) {
         let targetRGB = rgb(target)
@@ -238,7 +263,7 @@ struct ColorPalettePickerView: View {
             count += 1
         }
         guard count > 0 else { return .white }
-        return luminanceSum / CGFloat(count) > 0.55 ? .black : .white
+        return luminanceSum / CGFloat(count) > 0.55 ? Color.black : Color.white
     }
 
     private func rgb(_ color: UIColor) -> (CGFloat, CGFloat, CGFloat) {

@@ -51,6 +51,32 @@ final class MeanduneApplication: UIApplication {
         super.sendEvent(event)
     }
 
+    // Responder-chain end (0.0.0.45): touches no view handled reach the
+    // application object last. Forward began/ended to the same
+    // idempotent manager methods — another guaranteed delivery point
+    // for canvas taps that views may have consumed silently.
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesBegan(touches, with: event)
+        if let window = keyWindow() {
+            for touch in touches {
+                FloatingWindowManager.shared.touchBegan(
+                    touch, at: touch.location(in: window), in: window
+                )
+            }
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesEnded(touches, with: event)
+        if let window = keyWindow() {
+            for touch in touches {
+                FloatingWindowManager.shared.touchEnded(
+                    touch, at: touch.location(in: window), in: window
+                )
+            }
+        }
+    }
+
     private func keyWindow() -> UIWindow? {
         let scenes = connectedScenes.compactMap { $0 as? UIWindowScene }
         return scenes.flatMap { $0.windows }.first { $0.isKeyWindow }
@@ -221,9 +247,18 @@ final class CanvasInteractionView: UIView, UIGestureRecognizerDelegate {
         // and inside-bubble no-op stay inside touchBegan.
         if event?.type == .touches, let touchEventTouches = event?.allTouches {
             for touch in touchEventTouches where touch.phase == .began {
+                // `point` is this hitTest's guaranteed window-space
+                // location for the event (this view fills the window);
+                // do not rely on touch.location pre-association.
                 FloatingWindowManager.shared.touchBegan(
-                    touch, at: touch.location(in: window), in: window
+                    touch, at: convert(point, to: window), in: window
                 )
+            }
+            // Re-check the swallow AFTER the feed (0.0.0.45): a touch
+            // that just dismissed must land HERE as a no-op, never pass
+            // through to the platform view/button underneath it.
+            if touchEventTouches.contains(where: { FloatingWindowManager.shared.isSwallowedTouch($0) }) {
+                return self
             }
         }
         // Hover feed (0.0.0.42): this hitTest runs for EVERY hover point
@@ -527,8 +562,10 @@ final class MultiTouchWindow: UIWindow {
         // second guaranteed point, mirroring the hover feed above.
         if event?.type == .touches, let hitTouches = event?.allTouches {
             for touch in hitTouches where touch.phase == .began {
+                // The hitTest `point` argument IS the guaranteed
+                // window-space location of this touch (0.0.0.45).
                 FloatingWindowManager.shared.touchBegan(
-                    touch, at: touch.location(in: self), in: self
+                    touch, at: point, in: self
                 )
             }
         }
@@ -652,6 +689,17 @@ final class MultiTouchWindow: UIWindow {
         if !target.frame.contains(touch.location(in: self)) {
             target.end(touch: touch)
             session.target = nil
+        }
+    }
+
+    /// Responder-chain forwarding (0.0.0.45): touches that reach the
+    /// window unconsumed still dismiss at touch-down here.
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesBegan(touches, with: event)
+        for touch in touches {
+            FloatingWindowManager.shared.touchBegan(
+                touch, at: touch.location(in: self), in: self
+            )
         }
     }
 

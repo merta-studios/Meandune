@@ -630,3 +630,60 @@ Executed: check_repository.py (incl. pbxproj for the new file),
 version check after bump, test_version.py (5), git diff --check,
 brace balance. Cloud compile via existing 00-ipa.yml temp tag.
 On-device verification still required for every item; not claimed.
+
+## Agent4 pass (0.0.0.45) — dismissal swallow/present hardening, window content clearance, observable color store, combined grid field, spectrum saturation axis, live drag reorder
+
+User report after .44: mini-window still does not close on free-area
+click (bar scroll again explicitly not to be fixed); color reorder
+needs a different Apple arranging style; ALL windows need more
+content distance from title and X; spectrum selection does not
+update and grid selection is invisible; grid must be one combined
+rounded field with shadow instead of a background frame;
+saturation must grow downward (not upward) and simultaneously play
+brightness (normal from the middle, darker below); spectrum does
+not represent saturation.
+
+### Mini-window (FloatingWindow.swift, MeanduneApp.swift)
+- CanvasInteractionView.hitTest dismissal feed now uses the hitTest
+  `point` argument (guaranteed window location) and re-checks the
+  swallow set after feeding: a just-dismissed touch lands on the
+  catcher as a no-op and can no longer pass through to the control
+  underneath. MultiTouchWindow.hitTest feed likewise uses `point`.
+- present() refuses every call while an outside-touch dismissal is
+  animating (any identifier) — the release-action reopen/switch
+  path is closed even if a button still received the touch.
+- Extra responder-chain forwarding: MeanduneApplication
+  touchesBegan/Ended and MultiTouchWindow.touchesBegan forward to
+  the same idempotent manager methods.
+
+### Every window: content clearance (FloatingWindow.swift)
+Host content padding is now 20pt sides / 28pt below the title /
+16pt bottom (was 12pt all around), keeping picker/settings content
+clear of the title and the top-trailing X in all mini-windows.
+
+### Colors (ToolbarView.swift, ColorPalettePickerView.swift)
+- Root cause of the stale selection markers: the picker was built
+  with a manual Binding(get/set:) captured into stored AnyView
+  content; the floating-window host never re-evaluates stored
+  content, so the marker never moved. Palette now lives in
+  ToolbarColorPaletteStore (ObservableObject: order + colors);
+  bar dots and picker both observe it.
+- Reorder, other Apple style: native drag session (.onDrag with
+  lifted ColorDot preview) + LIVE swapping via dropDestination
+  isTargeted as the drag enters each cell (Photos/Home-Screen
+  feel), replacing .44's drop-only swap.
+- Grid: one combined field — cells adjacent (spacing 0), outer
+  corners rounded, shadow instead of background frame. Rows:
+  saturation 0.20->1.0 downward; brightness 1.0 until the middle
+  color row, then down to 0.45. Selection frame 3pt, white/black by
+  neighbor luminance.
+- Spectrum: horizontal axis now encodes saturation AND brightness
+  (both 1-t, vivid left to full black right, hues stacked), drawn
+  per-strip on Canvas; tap/drag picks point colors; selection is a
+  30pt filled circle with contrast rim at the nearest sampled
+  field point, updated live via the store.
+
+### Verification
+Executed: check_repository.py, test_version.py (5), git diff
+--check, brace balance. Cloud compile via existing 00-ipa.yml temp
+tag. On-device verification still required; not claimed.
