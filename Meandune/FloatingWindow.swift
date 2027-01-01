@@ -1209,6 +1209,8 @@ private final class PipetteButtonView: UIView, UIGestureRecognizerDelegate {
     private var shortTapGesture: UITapGestureRecognizer?
     private var snapshot: UIImage?
     private var loupe: UIView?
+    private var loupeImageView: UIImageView?
+    private var loupeRing: UIView?
     private var pressStartInWindow: CGPoint = .zero
     private var pipetteActive = false
 

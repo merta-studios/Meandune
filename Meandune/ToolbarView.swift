@@ -2916,7 +2916,7 @@ final class ToolbarInteractionTarget: ObservableObject {
         // touch released inside the expanded frame, so the button
         // layer can commit even when the SwiftUI Button missed a
         // very fast finger tap (press visual played, no switch).
-        if let view, let window = view.window {
+        if let view, let window = view.window, let location {
             let releasePoint = view.convert(location, to: window)
             let controlFrame = frame(in: window)
             lastReleaseInsideExpandedFrame = !controlFrame.isEmpty
