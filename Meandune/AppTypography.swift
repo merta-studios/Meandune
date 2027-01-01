@@ -29,6 +29,20 @@ enum AppTypography {
         return .system(size: size, weight: .regular)
     }
 
+    /// UIKit counterpart of `font(size:)` for UILabels → RedHint module etc.
+    static func uiFont(size: CGFloat = 16) -> UIFont {
+        for name in postScriptNames {
+            if let uiFont = UIFont(name: name, size: size) {
+                return uiFont
+            }
+        }
+        if UIFont.familyNames.contains(family) {
+            let descriptor = UIFontDescriptor(fontAttributes: [.family: family])
+            return UIFont(descriptor: descriptor, size: size)
+        }
+        return UIFont.systemFont(ofSize: size)
+    }
+
     static func floatingWindowTitleFont(
         size: CGFloat = 18,
         emphasized: Bool = false

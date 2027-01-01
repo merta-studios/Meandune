@@ -18,6 +18,12 @@ Meandune ist eine **iPad-Notizen-App**. Derzeit ist nur das technische Grundger�
 - Für die App dürfen ausschließlich eigene Icons aus [merta-studios/MeanduneAssets](https://github.com/merta-studios/MeanduneAssets) verwendet werden. Apple-eigene Icons, SF Symbols und andere von Apple bereitgestellte Icons sind verboten.
 - Eigene SwiftUI-Formen für Greifer, Strichstärken und Farbpunkte sind erlaubt. Für ein Icon, das im Icon-Repository noch nicht verfügbar ist, ist ausschließlich der dort bereitgestellte `PlatzhalterIcon.PNG` zu verwenden – niemals ein Apple-Icon als Ersatz.
 
+## Schriftart (strikt)
+
+- **Einzige erlaubte Schriftart der gesamten App ist die über `AppTypography` ausgewählte Schriftfamilie (Helvetica Neue).** Jede Textdarstellung verwendet ausschließlich `AppTypography.font(size:)` / `AppTypography.uiFont(size:)` (bzw. die bestehenden Ableitungen daraus).
+- Verboten sind SwiftUI-Dynamic-Type-Textstile (`.font(.caption)`, `.font(.body)`, `.headline`, `.footnote` usw.), `.font(.system(...))` und jede andere direkte Font-Wahl außerhalb von `AppTypography`. Einzige Ausnahme ist der dokumentierte letzte Fallback in `AppTypography` selbst für Geräte ohne Helvetica Neue.
+- Neue Texte, Hinweisfenster und UIKit-Labels folgen dieser Regel ausnahmslos (0.0.0.48, Owner-Vorgabe).
+
 ## Pflichtablauf bei Änderungsaufträgen mit mehreren Punkten
 
 Jeder solche Auftrag wird vollständig durcharbeitet. Ein früher Abbruch nach dem ersten Fund ist nicht zulässig.
