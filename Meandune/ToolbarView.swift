@@ -2004,6 +2004,7 @@ struct ToolbarView: View {
             GripperView(
                 isPressed: isGripperPressed || isDragging,
                 isHovered: isGripperHovered,
+                centerDots: toolbarDockSide == .leading || toolbarDockSide == .trailing,
                 onHoverChanged: { isGripperHovered = $0 }
             )
             .frame(
@@ -2314,7 +2315,7 @@ struct ToolbarView: View {
                     eraserSubtoolButton(.stroke, isActive: isActive)
                 }
             }
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 Text(selectedEraserSubtool.title)
                     .font(AppTypography.font(size: 13))
                     .lineLimit(1)
@@ -2326,10 +2327,9 @@ struct ToolbarView: View {
                     .frame(width: 84, height: 20)
                     .rotationEffect(.degrees(-90))
                     .frame(width: 24, height: 84)
-                    .animation(.easeInOut(duration: 0.18), value: selectedEraserSubtool)
                 grid
             }
-            .padding(.horizontal, ToolbarLayout.mainSectionPadding)
+            .padding(.horizontal, 6)
             .frame(
                 width: ToolbarLayout.eraserSubtoolSectionWidth,
                 height: ToolbarLayout.sectionHeight
@@ -2344,7 +2344,6 @@ struct ToolbarView: View {
                     .fixedSize()
                     .frame(maxWidth: .infinity, alignment: .center)
                     .foregroundStyle(ToolbarColors.icon(for: colorScheme))
-                    .animation(.easeInOut(duration: 0.18), value: selectedEraserSubtool)
                 HStack(spacing: ToolbarLayout.gridSpacing) {
                     ForEach(EraserSubtool.allCases, id: \.self) { tool in
                         eraserSubtoolButton(tool, isActive: isActive)
@@ -2525,6 +2524,10 @@ struct ToolbarView: View {
                     // and therefore always show the plus. Live swap on
                     // dropEntered like Photos rearranging.
                     .onDrag {
+                        // System drag session lift feedback (0.0.0.49):
+                        // light impact at pickup (the public-generator
+                        // equivalent of the system lift feel).
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         draggingColorRaw = option.rawValue
                         return NSItemProvider(object: option.rawValue as NSString)
                     } preview: {
@@ -2542,6 +2545,7 @@ struct ToolbarView: View {
                             draggedRaw: { draggingColorRaw },
                             move: { raw, target in _ = moveColorSlot(raw, onto: target) },
                             finish: {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.5)
                                 draggingColorRaw = nil
                                 colorDragTranslation = .zero
                             }
@@ -2568,6 +2572,7 @@ struct ToolbarView: View {
         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
             paletteStore.move(dragged, onto: target)
         }
+        UISelectionFeedbackGenerator().selectionChanged()
         return true
     }
 
@@ -2579,7 +2584,7 @@ struct ToolbarView: View {
                 ColorPalettePickerView(store: paletteStore, option: option)
             ),
             windowLeadingButton: FloatingWindowLeadingButton(
-                iconName: "platzhalter",
+                iconName: "pipette",
                 onColorPicked: { picked in
                     paletteStore.setColor(picked, for: option)
                 }
@@ -2715,6 +2720,10 @@ final class ToolbarInteractionTarget: ObservableObject {
     /// Window-space point of the latest begin(), used to make mini-window
     /// anchor frames robust even if a probe frame is stale under rotation.
     private(set) var beginPointInWindow: CGPoint?
+    /// Whether the latest ended touch released inside this control's
+    /// frame (expanded by 12pt) — the fast-tap recovery signal the
+    /// button layer reads after the session ends (0.0.0.49).
+    private(set) var lastReleaseInsideExpandedFrame = false
     /// Identity of the touch that began the latest session. Persists
     /// after end() (the window ends the session before the Button
     /// action runs) so present() can refuse reopening by the exact
@@ -2845,6 +2854,7 @@ final class ToolbarInteractionTarget: ObservableObject {
         if let window = view.window {
             beginPointInWindow = view.convert(location, to: window)
         }
+        lastReleaseInsideExpandedFrame = false
         lastInputType = inputType
         if !wasTouching { onBegan?() }
         if playsFeedbackOnBegin && (!feedbackOnlyOnFirstTouch || !wasTouching) {
@@ -2901,6 +2911,18 @@ final class ToolbarInteractionTarget: ObservableObject {
                 release: true,
                 inputType: touch.type
             )
+        }
+        // Fast-tap recovery signal (0.0.0.49): record whether THIS
+        // touch released inside the expanded frame, so the button
+        // layer can commit even when the SwiftUI Button missed a
+        // very fast finger tap (press visual played, no switch).
+        if let view, let window = view.window {
+            let releasePoint = view.convert(location, to: window)
+            let controlFrame = frame(in: window)
+            lastReleaseInsideExpandedFrame = !controlFrame.isEmpty
+                && controlFrame.insetBy(dx: -12, dy: -12).contains(releasePoint)
+        } else {
+            lastReleaseInsideExpandedFrame = false
         }
         if activeTouchCount == 0 {
             isTouching = false
@@ -3254,7 +3276,8 @@ private struct EraserSizeCircleButton: View {
             }
             .frame(width: size.diameter, height: size.diameter)
             .contentShape(Circle())
-            .rotationEffect(.degrees(isHovered ? 8 : 0))
+            // No rotation animation on the size circles (0.0.0.49,
+            // owner) — hover keeps shimmer/shadow/border only.
             .shadow(color: accent.opacity(isHovered ? 0.7 : 0), radius: isHovered ? 16 : 0)
         }
         .buttonStyle(EraserSizeButtonStyle())
@@ -3379,6 +3402,9 @@ struct ToolbarButton<Content: View>: View {
     @StateObject private var interactionTarget: ToolbarInteractionTarget
     @State private var selectionPulseGeneration = 0
     @State private var selectionPulseScale: CGFloat = 1
+    /// Fast-tap recovery (0.0.0.49): set by the Button action;
+    /// reset when a new touch session begins.
+    @State private var actionFiredForTouch = false
     @State private var releaseFeedbackGeneration = 0
     @State private var releaseFeedback = false
     @State private var suppressInteractionBackground = false
@@ -3492,6 +3518,89 @@ struct ToolbarButton<Content: View>: View {
         )
     }
 
+    /// The button commit (0.0.0.49: extracted from the Button
+    /// closure so the fast-tap recovery in the touch-session end
+    /// can run the exact same path when SwiftUI's Button misses a
+    /// very fast finger tap).
+    private func commitAction() {
+        let wasSelected = isSelected
+        // No release pulse: growth happens on press-down (in the
+        // style). On release the button returns to normal size and
+        // the gray press circle fades out; only then does a tool
+        // selection slide in (via the caller's action below). Colors
+        // are the exception and keep ColorButton's own bounce.
+        suppressInteractionBackground = false
+        // Colors keep their immediate reset; every other button
+        // lets the gray circle linger and fade via the touch-end
+        // path instead of vanishing the instant it is released.
+        if selectionStyle == .neutral && selectionNamespace == nil
+            && size == ToolbarLayout.colorButtonSize {
+            hideReleaseFeedback()
+        }
+        selectionPulseScale = 1
+        // No button-action dismissal backup (Agent4): this action
+        // runs on touch-UP, after the window may already have
+        // been (re)opened by an earlier action of the same tap —
+        // firing dismiss() here is part of what made windows
+        // close only via the bar and open+close together.
+        // Dismissal happens solely at touch-begin in hitTest.
+        // The disabled history item remains visually pressable, but its
+        // action is suppressed. No undo/redo behavior is introduced.
+        guard isEnabled else { return }
+        let window = interactionTarget.window
+        var anchorFrame = interactionTarget.frame(in: window)
+        // The probe frame can be stale under the side-dock
+        // quarter-turn; union it with a button-sized rect centered
+        // on the actual touch-down point so the anchor exemption
+        // (and the tail direction) always cover the real button.
+        if let beginPoint = interactionTarget.beginPointInWindow {
+            let anchorSize = anchorFrame.size == .zero
+                ? CGSize(width: size, height: size)
+                : anchorFrame.size
+            let tapped = CGRect(
+                x: beginPoint.x - anchorSize.width / 2,
+                y: beginPoint.y - anchorSize.height / 2,
+                width: anchorSize.width,
+                height: anchorSize.height
+            )
+            anchorFrame = anchorFrame.union(tapped)
+        }
+        // A first tap commits a new selection. Only re-clicking the
+        // already selected item opens its initially empty mini-window.
+        let shouldOpenFloatingWindow = wasSelected && floatingWindowTitle != nil
+        // The window has already ended this exact touch before the
+        // Button action. Do not end another contact on the same target.
+        action()
+        if shouldOpenFloatingWindow, let title = floatingWindowTitle, let window {
+            // Improvised content (0.0.0.43): the Extras button's
+            // mini-window carries the Pencil shadow settings
+            // from the PencilSpiegel22 package.
+            let windowContent: AnyView? = floatingWindowContent
+                ?? (accessibilityLabel == MainTool.extras.rawValue
+                    ? AnyView(PencilShadowSettingsView())
+                    : nil)
+            FloatingWindowManager.shared.present(
+                FloatingWindowConfiguration(
+                    identifier: accessibilityLabel,
+                    title: title,
+                    size: floatingWindowSize,
+                    direction: floatingWindowDirection,
+                    dockSide: toolbarDockSide,
+                    content: windowContent,
+                    leadingButton: floatingWindowLeadingButton,
+                    // Fluid height (0.0.0.49 module): windows with
+                    // content (color picker, shadow settings) follow
+                    // their content height.
+                    fluidHeight: windowContent != nil
+                ),
+                anchorFrame: anchorFrame,
+                in: window,
+                initiatingTouchPoint: interactionTarget.beginPointInWindow,
+                initiatingTouchID: interactionTarget.beginTouchIdentifier
+            )
+        }
+    }
+
     private var backgroundMagneticOffset: CGSize {
         guard magneticHoverEnabled, let hoverLocation else { return .zero }
         return MagneticHover.offset(
@@ -3505,79 +3614,10 @@ struct ToolbarButton<Content: View>: View {
     var body: some View {
         ZStack {
             Button {
-                let wasSelected = isSelected
-                // No release pulse: growth happens on press-down (in the
-                // style). On release the button returns to normal size and
-                // the gray press circle fades out; only then does a tool
-                // selection slide in (via the caller's action below). Colors
-                // are the exception and keep ColorButton's own bounce.
-                suppressInteractionBackground = false
-                // Colors keep their immediate reset; every other button
-                // lets the gray circle linger and fade via the touch-end
-                // path instead of vanishing the instant it is released.
-                if selectionStyle == .neutral && selectionNamespace == nil
-                    && size == ToolbarLayout.colorButtonSize {
-                    hideReleaseFeedback()
-                }
-                selectionPulseScale = 1
-                // No button-action dismissal backup (Agent4): this action
-                // runs on touch-UP, after the window may already have
-                // been (re)opened by an earlier action of the same tap —
-                // firing dismiss() here is part of what made windows
-                // close only via the bar and open+close together.
-                // Dismissal happens solely at touch-begin in hitTest.
-                // The disabled history item remains visually pressable, but its
-                // action is suppressed. No undo/redo behavior is introduced.
-                guard isEnabled else { return }
-                let window = interactionTarget.window
-                var anchorFrame = interactionTarget.frame(in: window)
-                // The probe frame can be stale under the side-dock
-                // quarter-turn; union it with a button-sized rect centered
-                // on the actual touch-down point so the anchor exemption
-                // (and the tail direction) always cover the real button.
-                if let beginPoint = interactionTarget.beginPointInWindow {
-                    let anchorSize = anchorFrame.size == .zero
-                        ? CGSize(width: size, height: size)
-                        : anchorFrame.size
-                    let tapped = CGRect(
-                        x: beginPoint.x - anchorSize.width / 2,
-                        y: beginPoint.y - anchorSize.height / 2,
-                        width: anchorSize.width,
-                        height: anchorSize.height
-                    )
-                    anchorFrame = anchorFrame.union(tapped)
-                }
-                // A first tap commits a new selection. Only re-clicking the
-                // already selected item opens its initially empty mini-window.
-                let shouldOpenFloatingWindow = wasSelected && floatingWindowTitle != nil
-                // The window has already ended this exact touch before the
-                // Button action. Do not end another contact on the same target.
-                action()
-                if shouldOpenFloatingWindow, let title = floatingWindowTitle, let window {
-                    // Improvised content (0.0.0.43): the Extras button's
-                    // mini-window carries the Pencil shadow settings
-                    // from the PencilSpiegel22 package.
-                    let windowContent: AnyView? = floatingWindowContent
-                        ?? (accessibilityLabel == MainTool.extras.rawValue
-                            ? AnyView(PencilShadowSettingsView())
-                            : nil)
-                    FloatingWindowManager.shared.present(
-                        FloatingWindowConfiguration(
-                            identifier: accessibilityLabel,
-                            title: title,
-                            size: floatingWindowSize,
-                            direction: floatingWindowDirection,
-                            dockSide: toolbarDockSide,
-                            content: windowContent,
-                            leadingButton: floatingWindowLeadingButton
-                        ),
-                        anchorFrame: anchorFrame,
-                        in: window,
-                        initiatingTouchPoint: interactionTarget.beginPointInWindow,
-                        initiatingTouchID: interactionTarget.beginTouchIdentifier
-                    )
-                }
+                actionFiredForTouch = true
+                commitAction()
             } label: {
+
                 content
             }
             .buttonStyle(
@@ -3661,8 +3701,22 @@ struct ToolbarButton<Content: View>: View {
         .onChange(of: interactionTarget.isTouching) { touching in
             suppressInteractionBackground = false
             if touching {
+                actionFiredForTouch = false
                 hideReleaseFeedback()
             } else {
+                // Fast-tap recovery (0.0.0.49): the Button action is
+                // the primary commit. If it never fired (very fast
+                // finger tap whose touch-up landed just outside the
+                // SwiftUI hit rect — press visual played but the tool
+                // did not switch), commit from the probe session's
+                // release-inside-expanded-frame signal instead.
+                let target = interactionTarget
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                    guard !actionFiredForTouch,
+                          target.lastReleaseInsideExpandedFrame else { return }
+                    actionFiredForTouch = true
+                    commitAction()
+                }
                 // Growth is driven by the style's pressed spring (held for
                 // a minimum duration inside the target, so even sub-frame
                 // finger taps show it); on release the button returns
@@ -3908,7 +3962,7 @@ struct ColorButton: View {
             contentScale: bounceScale,
             selectionStyle: .neutral,
             floatingWindowTitle: "Farbe",
-            floatingWindowSize: CGSize(width: 360, height: 540), // room for grid/spectrum + custom-colors section (0.0.0.48)
+            floatingWindowSize: CGSize(width: 360, height: 460), // fallback before first fluid report (0.0.0.49: content height drives)
             floatingWindowContent: windowContent,
             floatingWindowLeadingButton: windowLeadingButton,
             onHoverChanged: onHoverChanged,
@@ -4030,6 +4084,9 @@ struct GripperBackdropShape: Shape {
 struct GripperView: View {
     let isPressed: Bool
     let isHovered: Bool
+    /// Side-docked, the dots sit CENTERED (0.0.0.49, owner); the
+    /// horizontal-dock optical offset applies only otherwise.
+    let centerDots: Bool
     let onHoverChanged: (Bool) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -4061,7 +4118,7 @@ struct GripperView: View {
             grid
                 // Move only the glyph, never the backdrop or hit frame. The
                 // parent rotation is intentionally retained for vertical docks.
-                .offset(x: ToolbarLayout.gripperDotHorizontalOffset)
+                .offset(x: centerDots ? 0 : ToolbarLayout.gripperDotHorizontalOffset)
         }
         .frame(
             width: ToolbarLayout.gripperWidth,

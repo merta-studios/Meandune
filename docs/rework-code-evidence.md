@@ -943,3 +943,108 @@ Executed: check_repository.py, test_version.py (5), git diff
 AppTypography). Cloud compile via existing 00-ipa.yml temp tag.
 On-device verification still required for all items; the
 intermittent-input cause is hardened against, not proven.
+
+## 0.0.0.49 (this pass, on top of the 0.0.0.48 state above)
+
+Owner report after 0.0.0.48: again ~90% unchanged on the listed
+points, plus new corrections. Implemented from that list:
+
+### Fit decision + small app windows (FloatingWindow.swift)
+- The "displaced desired rect -> edge-to-edge fullscreen" fallback
+  is REMOVED. A tall window anchored low on a side-docked bar used
+  to go huge-fullscreen; the desired rect is now clamped into the
+  margins and the bubble stays a bubble. Fullscreen remains only
+  when the window itself is larger than the app window.
+- Edge-to-edge windows never stretch content wider than the
+  window's desired width: content stays normal-sized, centered,
+  with side spacing when the app window is wider.
+
+### Auto-height module feature (new, general)
+- FloatingWindowConfiguration.fluidHeight + FloatingWindowContentHeightKey:
+  content reports its root height; the manager stores it per
+  configuration; geometry uses report + 84pt chrome (min 150,
+  clamped to the container). Enabled for windows WITH content
+  (color picker, shadow settings). The color picker reports its
+  root height, and its custom-colors grid height follows the
+  occupied rows (aspect 12:rows) — so the window adapts
+  automatically to how many rows of custom colors exist.
+
+### Intermittent dead input (evidence-based hardening)
+- swallowedTouchIDs is now [ObjectIdentifier: Date]: UITouch
+  objects are recycled by UIKit, so a bare identity set could
+  match a brand-new touch and swallow a legitimate tap in
+  CanvasInteractionView.hitTest (before the dismissal feed).
+  isSwallowedTouch now rejects recycled hits: at .began only the
+  inserting dispatch itself (age < 0.25s) may swallow; entries
+  expire after 2s. Not proven on device; the mechanism is real
+  and the fix is narrow.
+
+### Pipette button: real glass, working hint, real loupe
+- Leading button now uses UIGlassEffect (iOS 26) like the X
+  button (.glass), systemMaterial fallback below — no longer a
+  plain blur disc. Icon: pipette.imageset fetched from
+  MeanduneAssets MehrereMiniFenster/pipette.svg (was placeholder).
+- Short tap shows the red hint: a tap recognizer requiring the
+  long-press to fail now handles quick clicks (previously the
+  long-press simply failed silently, so NO hint appeared).
+- Loupe rebuilt: circular magnifier showing the window snapshot
+  magnified 2.5x around the touch point, center mark, and an
+  inner ring tinted with the sampled color (was a solid disc).
+
+### Color picker (ColorPalettePickerView.swift)
+- Grid scrubbing: DragGesture(minimumDistance: 0) on the field —
+  dragging starting on a color live-updates the slot; tap is a
+  zero-distance drag on the same path. Per-cell tap gestures gone.
+- Selection frame corners match the field: per-corner radii
+  (field radius 14 where the selected cell touches a field
+  corner, 6 elsewhere) — grid and custom highlight.
+- "Eigene Farben:" title LEFT-aligned again (supersedes .48
+  centered). "Bearbeiten" hidden and editing forced off while
+  the custom list is empty; real Liquid Glass (.glass capsule
+  on iOS 26, green "Fertig" while editing) like the X button.
+- Edit mode: long-press a custom color opens Apple's context
+  menu with destructive "Entfernen" (own loeschen icon). The
+  bottom Entfernen bar is gone. (Public API has no
+  tap-to-present context menu; long-press is the system way.)
+- Custom field corner rounding follows OCCUPANCY
+  (OccupiedFieldShape staircase outline): a lone color rounds
+  top-left + bottom-left, the plus cell top-right +
+  bottom-right; interior step corners stay sharp.
+- Plus cell border now exactly on the cell edge (no inset),
+  clipped by the field outline; new plus icon
+  (plus-neu.imageset from MehrereMiniFenster/plus.svg).
+- Farbcode tab: free space below the input fills the block to
+  the grid tab's height, so "Eigene Farben" keeps its height.
+
+### Bar (ToolbarView.swift)
+- Fast finger taps: evidence — the probe session played the
+  press visual, but the commit lived only in SwiftUI's Button
+  action, which very fast taps can miss. Fix: ToolbarInteractionTarget
+  records whether the ended touch released inside the expanded
+  frame; ToolbarButton's commit logic moved to commitAction()
+  (Button calls it); if the Button never fired, the session-end
+  path commits after 60ms from the recorded signal. No change to
+  press visuals/haptics.
+- Eraser subtool title: rotation animation removed (both docks).
+- Eraser SIZE circles: hover rotation (8deg wobble) removed —
+  no rotation animation on sizes (shimmer/shadow/border stay).
+- Side-docked eraser section spacing reduced (title-grid 8->4,
+  section padding 10->6).
+- Gripper dots CENTERED when side-docked (the horizontal-dock
+  optical offset is skipped for leading/trailing docks).
+- Reorder keeps Apple's system drag session (.onDrag +
+  DropProposal .move — no plus badge, verified in code) and now
+  adds lift/swap/landing feedback via public generators (light
+  impact at pickup and drop, selection tick per swap). Research
+  conclusion: there is no second public Apple system with
+  automatic Pencil drag haptics — UIDragInteraction is the same
+  system SwiftUI wraps; on-device feel check still required.
+
+### Verification
+Executed locally: check_repository.py OK, test_version.py (5) OK,
+git diff --check clean, brace/paren balance 0/0/0 on all three
+edited files, font grep clean outside AppTypography, presence
+checklist for every item above. Cloud compile via the existing
+00-ipa.yml on a temporary tag; on-device verification still
+required (especially: fast-tap switch, hint on tap, loupe,
+fluid heights, context menu, swallow-recycling fix).

@@ -145,6 +145,11 @@ struct FloatingWindowConfiguration {
     /// sampled color via `onColorPicked`; a short press shows the
     /// red hint module text instead of doing nothing.
     var leadingButton: FloatingWindowLeadingButton? = nil
+    /// Auto-height module feature (0.0.0.49): when true, the window
+    /// height follows the content's reported height (plus chrome)
+    /// instead of the fixed `size.height`. The content reports via
+    /// `FloatingWindowContentHeightKey` on its root view.
+    var fluidHeight: Bool = false
 
     static let standardWidth: CGFloat = 320
     static let defaultSize = CGSize(width: standardWidth, height: 240)
@@ -156,7 +161,8 @@ struct FloatingWindowConfiguration {
         direction: FloatingWindowDirection = .generous,
         dockSide: ToolbarDockSide? = nil,
         content: AnyView? = nil,
-        leadingButton: FloatingWindowLeadingButton? = nil
+        leadingButton: FloatingWindowLeadingButton? = nil,
+        fluidHeight: Bool = false
     ) {
         self.identifier = identifier ?? title
         self.title = title
@@ -165,6 +171,19 @@ struct FloatingWindowConfiguration {
         self.dockSide = dockSide
         self.content = content
         self.leadingButton = leadingButton
+        self.fluidHeight = fluidHeight
+    }
+}
+
+/// Content-reported ideal height for fluid-height windows
+/// (0.0.0.49 module feature): the content publishes its root height
+/// here; the manager stores it per configuration and the geometry
+/// uses it (plus chrome) instead of the fixed height.
+struct FloatingWindowContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
 
@@ -185,6 +204,10 @@ final class FloatingWindowManager: ObservableObject {
     @Published private(set) var anchorFrame = CGRect.zero
     @Published private(set) var visibleFrame = CGRect.zero
     @Published private(set) var isDismissing = false
+    /// Reported content heights for fluid-height windows, keyed by
+    /// configuration id (0.0.0.49). Geometry reads the current
+    /// window's entry; stale entries are dropped on show/dismiss.
+    @Published private(set) var fluidContentHeights: [UUID: CGFloat] = [:]
 
     private weak var window: UIWindow?
     /// The frame the host ACTUALLY rendered (window coordinates),
@@ -217,7 +240,12 @@ final class FloatingWindowManager: ObservableObject {
     /// outside click closes the window WITHOUT triggering the button
     /// below it (spec since Agent1) and can never reopen/switch the
     /// window from its own release action.
-    private var swallowedTouchIDs: Set<ObjectIdentifier> = []
+    /// Swallowed-touch identities WITH insertion dates (0.0.0.49):
+    /// UITouch objects are recycled by UIKit, so a bare identity set
+    /// can match a brand-new touch moments later and swallow a
+    /// legitimate tap (the intermittent "input is blocked" report).
+    /// Phase + age checks in isSwallowedTouch reject recycled hits.
+    private var swallowedTouchIDs: [ObjectIdentifier: Date] = [:]
 
     private init() {}
 
@@ -302,6 +330,8 @@ final class FloatingWindowManager: ObservableObject {
         if self.window !== window {
             visibleFrame = .zero
         }
+        // Drop fluid-height reports of any previous window.
+        fluidContentHeights = fluidContentHeights.filter { $0.key == configuration.id }
         self.configuration = configuration
         self.anchorFrame = anchorFrame
         self.window = window
@@ -316,6 +346,15 @@ final class FloatingWindowManager: ObservableObject {
     func updateVisibleFrame(_ frame: CGRect) {
         guard frame.width > 0, frame.height > 0, visibleFrame != frame else { return }
         visibleFrame = frame
+    }
+
+    /// Stores a fluid-height content report for the CURRENT window
+    /// (content cannot know its configuration id; reports only ever
+    /// come from the visible window's own content view).
+    func reportContentHeight(_ height: CGFloat) {
+        guard height > 0, let configurationID = configuration?.id,
+              fluidContentHeights[configurationID] != height else { return }
+        fluidContentHeights[configurationID] = height
     }
 
     // Outside touches and explicit toggles use the reverse animation. Scene
@@ -336,6 +375,9 @@ final class FloatingWindowManager: ObservableObject {
         touchesBeganOnCloseButton.removeAll()
         swallowedTouchIDs.removeAll()
         renderedBubbleFrame = nil
+        if let dismissedID = configuration?.id {
+            fluidContentHeights.removeValue(forKey: dismissedID)
+        }
         configuration = nil
         anchorFrame = .zero
         visibleFrame = .zero
@@ -376,6 +418,9 @@ final class FloatingWindowManager: ObservableObject {
         anchorFrame = .zero
         visibleFrame = .zero
         renderedBubbleFrame = nil
+        if let dismissedID = configuration?.id {
+            fluidContentHeights.removeValue(forKey: dismissedID)
+        }
         // A finished dismissal must not leave its touch identity
         // behind: UITouch ObjectIdentifiers can be RECYCLED by a new
         // touch after deallocation, and a stale record would then
@@ -409,7 +454,8 @@ final class FloatingWindowManager: ObservableObject {
         return FloatingWindowGeometry.frame(
             for: configuration,
             anchor: anchorFrame,
-            container: window.bounds.size
+            container: window.bounds.size,
+            contentHeight: fluidContentHeights[configuration.id]
         )
     }
 
@@ -479,7 +525,9 @@ final class FloatingWindowManager: ObservableObject {
         // swallowed in hitTest (land as no-op, press feedback still
         // plays via the probe session), and present() refuses the
         // identical touch by identity as a backstop.
-        swallowedTouchIDs.insert(identifier)
+        let now = Date()
+        swallowedTouchIDs = swallowedTouchIDs.filter { now.timeIntervalSince($0.value) < 2.0 }
+        swallowedTouchIDs[identifier] = now
         dismissalStartedForTouch = (configuration!.identifier, point, Date(), identifier)
         dismiss()
     }
@@ -488,12 +536,22 @@ final class FloatingWindowManager: ObservableObject {
     /// CanvasInteractionView returns itself for them, so they land as
     /// no-ops instead of activating whatever control sits underneath.
     func isSwallowedTouch(_ touch: UITouch) -> Bool {
-        swallowedTouchIDs.contains(ObjectIdentifier(touch))
+        guard let insertedAt = swallowedTouchIDs[ObjectIdentifier(touch)] else { return false }
+        let age = Date().timeIntervalSince(insertedAt)
+        if touch.phase == .began {
+            // Only the very dispatch that inserted this entry (the
+            // same touch-begin event, milliseconds later) may swallow
+            // at .began. A .began touch matching an older entry is a
+            // RECYCLED UITouch identity — swallowing it would block
+            // legitimate new taps (intermittent dead input, 0.0.0.49).
+            return age < 0.25
+        }
+        return age < 2.0
     }
 
     func touchEnded(_ touch: UITouch, at point: CGPoint, in window: UIWindow) {
         let identifier = ObjectIdentifier(touch)
-        swallowedTouchIDs.remove(identifier)
+        swallowedTouchIDs.removeValue(forKey: identifier)
         touchesBeganOutsideBubble.remove(identifier)
         if touchesBeganOnCloseButton.remove(identifier) != nil {
             // Input on the X button has ended: only now does the mini
@@ -509,7 +567,7 @@ final class FloatingWindowManager: ObservableObject {
 
     func touchCancelled(_ touch: UITouch) {
         let identifier = ObjectIdentifier(touch)
-        swallowedTouchIDs.remove(identifier)
+        swallowedTouchIDs.removeValue(forKey: identifier)
         touchesBeganOutsideBubble.remove(identifier)
         touchesBeganOnCloseButton.remove(identifier)
     }
@@ -523,26 +581,43 @@ final class FloatingWindowManager: ObservableObject {
 enum FloatingWindowGeometry {
     static let gap: CGFloat = 10
     static let margin: CGFloat = 8
+    /// Bubble chrome around fluid content (0.0.0.49): 18pt title top
+    /// padding + ~22pt title line + 16pt content top + 16pt content
+    /// bottom + slack, slightly overestimated so content never clips.
+    static let fluidChromeHeight: CGFloat = 84
+    static let minimumFluidHeight: CGFloat = 150
 
     static func frame(
         for configuration: FloatingWindowConfiguration,
         anchor: CGRect,
-        container: CGSize
+        container: CGSize,
+        contentHeight: CGFloat? = nil
     ) -> CGRect {
         let horizontalMargin = min(margin, container.width / 2)
         let verticalMargin = min(margin, container.height / 2)
         let maxWidth = max(0, container.width - (2 * horizontalMargin))
         let maxHeight = max(0, container.height - (2 * verticalMargin))
+        // Fluid height (0.0.0.49 module): a fluid window follows its
+        // content's reported height (clamped to the container) instead
+        // of the fixed height; until the first report it uses the
+        // configured height.
+        var desiredHeight = configuration.size.height
+        if configuration.fluidHeight, let contentHeight, contentHeight > 0 {
+            desiredHeight = min(
+                max(contentHeight + fluidChromeHeight, minimumFluidHeight),
+                maxHeight
+            )
+        }
         let size = CGSize(
             width: min(configuration.size.width, maxWidth),
-            height: min(configuration.size.height, maxHeight)
+            height: min(desiredHeight, maxHeight)
         )
-        // No room for the bubble beside its anchor (app window too
-        // small, e.g. multitasking slide-over): filling the whole app
-        // edge-to-edge beats a displaced/clipped bubble (0.0.0.47,
-        // owner spec). The view renders this frame without margin,
-        // border, shadow or tail.
-        if configuration.size.width > maxWidth || configuration.size.height > maxHeight {
+        // The window itself does not fit the app window (multitasking
+        // slide-over smaller than the bubble): filling the whole app
+        // edge-to-edge beats a clipped bubble. The view renders this
+        // frame without margin, border, shadow or tail, and (0.0.0.49)
+        // never stretches content wider than the desired width.
+        if configuration.size.width > maxWidth || desiredHeight > maxHeight {
             return CGRect(origin: .zero, size: container)
         }
         let direction = resolvedDirection(
@@ -570,17 +645,13 @@ enum FloatingWindowGeometry {
             break
         }
 
-        // VERRUTSCHT check (0.0.0.48): if the anchor-side desired rect
-        // does not fit within the margins, clamping would displace
-        // the bubble — fill the whole app instead (e.g. app wide
-        // enough but not tall enough for the bubble below its anchor).
-        let fitsHorizontally = x >= horizontalMargin - 0.5
-            && x + size.width <= container.width - horizontalMargin + 0.5
-        let fitsVertically = y >= verticalMargin - 0.5
-            && y + size.height <= container.height - verticalMargin + 0.5
-        if !fitsHorizontally || !fitsVertically {
-            return CGRect(origin: .zero, size: container)
-        }
+        // NO displaced-to-fullscreen fallback (0.0.0.49, owner): a
+        // tall window anchored low on a side-docked bar used to go
+        // edge-to-edge fullscreen. Instead the desired rect is simply
+        // CLAMPED into the margins below — the bubble stays a bubble
+        // (shifted up/over) whenever the window itself fits the app
+        // window; fullscreen is only for windows larger than the app
+        // window (handled above).
 
         x = clamp(
             x,
@@ -677,7 +748,8 @@ struct FloatingWindowHost: View {
                     ?? FloatingWindowGeometry.frame(
                         for: configuration,
                         anchor: anchor,
-                        container: proxy.size
+                        container: proxy.size,
+                        contentHeight: manager.fluidContentHeights[configuration.id]
                     )
                 FloatingWindow(
                     configuration: configuration,
@@ -916,7 +988,19 @@ struct FloatingWindow: View {
                         .padding(.horizontal, 20)
                         .padding(.top, 16)
                         .padding(.bottom, 16)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        // Small app windows (0.0.0.49, owner): an
+                        // edge-to-edge window never stretches its
+                        // content wider than the window's desired
+                        // width — when the app window is wider than
+                        // the content, the content stays normal-sized
+                        // and centered with spacing on both sides.
+                        .frame(
+                            width: fullBleed
+                                ? min(frame.width, configuration.size.width)
+                                : frame.width,
+                            alignment: .top
+                        )
+                        .frame(maxHeight: .infinity, alignment: .top)
                 } else {
                     Spacer(minLength: 0)
                 }
@@ -1109,10 +1193,20 @@ private final class PipetteButtonView: UIView, UIGestureRecognizerDelegate {
     var onTap: (() -> Void)?
     var onColorPicked: ((UIColor) -> Void)?
 
-    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+    // Real Liquid Glass like the X button (0.0.0.49, owner): on
+    // iOS 26 the system glass effect; older systems fall back to the
+    // material blur (same fallback as LiquidGlassCloseButton).
+    private let blurView: UIVisualEffectView = {
+        if #available(iOS 26.0, *) {
+            UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+        } else {
+            UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+        }
+    }()
     private let iconView = UIImageView()
     private var longPress: UILongPressGestureRecognizer?
     private var tapGesture: UITapGestureRecognizer?
+    private var shortTapGesture: UITapGestureRecognizer?
     private var snapshot: UIImage?
     private var loupe: UIView?
     private var pressStartInWindow: CGPoint = .zero
@@ -1153,6 +1247,7 @@ private final class PipetteButtonView: UIView, UIGestureRecognizerDelegate {
         iconView.image = UIImage(named: iconName)?.withRenderingMode(.alwaysTemplate)
         if let longPress { removeGestureRecognizer(longPress); self.longPress = nil }
         if let tapGesture { removeGestureRecognizer(tapGesture); self.tapGesture = nil }
+        if let shortTapGesture { removeGestureRecognizer(shortTapGesture); self.shortTapGesture = nil }
         if onColorPicked != nil {
             let recognizer = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
             recognizer.minimumPressDuration = 0.22
@@ -1160,6 +1255,14 @@ private final class PipetteButtonView: UIView, UIGestureRecognizerDelegate {
             recognizer.delegate = self
             addGestureRecognizer(recognizer)
             longPress = recognizer
+            // Short tap (never reaches the long-press): shows the red
+            // hint (0.0.0.49 — a quick click used to show nothing
+            // because the long-press simply failed silently).
+            let shortTap = UITapGestureRecognizer(target: self, action: #selector(handleHintTap))
+            shortTap.require(toFail: recognizer)
+            shortTap.delegate = self
+            addGestureRecognizer(shortTap)
+            shortTapGesture = shortTap
         } else {
             let recognizer = UITapGestureRecognizer(target: self, action: #selector(handleTap))
             recognizer.delegate = self
@@ -1169,6 +1272,18 @@ private final class PipetteButtonView: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func handleTap() { onTap?() }
+
+    @objc private func handleHintTap() { showHint() }
+
+    private func showHint() {
+        guard let window else { return }
+        let anchor = convert(bounds, to: window)
+        RedHintPresenter.show(
+            in: window,
+            text: "Halte mich gedrückt!",
+            near: anchor
+        )
+    }
 
     @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
         guard let window else { return }
@@ -1193,13 +1308,8 @@ private final class PipetteButtonView: UIView, UIGestureRecognizerDelegate {
                     onColorPicked?(color)
                 }
             } else if recognizer.state == .ended {
-                // Short press / hold without dragging: the red hint.
-                let anchor = convert(bounds, to: window)
-                RedHintPresenter.show(
-                    in: window,
-                    text: "Halte mich gedrückt!",
-                    near: anchor
-                )
+                // Hold without dragging: the red hint.
+                showHint()
             }
             cleanupPipette()
         default:
@@ -1207,27 +1317,77 @@ private final class PipetteButtonView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
+    /// Magnifier loupe (0.0.0.49 rebuild, owner: the old solid-color
+    /// disc read as cheap): a circular lens showing the window
+    /// snapshot MAGNIFIED around the touch point, a center mark and
+    /// an inner ring tinted with the sampled color.
+    private static let loupeDiameter: CGFloat = 84
+    private static let loupeZoom: CGFloat = 2.5
+
     private func installLoupe(in window: UIWindow) {
-        let loupe = UIView(frame: CGRect(x: 0, y: 0, width: 54, height: 54))
-        loupe.layer.cornerRadius = 27
-        loupe.layer.borderWidth = 2.5
-        loupe.layer.borderColor = UIColor.white.cgColor
-        loupe.layer.shadowColor = UIColor.black.cgColor
-        loupe.layer.shadowOpacity = 0.35
-        loupe.layer.shadowRadius = 5
-        loupe.layer.shadowOffset = CGSize(width: 0, height: 2)
-        loupe.isUserInteractionEnabled = false
-        window.addSubview(loupe)
-        self.loupe = loupe
+        let diameter = Self.loupeDiameter
+        let container = UIView(frame: CGRect(x: 0, y: 0, width: diameter, height: diameter))
+        container.layer.cornerRadius = diameter / 2
+        container.layer.masksToBounds = true
+        container.layer.borderWidth = 1.5
+        container.layer.borderColor = UIColor.white.withAlphaComponent(0.85).cgColor
+        container.layer.shadowColor = UIColor.black.cgColor
+        container.layer.shadowOpacity = 0.35
+        container.layer.shadowRadius = 8
+        container.layer.shadowOffset = CGSize(width: 0, height: 3)
+        container.backgroundColor = .black
+        container.isUserInteractionEnabled = false
+        if let snapshot {
+            let imageView = UIImageView(image: snapshot)
+            imageView.contentMode = .scaleToFill
+            imageView.frame = CGRect(origin: .zero, size: snapshot.size)
+            container.addSubview(imageView)
+            loupeImageView = imageView
+        }
+        // Center mark.
+        let dot = UIView(frame: CGRect(
+            x: diameter / 2 - 2.5, y: diameter / 2 - 2.5, width: 5, height: 5
+        ))
+        dot.layer.cornerRadius = 2.5
+        dot.backgroundColor = .white
+        dot.layer.borderWidth = 1
+        dot.layer.borderColor = UIColor.black.cgColor
+        container.addSubview(dot)
+        // Ring tinted with the sampled color.
+        let ring = UIView(frame: container.bounds.insetBy(dx: 3, dy: 3))
+        ring.layer.cornerRadius = (diameter - 6) / 2
+        ring.layer.borderWidth = 3
+        ring.layer.borderColor = UIColor.white.cgColor
+        container.addSubview(ring)
+        loupeRing = ring
+        window.addSubview(container)
+        loupe = container
     }
 
     private func updateLoupe(at point: CGPoint, in window: UIWindow) {
-        guard let loupe, let snapshot else { return }
+        guard let loupe, let snapshot, let imageView = loupeImageView else { return }
+        let diameter = Self.loupeDiameter
+        let zoom = Self.loupeZoom
+        // Window point -> snapshot point (both in points), then keep
+        // that point centered under the lens center at zoom scale.
+        let mapped = CGPoint(
+            x: window.bounds.width > 0
+                ? point.x / window.bounds.width * snapshot.size.width : 0,
+            y: window.bounds.height > 0
+                ? point.y / window.bounds.height * snapshot.size.height : 0
+        )
+        imageView.frame = CGRect(
+            x: diameter / 2 - mapped.x * zoom,
+            y: diameter / 2 - mapped.y * zoom,
+            width: snapshot.size.width * zoom,
+            height: snapshot.size.height * zoom
+        )
         if let color = Self.sample(snapshot, at: point, windowBounds: window.bounds) {
-            loupe.backgroundColor = color
+            loupeRing?.layer.borderColor = color.cgColor
         }
-        let clampedX = min(max(point.x, 27), max(27, window.bounds.width - 27))
-        let clampedY = min(max(point.y - 42, 27), max(27, window.bounds.height - 27))
+        let radius = diameter / 2
+        let clampedX = min(max(point.x, radius + 4), max(radius + 4, window.bounds.width - radius - 4))
+        let clampedY = min(max(point.y - radius - 18, radius + 4), max(radius + 4, window.bounds.height - radius - 4))
         loupe.center = CGPoint(x: clampedX, y: clampedY)
     }
 
@@ -1236,6 +1396,8 @@ private final class PipetteButtonView: UIView, UIGestureRecognizerDelegate {
         snapshot = nil
         loupe?.removeFromSuperview()
         loupe = nil
+        loupeImageView = nil
+        loupeRing = nil
     }
 
     override func didMoveToWindow() {
