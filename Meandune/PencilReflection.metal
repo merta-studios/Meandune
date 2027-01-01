@@ -68,38 +68,46 @@ fragment float4 pencilFragmentShader(
     float3 baseColor;
     if (input.modelPosition.z < -74.48) {
         // Neutral white-studio tip material.
-        baseColor = float3(0.90, 0.92, 0.96);
+        baseColor = float3(0.95, 0.96, 0.98);
     } else {
-        baseColor = float3(0.96, 0.97, 0.99);
+        baseColor = float3(0.97, 0.98, 1.00);
     }
 
-    // Match the CPU renderer's white-studio key/fill lighting. Bright
-    // albedo with low ambient and a strong key from above/front produces a
-    // readable light-to-shadow ramp that the light app background cannot
-    // wash out (no uniform mid-gray tint).
-    float3 keyDirection = normalize(float3(-0.38, 0.82, -0.62));
-    float3 fillDirection = normalize(float3(0.72, 0.18, -0.55));
-    float key = pow(saturate((dot(normal, keyDirection) + 0.30) / 1.30), 1.15);
+    // Match the CPU renderer's white-studio key/fill lighting. The old
+    // 0.22 ambient floor with a top-down key rendered the shaft a flat
+    // mid-gray ("alles grau und dunkel"). Now: high ambient floor and a
+    // viewer-side key (like the CPU path) so the white plastic reads
+    // bright from every orientation with only a soft edge ramp.
+    float3 keyDirection = normalize(float3(-0.18, 0.30, -0.94));
+    float3 fillDirection = normalize(float3(0.55, 0.10, -0.83));
+    float key = pow(saturate((dot(normal, keyDirection) + 0.30) / 1.30), 1.25);
     float fill = saturate(dot(normal, fillDirection));
-    float light = 0.22 + 0.80 * key + 0.10 * fill;
+    float light = 0.62 + 0.55 * key + 0.14 * fill;
     // The model's flat side is local -x. This term is intentionally separate
     // from the key light so the flat plane remains visibly shaded.
     float3 modelNormal = safeNormalize(input.modelNormal, float3(0.0, 0.0, 1.0));
     float flatFace = pow(saturate(-modelNormal.x), 12.0);
-    float flatShade = 1.0 - 0.14 * flatFace;
+    float flatShade = 1.0 - 0.10 * flatFace;
     float3 color = baseColor * light * flatShade;
     float3 halfVector = safeNormalize(
         viewDirection + keyDirection,
         float3(0.0, 0.0, 1.0)
     );
     float halfDot = saturate(dot(normal, halfVector));
-    float sheen = 0.08 * pow(halfDot, 24.0) + 0.12 * pow(halfDot, 96.0);
+    float sheen = 0.12 * pow(halfDot, 24.0) + 0.16 * pow(halfDot, 96.0);
     color += float3(sheen, sheen, sheen);
 
     // A clearly dark seam between tip and shaft, not per-fragment fog.
     float slotDistance = abs(input.modelPosition.z + 74.48);
     float slot = 1.0 - smoothstep(0.03, 0.42, slotDistance);
     color *= 1.0 - 0.78 * slot;
+    // Dark cuff at the shaft end next to the seam (parity with the CPU
+    // renderer): keeps tip/shaft separation unmistakable.
+    if (input.modelPosition.z > -74.48) {
+        float cuffDistance = input.modelPosition.z + 74.48;
+        float cuff = 1.0 - smoothstep(0.0, 7.0, cuffDistance);
+        color *= 1.0 - 0.55 * cuff;
+    }
     // settings.w is the shared CPU/Metal shadow tint, not an alpha change.
     color *= settings.w;
 

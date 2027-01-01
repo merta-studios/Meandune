@@ -674,6 +674,27 @@ enum ToolbarReadingOrder {
     }
 }
 
+extension View {
+    /// iOS 17 scroll-offset binding plus scroll-idle callback, no-oped
+    /// below iOS 17 (deployment floor 16: there the bar simply keeps
+    /// its padded scroll range, as before).
+    @ViewBuilder
+    func meanduneScrollClamp(
+        position: Binding<CGPoint?>,
+        onIdle: @escaping () -> Void
+    ) -> some View {
+        if #available(iOS 17.0, *) {
+            self
+                .scrollPosition(position, anchor: .topLeading)
+                .onScrollPhaseChange { _, newPhase in
+                    if newPhase == .idle { onIdle() }
+                }
+        } else {
+            self
+        }
+    }
+}
+
 struct ToolbarView: View {
     @Environment(\.colorScheme) private var colorScheme
 
@@ -720,6 +741,14 @@ struct ToolbarView: View {
     @State private var dragSafetyCircleExpired = false
     @State private var lastDragTranslation = CGSize.zero
     @State private var isDragging = false
+    /// ScrollView content offset (iOS 17+ binding; nil = top-leading).
+    /// Used only to clamp the offset to the CURRENT tool page's end so
+    /// narrower pages cannot over-scroll into the pen-width padding.
+    @State private var scrollPosition: CGPoint? = nil
+    /// Generation guard for the gripper-drag watchdog (see
+    /// finishGripperDrag): a new drag or a completed finish invalidates
+    /// any pending watchdog callback.
+    @State private var dragFinishToken = 0
     @State private var isGripperPressed = false
     @State private var isGripperHovered = false
     @StateObject private var gripperInteractionTarget = ToolbarInteractionTarget(
@@ -811,7 +840,9 @@ struct ToolbarView: View {
     }
 
     private var pageAnimation: Animation? {
-        isDragging ? nil : .easeInOut(duration: 0.22)
+        // Same 0.28s curve as the width animation, so page slide and
+        // bar growth stay locked together (no blended double motion).
+        isDragging ? nil : .easeInOut(duration: 0.28)
     }
 
     private var colorInteractionHighlight: ToolbarColorOption? {
@@ -911,6 +942,13 @@ struct ToolbarView: View {
             }
             .onChange(of: geometry.size) { newSize in
                 resizeContainer(to: newSize)
+                clampScrollOffset(visibleSize: visibleSize)
+            }
+            .onChange(of: selectedMainTool) { _ in
+                // Narrower page selected while scrolled deep: glide
+                // back to the new page's end instead of resting in
+                // the pen-width padding.
+                clampScrollOffset(visibleSize: visibleSize)
             }
             .onChange(of: systemInsets) { _ in
                 resizeContainer(to: currentContainerSize == .zero ? containerSize : currentContainerSize)
@@ -1032,6 +1070,38 @@ struct ToolbarView: View {
         }
     }
 
+    /// Clamps the scroll offset to the CURRENT tool page's end. The
+    /// scroll content is padded to the widest (pen) page so its size
+    /// never changes with the selection — without this clamp, narrower
+    /// pages scroll deep into that padding ("can scroll too far for
+    /// every tool except pen"). Runs at scroll-idle and on tool/resize
+    /// changes; mid-gesture the padded range only serves as
+    /// rubber-band headroom, then the clamp glides back.
+    private func clampScrollOffset(visibleSize: CGSize) {
+        guard #available(iOS 17.0, *) else { return }
+        let canScrollLong = visibleSize.width < naturalWidth - 0.5
+        let canScrollShort = visibleSize.height < ToolbarLayout.naturalHeight - 0.5
+        let maxX = max(
+            0,
+            (canScrollLong ? ToolbarLayout.edgeMargin : 0)
+                + naturalWidth - visibleSize.width
+        )
+        let maxY = max(
+            0,
+            (canScrollShort ? ToolbarLayout.edgeMargin : 0)
+                + ToolbarLayout.naturalHeight - visibleSize.height
+        )
+        let current = scrollPosition ?? .zero
+        let clamped = CGPoint(
+            x: min(max(current.x, 0), maxX),
+            y: min(max(current.y, 0), maxY)
+        )
+        guard clamped != current else { return }
+        withAnimation(.easeOut(duration: 0.25)) {
+            scrollPosition = clamped
+        }
+    }
+
     @ViewBuilder
     private func toolbarScrollContent(
         containerSize: CGSize,
@@ -1061,46 +1131,20 @@ struct ToolbarView: View {
         let horizontalScrollPadding = canScrollLongAxis ? ToolbarLayout.edgeMargin : 0
         let verticalScrollPadding = canScrollShortAxis ? ToolbarLayout.edgeMargin : 0
         ZStack {
-            if canScroll {
-                ScrollView(scrollAxes, showsIndicators: false) {
-                    ZStack(alignment: .topLeading) {
-                        toolbarBackground
-                            .frame(width: contentSize.width, height: contentSize.height)
-                        toolbarContent(containerSize: containerSize)
-                            .frame(width: contentSize.width, height: contentSize.height)
-                        toolbarBorder(for: contentSize)
-                    }
-                    .frame(width: contentSize.width, height: contentSize.height)
-                    .clipShape(
-                        RoundedRectangle(
-                            cornerRadius: ToolbarLayout.cornerRadius,
-                            style: .continuous
-                        )
-                    )
-                    .padding(.horizontal, horizontalScrollPadding)
-                    // Constant total scroll-content width (see
-                    // ToolbarLayout.fixedScrollContentWidth): selection
-                    // changes grow/shrink the bar inside a fixed-size
-                    // scroll content, so the scroll view never
-                    // re-anchors and the bar cannot slip.
-                    .padding(
-                        .trailing,
-                        max(
-                            0,
-                            ToolbarLayout.fixedScrollContentWidth(
-                                verticalDock: dock == .leading || dock == .trailing
-                            ) - contentSize.width
-                        )
-                    )
-                    .padding(.vertical, verticalScrollPadding)
-                }
-                .frame(width: visibleSize.width, height: visibleSize.height)
-                .scrollDisabled(isDragging || isGripperPressed)
-            } else {
-                // No ScrollView when the bar fits its viewport: even a
-                // disabled ScrollView re-anchors its content when the
-                // content size changes, which made existing controls
-                // slide on every width change. The plain stack cannot.
+            // Single always-present ScrollView (Agent4, 0.0.0.39). The
+            // old plain-stack <-> ScrollView switch swapped the whole
+            // hierarchy whenever the bar gained/lost its scrollable
+            // overflow (app resize), and the scroll view re-anchored
+            // its content — the bar visibly jumped when first touched
+            // after a resize. Total scroll-content width is FIXED
+            // (trailing padding up to fixedScrollContentWidth), so a
+            // scroll-disabled scroll view has nothing to re-anchor on
+            // width changes; the offset clamp below additionally pulls
+            // any over-scroll back to the current page's end.
+            ScrollView(
+                scrollAxes.isEmpty ? [.horizontal, .vertical] : scrollAxes,
+                showsIndicators: false
+            ) {
                 ZStack(alignment: .topLeading) {
                     toolbarBackground
                         .frame(width: contentSize.width, height: contentSize.height)
@@ -1115,6 +1159,27 @@ struct ToolbarView: View {
                         style: .continuous
                     )
                 )
+                .padding(.horizontal, horizontalScrollPadding)
+                // Constant total scroll-content width (see
+                // ToolbarLayout.fixedScrollContentWidth): selection
+                // changes grow/shrink the bar inside a fixed-size
+                // scroll content, so the scroll view never
+                // re-anchors and the bar cannot slip.
+                .padding(
+                    .trailing,
+                    max(
+                        0,
+                        ToolbarLayout.fixedScrollContentWidth(
+                            verticalDock: dock == .leading || dock == .trailing
+                        ) - contentSize.width
+                    )
+                )
+                .padding(.vertical, verticalScrollPadding)
+            }
+            .frame(width: visibleSize.width, height: visibleSize.height)
+            .scrollDisabled(isDragging || isGripperPressed || !canScroll)
+            .meanduneScrollClamp(position: $scrollPosition) {
+                clampScrollOffset(visibleSize: visibleSize)
             }
         }
         .frame(width: visibleSize.width, height: visibleSize.height)
@@ -1177,8 +1242,10 @@ struct ToolbarView: View {
         // never realized their content on device (the eraser page stayed
         // empty through three different section constructions while the
         // initially-selected pencil page worked, because it had been
-        // visible since launch). Conditional insertion realizes eagerly,
-        // and the opacity transition keeps the crossfade between pages.
+        // visible since launch). Conditional insertion realizes eagerly.
+        // Pages SLIDE (Agent4, 0.0.0.39): the incoming page travels in
+        // from the trailing edge while the outgoing one leaves leading —
+        // a crossfade here read as a smeary blend while interacting.
         ZStack(alignment: .topLeading) {
             toolPage(for: selectedMainTool)
                 .id(selectedMainTool)
@@ -1186,7 +1253,7 @@ struct ToolbarView: View {
                     width: toolPageWidth(for: selectedMainTool),
                     height: ToolbarLayout.sectionHeight
                 )
-                .transition(.opacity)
+                .transition(.move(edge: .trailing))
         }
         .frame(
             width: currentToolPageWidth,
@@ -1520,12 +1587,98 @@ struct ToolbarView: View {
         return result(for: proposed)
     }
 
+    /// Shared drag finish (Agent4, 0.0.0.39): runs from the
+    /// DragGesture's onEnded AND from the probe-session watchdog when
+    /// the gesture was cancelled without onEnded. Idempotent via the
+    /// token bump + state guard.
+    private func finishGripperDrag(translation: CGSize, containerSize: CGSize) {
+        dragFinishToken += 1
+        guard isDragging || dragStartCenter != nil else { return }
+                let size = currentContainerSize == .zero ? containerSize : currentContainerSize
+                let finalPointer = requestedInputLocation(
+                    translation: translation,
+                    size: size
+                )
+                updateDragSafetyCircle(pointer: finalPointer)
+                let request = dragRequest(
+                    translation: translation,
+                    size: size
+                )
+                let dock = request?.dock ?? toolbarDockSide
+                let requestedCenter: CGPoint
+                if let request {
+                    requestedCenter = request.center
+                } else {
+                    let currentCenter = currentGripperCenter(for: size)
+                    requestedCenter = requestedToolbarCenter(
+                        gripper: currentCenter,
+                        size: size,
+                        dock: dock
+                    )
+                }
+                let finalNaturalWidth = naturalWidth(for: dock)
+                let visible = ToolbarDockGeometry.visibleSize(
+                    for: size,
+                    dock: dock,
+                    safeAreaInsets: systemInsets,
+                    naturalWidth: finalNaturalWidth
+                )
+                let finalCenter = ToolbarDockGeometry.settledCenter(
+                    requestedCenter,
+                    for: size,
+                    visibleSize: visible,
+                    dock: dock,
+                    safeAreaInsets: systemInsets
+                )
+                positionMemory = ToolbarDockPositionMemory(
+                    containerSize: size,
+                    center: finalCenter,
+                    visibleSize: visible,
+                    dock: dock,
+                    safeAreaInsets: systemInsets,
+                    naturalWidth: finalNaturalWidth
+                )
+                dragStartCenter = nil
+                dragStartGripperCenter = nil
+                dragStartPointerLocation = nil
+                dragStartLocalPointerOffset = .zero
+                dragStartScrollOffset = .zero
+                dragStartTranslation = .zero
+                hasDraggedToolbar = false
+                dragSafetyCircleExpired = false
+                lastDragTranslation = .zero
+                // End the drag first so the root transaction no longer
+                // suppresses animation, then glide to the docked position.
+                // (While dragging, switches jump; releasing glides.)
+                isDragging = false
+                isGripperPressed = false
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
+                    toolbarDockSide = dock
+                    toolbarCenter = finalCenter
+                }
+    }
+
     private func gripperSection(containerSize: CGSize) -> some View {
         gripperInteractionTarget.onBegan = {
             isGripperPressed = true
         }
         gripperInteractionTarget.onEnded = {
             isGripperPressed = false
+            // Drag watchdog (Agent4, 0.0.0.39): if the SwiftUI
+            // DragGesture is cancelled mid-drag (the scroll view wins
+            // the gesture), its onEnded NEVER fires and isDragging
+            // stayed true forever — bar frozen, animations suppressed.
+            // This probe-session end (UIKit level, always delivered)
+            // schedules a finish 0.15s later; a normal onEnded finish
+            // or a new drag bumps the token and invalidates it.
+            let token = dragFinishToken
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                guard dragFinishToken == token, isDragging else { return }
+                finishGripperDrag(
+                    translation: lastDragTranslation,
+                    containerSize: containerSize
+                )
+            }
         }
 
         let drag = DragGesture(minimumDistance: 0, coordinateSpace: .global)
@@ -1551,6 +1704,7 @@ struct ToolbarView: View {
                     // The first callback may already have a translation. Use
                     // it as the baseline so the bar does not jump on entry.
                     dragStartTranslation = value.translation
+                    dragFinishToken += 1
                     hasDraggedToolbar = false
                     dragSafetyCircleExpired = false
                     // Haptic acknowledgement exactly once, at the moment
@@ -1612,68 +1766,10 @@ struct ToolbarView: View {
                 }
             }
             .onEnded { value in
-                let size = currentContainerSize == .zero ? containerSize : currentContainerSize
-                let finalPointer = requestedInputLocation(
+                finishGripperDrag(
                     translation: value.translation,
-                    size: size
+                    containerSize: containerSize
                 )
-                updateDragSafetyCircle(pointer: finalPointer)
-                let request = dragRequest(
-                    translation: value.translation,
-                    size: size
-                )
-                let dock = request?.dock ?? toolbarDockSide
-                let requestedCenter: CGPoint
-                if let request {
-                    requestedCenter = request.center
-                } else {
-                    let currentCenter = currentGripperCenter(for: size)
-                    requestedCenter = requestedToolbarCenter(
-                        gripper: currentCenter,
-                        size: size,
-                        dock: dock
-                    )
-                }
-                let finalNaturalWidth = naturalWidth(for: dock)
-                let visible = ToolbarDockGeometry.visibleSize(
-                    for: size,
-                    dock: dock,
-                    safeAreaInsets: systemInsets,
-                    naturalWidth: finalNaturalWidth
-                )
-                let finalCenter = ToolbarDockGeometry.settledCenter(
-                    requestedCenter,
-                    for: size,
-                    visibleSize: visible,
-                    dock: dock,
-                    safeAreaInsets: systemInsets
-                )
-                positionMemory = ToolbarDockPositionMemory(
-                    containerSize: size,
-                    center: finalCenter,
-                    visibleSize: visible,
-                    dock: dock,
-                    safeAreaInsets: systemInsets,
-                    naturalWidth: finalNaturalWidth
-                )
-                dragStartCenter = nil
-                dragStartGripperCenter = nil
-                dragStartPointerLocation = nil
-                dragStartLocalPointerOffset = .zero
-                dragStartScrollOffset = .zero
-                dragStartTranslation = .zero
-                hasDraggedToolbar = false
-                dragSafetyCircleExpired = false
-                lastDragTranslation = .zero
-                // End the drag first so the root transaction no longer
-                // suppresses animation, then glide to the docked position.
-                // (While dragging, switches jump; releasing glides.)
-                isDragging = false
-                isGripperPressed = false
-                withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
-                    toolbarDockSide = dock
-                    toolbarCenter = finalCenter
-                }
             }
 
         let gripperControls = ZStack(alignment: .topLeading) {

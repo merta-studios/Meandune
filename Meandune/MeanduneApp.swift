@@ -7,12 +7,15 @@ import UIKit
 /// window gesture recognizer, catcher touches) plus SwiftUI gestures and
 /// button-action backups fired at different times — that is what made
 /// windows close only via the bar and open+close at the same time.
-/// The single dismissal-at-touch-begin net is MultiTouchWindow.hitTest.
+/// The single dismissal-at-touch-begin net is MultiTouchWindow.sendEvent.
 final class MeanduneApplication: UIApplication {
     override func sendEvent(_ event: UIEvent) {
-        if event.type == .hover,
-           let window = keyWindow(),
-           let touches = event.allTouches {
+        if event.type == .hover, let window = keyWindow() {
+            // allTouches is the documented hover-touch carrier; the
+            // touches(for:) fallback covers builds that leave it empty
+            // for hover events. Either way this feed is hit-test
+            // independent (UIApplication sees every event first).
+            let touches = event.allTouches ?? event.touches(for: window) ?? []
             for touch in touches where touch.type == .pencil {
                 PencilHoverOverlayState.shared.updateHoverTouch(touch, in: window)
             }
@@ -156,18 +159,17 @@ final class CanvasInteractionView: UIView, UIGestureRecognizerDelegate {
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard bounds.contains(point), let window else { return nil }
-        // Nets first (identical points for every touch, independent of
-        // which view ends up receiving it below):
-        if event?.type == .touches, let touches = event?.allTouches {
-            for touch in touches where touch.phase == .began {
-                FloatingWindowManager.shared.touchBegan(touch, at: point, in: window)
-            }
-        }
-        if event?.type == .hover, let touches = event?.allTouches {
-            for touch in touches where touch.type == .pencil {
-                PencilHoverOverlayState.shared.updateHoverTouch(touch, in: window)
-            }
-        }
+        // NOTE (Agent4, 0.0.0.39): NO dismissal/hover nets here anymore.
+        // They lived here in 0.0.0.38, but this view's hitTest is only
+        // consulted when this view is actually reached in the traversal
+        // — on empty canvas that apparently was not reliable (canvas
+        // taps/hover stayed dead while bar input worked). Both nets
+        // moved to delivery paths that cannot starve:
+        // - dismissal: MultiTouchWindow.sendEvent (began net below),
+        //   which receives every touch event before dispatch.
+        // - hover feed: MeanduneApplication.sendEvent (above).
+        // This view's remaining jobs: pass-through classification here,
+        // and its own hover recognizer as the canvas hover source.
         // Bubble content below owns its touches/hover:
         if let bubble = FloatingWindowManager.shared.currentBubbleFrame,
            bubble.contains(point) {
@@ -233,7 +235,10 @@ final class CanvasInteractionView: UIView, UIGestureRecognizerDelegate {
                 millimetersPerPoint: PencilHoverOverlayState.millimetersPerPoint(for: window)
             )
         case .ended, .cancelled, .failed:
-            state.swiftUILocationEnded()
+            // No immediate hide: other sources (app feed, controller
+            // recognizers) may still be live. The state hides only when
+            // every source has been idle for a grace period.
+            state.scheduleHideIfIdle()
         default:
             break
         }
@@ -260,7 +265,11 @@ final class MultiTouchWindow: UIWindow {
         return view
     }()
 
+    private var canvasInteractionViewInstalled = false
+    private var lastCanvasSize: CGSize = .zero
+
     func installCanvasInteractionView() {
+        canvasInteractionViewInstalled = true
         canvasInteractionView.frame = bounds
     }
 
@@ -365,6 +374,29 @@ final class MultiTouchWindow: UIWindow {
     override func layoutSubviews() {
         super.layoutSubviews()
         enableMultiTouchRecursively(in: self)
+        if canvasInteractionViewInstalled {
+            // 0.0.0.39: the interaction view MUST stay the topmost
+            // subview. Install order in the scene delegate is not a
+            // guarantee (the hosting view can land above it during the
+            // first layout), and a buried interaction view receives no
+            // canvas touches/hover at all — the exact 0.0.0.38 failure.
+            canvasInteractionView.frame = bounds
+            if canvasInteractionView.superview === self,
+               subviews.last !== canvasInteractionView {
+                bringSubviewToFront(canvasInteractionView)
+            }
+        }
+        // App/window size change closes the mini-window (anchor geometry
+        // would silently break): any real bounds-size change dismisses.
+        let size = bounds.size
+        if size.width > 0, size.height > 0 {
+            if lastCanvasSize.width > 0, lastCanvasSize.height > 0,
+               abs(size.width - lastCanvasSize.width) > 0.5
+                || abs(size.height - lastCanvasSize.height) > 0.5 {
+                FloatingWindowManager.shared.dismiss()
+            }
+            lastCanvasSize = size
+        }
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -376,25 +408,22 @@ final class MultiTouchWindow: UIWindow {
             remember(touches)
         }
         // NOTE: no dismissal/hover nets and no catcher fallback here
-        // anymore (Agent4, 0.0.0.38). Both nets live in
-        // CanvasInteractionView.hitTest — the topmost subview, reached
-        // first in this traversal — because window-level hooks alone
-        // could not distinguish SwiftUI controls (hosting-view hits)
-        // from empty canvas, and every previous placement either
-        // starved on empty canvas or stole control touches (.36).
+        // (Agent4, 0.0.0.39). The single began-dismissal net lives in
+        // sendEvent below (every touch event, before dispatch,
+        // hit-test-independent); the hover-touch feed lives in
+        // MeanduneApplication.sendEvent. Window hitTest only refreshes
+        // multi-touch state and remembers touches.
         return super.hitTest(point, with: event)
     }
 
     override func sendEvent(_ event: UIEvent) {
         enableMultiTouchRecursively(in: self)
-        // Pencil hover events (regionEntered/regionMoved/regionExited) also
-        // arrive here when the window is hit-tested successfully; the
-        // app-level tap above covers the areas where it is not.
-        if event.type == .hover, let hoverTouches = event.allTouches {
-            for touch in hoverTouches where touch.type == .pencil {
-                PencilHoverOverlayState.shared.updateHoverTouch(touch, in: self)
-            }
-        }
+        // Hover feed deliberately NOT here: MeanduneApplication.sendEvent
+        // is the single hover-touch feed (hit-test independent). A
+        // second feed here only produced duplicate poses. Hover
+        // RECOGNIZERS (this window via PencilHoverController, and the
+        // topmost CanvasInteractionView) remain pose sources alongside
+        // it, all funnelling into the same state.
         guard event.type == .touches, let allTouches = event.allTouches else {
             super.sendEvent(event)
             return
@@ -416,11 +445,21 @@ final class MultiTouchWindow: UIWindow {
             PencilHoverOverlayState.shared.hideHover()
         }
 
-        // NOTE: no began-dismissal here — MultiTouchWindow.hitTest above
-        // is the single began net (see there). The ended/cancelled loops
-        // below remain solely for the close-button deferral (X closes on
-        // input END, never on input BEGIN) and run before super.sendEvent,
-        // i.e. before the X button's own action.
+        // THE single mini-window began-dismissal net (Agent4, 0.0.0.39):
+        // sendEvent receives every touch event of this window before
+        // dispatch to views/SwiftUI, independent of hit-testing and
+        // subview order — the two things that silently starved every
+        // previous net placement on empty canvas. Point-based per touch:
+        // outside (incl. empty canvas) dismisses at touch-begin, the
+        // close button defers to its release (handled inside touchBegan),
+        // inside the bubble is a no-op. The ended/cancelled loops below
+        // remain solely for that X-button deferral and run before
+        // super.sendEvent, i.e. before the X button's own action.
+        for touch in beganTouches {
+            FloatingWindowManager.shared.touchBegan(
+                touch, at: touch.location(in: self), in: self
+            )
+        }
         for touch in beganTouches {
             activateTargetIfNeeded(for: touch)
         }

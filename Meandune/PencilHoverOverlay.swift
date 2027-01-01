@@ -33,7 +33,7 @@ final class PencilHoverOverlayState: ObservableObject {
     private var contactTouches: [ObjectIdentifier: UITouch] = [:]
     private var contactOrder: [ObjectIdentifier] = []
     private var estimatedPoses: [ObjectIdentifier: [NSNumber: PencilHoverPoseData]] = [:]
-    private var hoverRecognizerActive = false
+    private var hoverSessionActive = false
     private var suppressHoverUntilExit = false
     /// Pencil hover touches delivered as window-level hover events
     /// (regionEntered/regionMoved/regionExited). This source does not
@@ -57,20 +57,6 @@ final class PencilHoverOverlayState: ObservableObject {
             nativeScale: screen.nativeScale,
             pixelSize: screen.nativeBounds.size
         )
-    }
-
-    /// The recognizer is a session, not a stream of independent hover poses.
-    /// Remember its lifetime so a contact can suppress the rest of that session.
-    func hoverBegan() {
-        hoverRecognizerActive = true
-        if isTouching {
-            suppressHoverUntilExit = true
-        }
-    }
-
-    func hoverEnded() {
-        hoverRecognizerActive = false
-        suppressHoverUntilExit = false
     }
 
     var shouldSuppressHover: Bool {
@@ -143,7 +129,7 @@ final class PencilHoverOverlayState: ObservableObject {
         guard newPose.location.x.isFinite, newPose.location.y.isFinite else { return }
         // If hover was already active, keep that exact recognizer suppressed
         // through contact and until its exit. A later new hover can start again.
-        if !isTouching && hoverRecognizerActive {
+        if !isTouching && hoverSessionActive {
             suppressHoverUntilExit = true
         }
         isTouching = true
@@ -170,31 +156,27 @@ final class PencilHoverOverlayState: ObservableObject {
         show(newPose, millimetersPerPoint: millimetersPerPoint)
     }
 
-    /// Location-only hover (SwiftUI continuous hover over the full-window
-    /// content area). Angles come from the last recognizer pose so the
-    /// tilt stays correct; suppressed during contact exactly like
-    /// recognizer hover.
-    func showHoverLocation(_ location: CGPoint) {
-        guard location.x.isFinite, location.y.isFinite, !shouldSuppressHover,
-              Date().timeIntervalSince(lastFullHoverPoseTime) > 0.12 else { return }
-        let angles = lastHoverAngles
-            ?? (altitude: CGFloat.pi / 3, azimuth: 0, hoverDistance: 0, roll: 0)
-        show(
-            PencilHoverPoseData(
-                location: location,
-                altitude: angles.altitude,
-                azimuth: angles.azimuth,
-                hoverDistance: angles.hoverDistance,
-                roll: angles.roll
-            )
-        )
-    }
 
-    /// SwiftUI location hover ended: hand control back to the recognizers.
-    /// Only hide when no recognizer session is active either.
-    func swiftUILocationEnded() {
-        guard !isTouching, !hoverRecognizerActive else { return }
-        hideHover()
+    /// Delayed idle-hide (Agent4, 0.0.0.39): recognizer-end paths call
+    /// this instead of hiding immediately. Immediate hides from one
+    /// source killed poses other sources were still streaming, which
+    /// read as flicker/jitter and a shadow that only appeared on the
+    /// bar. Here the hide fires only if NOTHING has delivered a pose
+    /// for the whole grace period and no touch session is active.
+    /// The feed's regionExited still hides promptly when it arrives;
+    /// this is the backstop for recognizer-only delivery.
+    func scheduleHideIfIdle(delay: TimeInterval = 0.35) {
+        let token = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.generation == token,
+                  !self.isTouching,
+                  self.activeHoverTouches.isEmpty,
+                  Date().timeIntervalSince(self.lastFullHoverPoseTime) >= delay
+            else { return }
+            self.hoverSessionActive = false
+            self.suppressHoverUntilExit = false
+            self.hideHover()
+        }
     }
 
     /// Hide only a hover session. An active contact must remain visible even
@@ -208,7 +190,7 @@ final class PencilHoverOverlayState: ObservableObject {
         // Hover/finger cleanup must never hide another active Pencil contact.
         guard contactTouches.isEmpty else { return }
         isTouching = false
-        if !hoverRecognizerActive {
+        if !hoverSessionActive {
             suppressHoverUntilExit = false
         }
         estimatedPoses.removeAll()
@@ -226,7 +208,7 @@ final class PencilHoverOverlayState: ObservableObject {
 
     func reset() {
         isTouching = false
-        hoverRecognizerActive = false
+        hoverSessionActive = false
         suppressHoverUntilExit = false
         activeHoverTouches.removeAll()
         contactTouches.removeAll()
@@ -284,7 +266,7 @@ final class PencilHoverOverlayState: ObservableObject {
         switch touch.phase {
         case .regionEntered, .regionMoved:
             activeHoverTouches.insert(key)
-            hoverRecognizerActive = true
+            hoverSessionActive = true
             if isTouching {
                 suppressHoverUntilExit = true
             }
@@ -294,7 +276,7 @@ final class PencilHoverOverlayState: ObservableObject {
         case .regionExited:
             activeHoverTouches.remove(key)
             if activeHoverTouches.isEmpty, !isTouching {
-                hoverRecognizerActive = false
+                hoverSessionActive = false
                 suppressHoverUntilExit = false
                 hideHover()
             }
@@ -336,10 +318,10 @@ final class PencilHoverOverlayState: ObservableObject {
                 pendingPose = nil
                 fadeDuration = 0.3
                 visibility = pose == nil ? 0 : 1
-                if !hoverRecognizerActive, pose != nil {
+                if !hoverSessionActive, pose != nil {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
                         guard let self, self.generation == token,
-                              !self.hoverRecognizerActive, !self.isTouching,
+                              !self.hoverSessionActive, !self.isTouching,
                               self.contactTouches.isEmpty else { return }
                         self.hide()
                     }
@@ -471,7 +453,6 @@ final class PencilHoverController: NSObject, UIGestureRecognizerDelegate {
         switch sender.state {
         case .began:
             activeHoverRecognizers.insert(sender)
-            state.hoverBegan()
             updateHover(sender, in: view)
         case .changed:
             guard activeHoverRecognizers.contains(sender) else { return }
@@ -483,8 +464,10 @@ final class PencilHoverController: NSObject, UIGestureRecognizerDelegate {
             // shared boolean let either recognizer kill (and freeze)
             // the other's live poses.
             if activeHoverRecognizers.isEmpty {
-                state.hoverEnded()
-                state.hideHover()
+                // Delayed idle-hide instead of an instant one: the
+                // app-level feed or the canvas recognizer may still be
+                // streaming poses (instant hide = flicker/jitter).
+                state.scheduleHideIfIdle()
             }
         default:
             break
