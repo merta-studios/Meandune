@@ -156,7 +156,11 @@ final class MirrorSurface: MTKView, MTKViewDelegate {
             let height = min(max(Double(image.pose.tip.z) / Self.hoverRange, 0), 1)
             let start = settings.fogTouchStart + (settings.fogStart - settings.fogTouchStart) * height
             let end = settings.fogTouchEnd + (settings.fogEnd - settings.fogTouchEnd) * height
-            uniforms.fog = SIMD2(Float(start), Float(end))
+            // Persisted settings can violate start < end (didSet does
+            // not run during decoding); smoothstep needs a sane range.
+            let safeStart = min(start, end - 5)
+            let safeEnd = max(end, safeStart + 5)
+            uniforms.fog = SIMD2(Float(safeStart), Float(safeEnd))
             uniforms.opacity = Float(image.opacity * (1 - settings.transparency))
         }
         uniforms.variant = SIMD2(settings.modelIsWhite ? 0 : 1, settings.showsFlatSide ? 0 : 1)

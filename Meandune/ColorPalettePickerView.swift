@@ -32,7 +32,10 @@ struct ColorPalettePickerView: View {
     }
 
     private static let columns = 12
-    private static let rows = 10
+    // MUST match makeGridColors() row count (1 gray + 8 color = 9):
+    // a larger value indexed past the array and crashed the color
+    // window on open (0.0.0.46, on-device crash in 0.0.0.45).
+    private static let rows = 9
     private static let gridColors: [[UIColor]] = makeGridColors()
 
     private var color: UIColor { store.color(for: option) }
@@ -97,12 +100,12 @@ struct ColorPalettePickerView: View {
     }
 
     private var gridHeight: CGFloat {
-        // Matches the 12:10 cell aspect at the window's content width
+        // Matches the 12:9 cell aspect at the window's content width
         // (~320pt after the 0.0.0.45 window padding): cells stay square
         // and the field fills the reserved block. The GeometryReader
         // derives the exact cell from the real width; this height is
-        // the same proportion (320 × 10/12 ≈ 267) plus rounding slack.
-        272
+        // the same proportion (320 × 9/12 = 240) plus rounding slack.
+        248
     }
 
     // MARK: - Spektrum (Sättigung + Helligkeit → Schwarz)
@@ -239,7 +242,7 @@ struct ColorPalettePickerView: View {
     private func nearestGridCell(to target: UIColor) -> (row: Int, column: Int) {
         let targetRGB = rgb(target)
         var best = (distance: CGFloat.greatestFiniteMagnitude, row: 0, column: 0)
-        for row in 0..<Self.rows {
+        for row in 0..<Self.gridColors.count {
             for column in 0..<Self.columns {
                 let d = squaredDistance(rgb(Self.gridColors[row][column]), targetRGB)
                 if d < best.distance {

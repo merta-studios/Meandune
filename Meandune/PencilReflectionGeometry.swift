@@ -352,7 +352,7 @@ enum PencilReflectionTransform {
         // Fog is evaluated per final fragment, never accumulated per triangle.
         let start = fogStart
         let end = max(start + 5, fogEnd)
-        return smoothstep(start, end, worldHeight)
+        return smoothstep(start, end, abs(worldHeight)) // sign-safe (0.0.0.46, see MirrorShaders)
     }
 
     private static func baseColor(for modelPosition: SIMD3<Float>, isTip: Bool) -> SIMD3<Float> {
