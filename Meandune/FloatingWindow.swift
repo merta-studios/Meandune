@@ -406,6 +406,16 @@ final class FloatingWindowManager: ObservableObject {
             // Input on the X button has ended: only now does the mini
             // window close (the button's own release action then no-ops).
             dismiss()
+        } else if configuration != nil,
+                  !isInCloseButton(point),
+                  !bubbleOrTailContains(point) {
+            // End-net (Agent4, 0.0.0.41): a release outside the bubble
+            // closes even if the began routing missed this touch —
+            // point-based, independent of began recording. Safe for
+            // toggle/switch: present() runs after this in the same
+            // event (pendingPresentation completes the switch; the
+            // anchor toggle's isDismissing branch keeps it closed).
+            dismiss()
         }
     }
 

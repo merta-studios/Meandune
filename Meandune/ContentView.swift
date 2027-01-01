@@ -126,7 +126,8 @@ struct AppTopBar: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             AppTopBarBorderShape(cornerRadius: AppTopBarLayout.bottomCornerRadius)
-                .stroke(ToolbarColors.border(for: colorScheme), lineWidth: 1.25)
+                // 2.0pt (0.0.0.41): the 1.25pt rim read as too thin.
+                .stroke(ToolbarColors.border(for: colorScheme), lineWidth: 2.0)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
 
@@ -148,15 +149,15 @@ struct AppTopBar: View {
                 }
             }
             // Button-row center (row height = dockingLineOffset = 36,
-            // center = top padding + 18):
-            // - App below the system bar (floating/multitasking window,
-            //   detected geometrically by the caller): padding -8,
-            //   center 10pt from the window top — the user's repeated
-            //   "ganz kleines Stück höher" (Agent4: -6 -> -8).
-            // - App on the system bar (full screen, allowance 40):
-            //   padding 40, center 58pt — Agent4 0.0.0.39: was 24/42pt
-            //   and read as "viel zu hoch" (crowded against the system
-            //   bar). Floating mode above stays untouched (perfect).
+            // center = top padding + 18). Mapping corrected in 0.0.0.41
+            // after ten versions of mode confusion: the user's
+            // "unter der Systemleiste: perfekt" is FULL SCREEN
+            // (center 42pt, restored in topBarTopPadding), and
+            // "ueber der Systemleiste: viel zu hoch" is the FLOATING
+            // window, whose row sat at center 10pt jammed against the
+            // window's top edge. Floating now: padding 10 (center
+            // 28pt, level with the traffic-light row). Full screen:
+            // inset-capped 24 (center 42pt, long-standing perfect).
             .frame(
                 maxWidth: .infinity,
                 minHeight: AppTopBarLayout.dockingLineOffset,
@@ -177,16 +178,16 @@ struct AppTopBar: View {
     }
 
     private var topBarTopPadding: CGFloat {
-        // Below the system bar (floating window, detected geometrically
-        // by the caller): row center 10pt from the window top. The glyph
-        // box has internal padding, so nothing visually clips at the top.
-        if belowSystemBar { return -8 }
-        // On the system bar (full screen): FLAT 40pt top padding (row
-        // center 58pt) — the row sits clearly below the system bar
-        // instead of crowding its lower edge. (0.0.0.39's
-        // min(inset, 40) was a no-op: the full-screen top inset IS
-        // ~24, so the cap never engaged and the row stayed at 42pt.)
-        return 40
+        // Floating window (detected geometrically by the caller):
+        // padding 10, row center 28pt — clear of the window's top edge
+        // and level with the traffic-light row (was -8/10pt: jammed at
+        // the top edge, "viel zu hoch").
+        if belowSystemBar { return 10 }
+        // Full screen: the long-standing inset-capped allowance
+        // (center 42pt) — repeatedly "perfekt"; the .39/.40 flat-40
+        // lowering experiment (58pt) is reverted.
+        let allowance = min(systemInsets.top, 24)
+        return allowance > 0 ? allowance : -12
     }
 }
 
@@ -449,7 +450,7 @@ struct ContentView: View {
             // Full screen: the flat 40pt allowance (row center 58pt) —
             // the toolbar docking line must follow the taller bar.
             // Floating windows keep the established inset cap (perfect).
-            let contentTop = (showsSystemWindowControls ? min(insets.top, 24) : 40)
+            let contentTop = (showsSystemWindowControls ? 10 : min(insets.top, 24))
                 + AppTopBarLayout.dockingLineOffset
             // The floating host uses the full window. The top inset preserves
             // the existing content-area docking geometry while allowing the
@@ -482,7 +483,7 @@ struct ContentView: View {
                         // stretch the bar and push the buttons too low.
                         // Full screen uses the same flat 40pt allowance as
                         // the button padding so bar shape and row align.
-                        height: (showsSystemWindowControls ? min(insets.top, 24) : 40)
+                        height: (showsSystemWindowControls ? 10 : min(insets.top, 24))
                             + AppTopBarLayout.height
                     )
                     .zIndex(2000)
