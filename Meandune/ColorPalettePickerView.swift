@@ -171,9 +171,9 @@ struct ColorPalettePickerView: View {
             let cell = proxy.size.width / 12
             ZStack(alignment: .topLeading) {
                 VStack(spacing: 0) {
-                    ForEach(0..<3, id: \\.self) { row in
+                    ForEach(0..<3, id: \.self) { row in
                         HStack(spacing: 0) {
-                            ForEach(0..<12, id: \\.self) { column in
+                            ForEach(0..<12, id: \.self) { column in
                                 customCell(row: row, column: column, cell: cell)
                             }
                         }
